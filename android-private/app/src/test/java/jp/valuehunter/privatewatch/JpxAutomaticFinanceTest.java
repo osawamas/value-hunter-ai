@@ -21,6 +21,19 @@ public class JpxAutomaticFinanceTest {
     private static final LocalDate RELEASED = LocalDate.of(2026, 5, 11);
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
 
+    @Test public void operatingShareBasisHoldIsScheduledEvenWithoutAMatchedRatio() {
+        var operations = new JpxAnnualSummary.OperatingFacts(BigDecimal.TEN, BigDecimal.valueOf(100),
+                BigDecimal.valueOf(100), BigDecimal.valueOf(70), BigDecimal.ONE,
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN);
+        var annual = new JpxAnnualSummary.Annual(RELEASED.minusMonths(1), RELEASED, BigDecimal.ONE,
+                BigDecimal.TEN, "JPX", List.of(), "JGAAP", operations);
+        String hold = JpxAutomaticFinance.SHARE_BASIS_HOLD;
+        assertTrue(JpxAutomaticFinance.shareBasisReviewPending(
+                new JpxAutomaticFinance.Entry(DAY, annual, hold, null, List.of(), 4)));
+        assertFalse(JpxAutomaticFinance.shareBasisReviewPending(
+                new JpxAutomaticFinance.Entry(DAY, annual, hold, null)));
+    }
+
     @Test public void independentPriceHistoryRequiresEveryPostHistoryTdnetDay() throws Exception {
         var last = LocalDate.of(2026, 10, 30);
         var day = last.plusDays(2);

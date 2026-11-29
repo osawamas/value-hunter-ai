@@ -173,8 +173,11 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         var finance = liveCoverage ? JpxAutomaticFinance.refresh(context, comparison, rights, expired, auditTransport)
                 : JpxAutomaticFinance.cached(context, report);
         int checked = finance.fetched();
-        for (int pass = 1; liveCoverage && pass < 4 && !expired.getAsBoolean()
-                && finance.continueInitial(); pass++) {
+        long priorityBefore = beforeAcquisition.entries().values().stream()
+                .filter(JpxAutomaticFinance::shareBasisReviewPending).count();
+        for (int pass = 1; liveCoverage && pass < 9 && !expired.getAsBoolean()
+                && finance.continueInitial() && (pass < 4 || finance.entries().values().stream()
+                        .anyMatch(JpxAutomaticFinance::shareBasisReviewPending)); pass++) {
             finance = JpxAutomaticFinance.refresh(context, comparison, rights, expired, auditTransport);
             checked += finance.fetched();
         }
@@ -246,6 +249,9 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
                 .put("edinet_crosschecked_added", crosschecked)
                 .put("history_recovery_assessed", historyAdded)
                 .put("independent_share_basis_assessed", independentShareBasisAdded)
+                .put("share_basis_priority_before", priorityBefore)
+                .put("share_basis_priority_remaining", finance.entries().values().stream()
+                        .filter(JpxAutomaticFinance::shareBasisReviewPending).count())
                 .put("peer_recovery_assessed", peerAdded)
                 .put("operating_peer_recovery_assessed", operatingPeersAdded)
                 .put("operating_peer_supported_non_value", operatingPeersRejected)

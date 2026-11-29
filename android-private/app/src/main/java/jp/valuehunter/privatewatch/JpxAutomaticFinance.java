@@ -34,7 +34,8 @@ final class JpxAutomaticFinance {
     private static final long MAX_INITIAL_NANOS = TimeUnit.SECONDS.toNanos(165);
     private static final int RECHECK_DAYS = 21;
     private static final int RETRY_MISSING_DAYS = 7;
-    private static final int ANNUAL_PARSER_VERSION = 4;
+    private static final int ANNUAL_PARSER_VERSION = 5;
+    private static final int SHARE_BASIS_REVIEW_VERSION = 5;
     static final String SHARE_BASIS_HOLD = "株式分割・併合等の開示を確認中";
     private static final String ANNUAL_PARSE_HOLD = "通期EPS・BPSを照合できなかった";
     private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
@@ -295,7 +296,10 @@ final class JpxAutomaticFinance {
                         || needsPriorityReview(entries.get(code), code, sources)
                         || state.getLong(RETRY_PREFIX + code, Long.MAX_VALUE) <= now
                         || state.getLong(MISSING_RETRY_PREFIX + code, Long.MAX_VALUE) <= now)
-                .sorted(Comparator.<String>comparingInt(code -> urgent(entries.get(code), code, report.date(), updates) ? 0 : 1)
+                .sorted(Comparator.<String>comparingInt(code -> shareBasisReviewPending(entries.get(code)) ? 0
+                                : urgent(entries.get(code), code, report.date(), updates) ? 1 : 2)
+                        .thenComparingInt(code -> shareBasisReviewPending(entries.get(code))
+                                && sources.hasShareAdjustments(code) ? 0 : 1)
                         .thenComparingInt(code -> needsPriorityReview(entries.get(code), code, sources) ? 0 : 1)
                         // Finish first-time coverage before routine rechecks so the one-share queue can advance.
                         .thenComparingInt(code -> entries.containsKey(code) ? 1 : 0)
@@ -383,7 +387,8 @@ final class JpxAutomaticFinance {
         boolean interrupted = stopped.getAsBoolean();
         boolean more = checked > 0 && !limited && consecutiveFailures < 3 && !interrupted
                 && pending.subList(attempted, pending.size()).stream()
-                        .anyMatch(code -> !entries.containsKey(code) || needsOperatingUpgrade(entries.get(code)));
+                        .anyMatch(code -> !entries.containsKey(code) || needsOperatingUpgrade(entries.get(code))
+                                || shareBasisReviewPending(entries.get(code)));
         // Flush acquired issuers before the next run, even if this run ended on a lost connection.
         boolean saved = !(more || (interrupted && checked > 0)) || state.edit().commit();
         boolean continueInitial = more && saved;
@@ -441,9 +446,15 @@ final class JpxAutomaticFinance {
     }
 
     private static boolean needsPriorityReview(Entry entry, String code, Sources sources) {
-        return staleParserHold(entry) || needsOperatingUpgrade(entry)
-                || entry != null && entry.parserVersion() < 4 && SHARE_BASIS_HOLD.equals(entry.hold())
-                    && sources.hasShareAdjustments(code);
+        return staleParserHold(entry) || needsOperatingUpgrade(entry) || shareBasisReviewPending(entry)
+                || entry != null && entry.parserVersion() < SHARE_BASIS_REVIEW_VERSION
+                    && SHARE_BASIS_HOLD.equals(entry.hold()) && sources.hasShareAdjustments(code);
+    }
+
+    static boolean shareBasisReviewPending(Entry entry) {
+        return entry != null && entry.parserVersion() < SHARE_BASIS_REVIEW_VERSION
+                && SHARE_BASIS_HOLD.equals(entry.hold()) && entry.annual() != null
+                && entry.annual().operating() != null;
     }
 
     private static boolean staleParserHold(Entry entry) {
