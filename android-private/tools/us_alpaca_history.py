@@ -127,7 +127,7 @@ def collect(db, symbols, day, fetch):
         if comparison and window >= 235 and (code, day) in data:
             base, close = data[code, comparison], data[code, day]
             if base > 0 and close > 0:
-                one_year[code] = [str(close), str(close / base)]
+                one_year[code] = [str(close), format(close / base, ".8g")]
         if "IWV" not in finished or code == "IWV":
             continue
         values = market | data

@@ -75,12 +75,21 @@ public final class UsLiveCoverage {
         var priceHistory = new JSONObject();
         var closes = useAlpaca ? alpacaCloses(day, scope, report, alpacaSplits, priceHistory) : null;
         var expandedHistory = directory.resolve("verified-history.json");
-        if (useAlpaca && Files.isRegularFile(expandedHistory) && Files.size(expandedHistory) <= 250_000) {
-            var imported = new JSONObject(Files.readString(expandedHistory));
-            if (day.toString().equals(imported.optString("date")) && "IWV".equals(imported.optString("benchmark"))) {
-                for (String field : imported.keySet()) priceHistory.put(field, imported.get(field));
-                var confirmed = imported.optJSONObject("confirmed");
-                report.put("batch_history_confirmed", confirmed == null ? 0 : confirmed.length());
+        if (useAlpaca && Files.isRegularFile(expandedHistory)) {
+            long bytes = Files.size(expandedHistory);
+            report.put("batch_history_bytes", bytes);
+            if (bytes > UsDeviceFinancials.HISTORY_MAX_BYTES) {
+                report.put("batch_history_import", "size_limit");
+            } else {
+                var imported = new JSONObject(Files.readString(expandedHistory));
+                if (day.toString().equals(imported.optString("date")) && "IWV".equals(imported.optString("benchmark"))) {
+                    for (String field : imported.keySet()) priceHistory.put(field, imported.get(field));
+                    var confirmed = imported.optJSONObject("confirmed");
+                    report.put("batch_history_confirmed", confirmed == null ? 0 : confirmed.length())
+                            .put("batch_history_import", "verified");
+                } else {
+                    report.put("batch_history_import", "scope_mismatch");
+                }
             }
         }
         String closeSource = closes == null ? UsDoltCloses.SOURCE : "alpaca_delayed_sip_raw";

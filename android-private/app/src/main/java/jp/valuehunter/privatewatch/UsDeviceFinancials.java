@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 final class UsDeviceFinancials {
+    static final int HISTORY_MAX_BYTES = 1_048_576;
     static final String SEC_DIRECTORY = "https://www.sec.gov/files/company_tickers_exchange.json";
     private static final BigDecimal BUDGET = new BigDecimal("100000");
 

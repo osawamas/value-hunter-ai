@@ -787,7 +787,7 @@ public final class UsSecFinanceWorker extends Worker {
 
     private static JSONObject priceHistory(Context context) {
         try (var input = context.getAssets().open("us-valuation-history.json")) {
-            int maximum = 1_048_576;
+            int maximum = UsDeviceFinancials.HISTORY_MAX_BYTES;
             var raw = input.readNBytes(maximum + 1);
             if (raw.length <= maximum) return new JSONObject(new String(raw, java.nio.charset.StandardCharsets.UTF_8));
         } catch (IOException | JSONException unavailable) {
