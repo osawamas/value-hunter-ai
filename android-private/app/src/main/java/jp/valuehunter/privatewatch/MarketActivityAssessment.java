@@ -30,8 +30,8 @@ final class MarketActivityAssessment {
     enum Status { UNKNOWN, EXPLORATION, RELATIVE_VALUE, NON_MATCH }
     record Assessment(Status status, int points, int confidence, boolean volumeAvailable) {}
     record Event(String family, String source, LocalDate day, int strength) {}
-    record Activity(int strength, int families, int filings, boolean qualifying) {
-        static final Activity EMPTY = new Activity(0, 0, 0, false);
+    record Activity(int strength, int families, int filings, boolean qualifying, int originals) {
+        static final Activity EMPTY = new Activity(0, 0, 0, false, 0);
     }
 
     static Activity evidence(List<Event> events, LocalDate day) {
@@ -43,18 +43,19 @@ final class MarketActivityAssessment {
         }
         var families = new HashMap<String, Integer>();
         var dates = new HashSet<LocalDate>();
-        int strongest = 0;
+        int strongest = 0, originals = 0;
         for (var event : bySource.values()) {
             int weight = event.strength() - (event.day().isBefore(day.minusDays(30)) ? 1 : 0);
             if (weight <= 0) continue;
             dates.add(event.day());
+            if (event.strength() >= 3) originals++;
             strongest = Math.max(strongest, weight);
             families.merge(event.family(), weight, Math::max);
         }
         int strength = families.values().stream().mapToInt(Integer::intValue).sum();
         // Same filing, category repeats and same-day multi-document packages cannot manufacture corroboration.
         boolean qualifying = strongest >= 5 || families.size() >= 2 && dates.size() >= 2 && strength >= 4;
-        return new Activity(Math.min(strength, 9), families.size(), bySource.size(), qualifying);
+        return new Activity(Math.min(strength, 9), families.size(), bySource.size(), qualifying, originals);
     }
 
     static Assessment assess(Price price, List<Double> peerReturns, Activity activity, boolean adverse) {

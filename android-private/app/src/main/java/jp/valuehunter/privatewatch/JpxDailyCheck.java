@@ -284,7 +284,7 @@ final class JpxDailyCheck {
             var exploration = new HashSet<String>();
             int relativeExploration = 0, added = 0, nonMatch = 0, verifiedActivities = 0;
             var details = new JSONObject();
-            var fusion = new ParallelValuation.Audit();
+            var fusion = new ParallelValuation.Audit(!apply);
             int fused = 0;
             var headlineKinds = new java.util.TreeMap<String, Integer>();
             for (String code : report.quotes().keySet()) {

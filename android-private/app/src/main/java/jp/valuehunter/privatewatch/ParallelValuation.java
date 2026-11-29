@@ -42,7 +42,7 @@ final class ParallelValuation {
         // A non-match requires direct price evidence on the expensive side.
         boolean expensive = sources.values().stream().anyMatch(e -> e.priceAnchor() && e.value() <= 40);
         if (points < 60 && !expensive) return new Result(null, confidence, sources.size(), false);
-        int ceiling = points < 60 ? 0 : anchors >= 2 && confidence >= 83 && minimumAnchor >= 80 ? 3
+        int ceiling = points < 60 ? 0 : anchors >= 2 && confidence >= 76 && minimumAnchor >= 85 ? 3
                 : anchors >= 2 && confidence >= 73 ? 2 : 1;
         return new Result(new ValueAlertMeter.Score(points, ceiling, sources.size()), confidence, sources.size(), false);
     }
@@ -70,7 +70,7 @@ final class ParallelValuation {
     static void activity(List<Evidence> inputs, MarketActivityAssessment.Activity activity) {
         if (activity.strength() == 0) return;
         inputs.add(new Evidence(Origin.ISSUER_ACTIVITY, activity.qualifying() ? 76 : 64,
-                Math.min(85, 46 + activity.strength() * 5), false));
+                Math.min(activity.originals() > 0 ? 85 : 64, 46 + activity.strength() * 5), false));
     }
 
     static void book(List<Evidence> inputs, java.math.BigDecimal price, java.math.BigDecimal book, int quality) {
@@ -83,12 +83,21 @@ final class ParallelValuation {
     static final class Audit {
         private final int[][] counts = new int[Model.values().length][6];
         private final java.util.Set<String> discoveries = new java.util.HashSet<>();
+        private final java.util.Map<String, java.util.Map<String, List<Integer>>> bySymbol = new java.util.TreeMap<>();
+        private final boolean detailed;
+        Audit(boolean detailed) { this.detailed = detailed; }
+
         void record(String symbol, List<Evidence> inputs, boolean adverse) {
             for (var model : Model.values()) {
                 var result = evaluate(inputs, adverse, model);
                 int[] row = counts[model.ordinal()];
                 if (result.conflict()) row[4]++;
-                if (result.score() != null) row[result.score().level(ValueAlertMeter.DEFAULT)]++;
+                if (result.score() != null) {
+                    int tier = result.score().level(ValueAlertMeter.DEFAULT);
+                    row[tier]++;
+                    if (detailed) bySymbol.computeIfAbsent(symbol, unused -> new java.util.TreeMap<>())
+                            .put(model.name(), List.of(tier, result.score().points(), result.confidence(), result.sources()));
+                }
                 else if (!adverse && !result.conflict() && result.sources() >= 2) {
                     row[5]++;
                     discoveries.add(symbol);
@@ -104,6 +113,7 @@ final class ParallelValuation {
                         .put("tiers", new org.json.JSONArray().put(row[1]).put(row[2]).put(row[3]))
                         .put("conflict_holds", row[4]).put("exploration", row[5]));
             }
+            if (detailed) result.put("by_symbol", new org.json.JSONObject(bySymbol));
             return result.put("exploration_sample", new org.json.JSONArray(MarketActivityAssessment.explore(discoveries, seed)));
         }
     }

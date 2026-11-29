@@ -286,7 +286,7 @@ final class UsDeviceFinancials {
         int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0;
         int compositeAdded = 0, compositeNonValue = 0, bookHistoryAdded = 0;
         var compositeAudit = new JSONObject();
-        var fusion = new ParallelValuation.Audit();
+        var fusion = new ParallelValuation.Audit(history.optBoolean("activity_audit"));
         int fused = 0;
         int activityAdded = 0, activityNonMatch = 0;
         var marketExploration = new HashSet<String>();

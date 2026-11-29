@@ -30,6 +30,8 @@ public class ParallelValuationTest {
         var result = ParallelValuation.evaluate(List.of(finance, market, activity), false, ParallelValuation.Model.WEIGHTED);
         assertNotNull(result.score());
         assertEquals(3, result.score().level(ValueAlertMeter.DEFAULT));
+        assertEquals(3, ParallelValuation.evaluate(List.of(finance, market), false, ParallelValuation.Model.WEIGHTED)
+                .score().level(ValueAlertMeter.DEFAULT));
         assertNull(ParallelValuation.evaluate(List.of(finance, market, activity), true, ParallelValuation.Model.WEIGHTED).score());
     }
 }
