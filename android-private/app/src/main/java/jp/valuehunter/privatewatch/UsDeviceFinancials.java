@@ -589,6 +589,17 @@ final class UsDeviceFinancials {
                 if (marketOnly.points() >= 70) marketOnlyCandidates.add(symbol);
             }
         }
+        int shockAssessable = 0, shockCandidates = 0, shockAlreadyAssessed = 0;
+        var shockSymbols = new JSONArray();
+        for (var symbol : new java.util.TreeSet<>(prices.keySet())) {
+            var shock = verifiedPriceShock(day, symbol, prices.get(symbol), history);
+            if (shock == null) continue;
+            shockAssessable++;
+            if (!shock.optBoolean("shock")) continue;
+            shockCandidates++;
+            if (observedSymbols.contains(symbol)) shockAlreadyAssessed++;
+            if (auditActivity) shockSymbols.put(symbol);
+        }
         var sampledExploration = MarketActivityAssessment.explore(marketExploration, day.toEpochDay());
         var diagnostics = new JSONObject()
                 .put("financial_records", records.length())
@@ -608,6 +619,10 @@ final class UsDeviceFinancials {
                 .put("us_alternative_operating_inputs", sectorCandidates)
                 .put("us_operating_peer_added", peerAssessed)
                 .put("us_market_paths_verified", marketPrices.size())
+                .put("us_price_shock_assessable", shockAssessable)
+                .put("us_price_shock_candidates", shockCandidates)
+                .put("us_price_shock_already_assessed", shockAlreadyAssessed)
+                .put("us_price_shock_symbols", shockSymbols)
                 .put("us_market_exploration_candidates", marketExploration.size())
                 .put("us_market_relative_exploration_candidates", marketOnlyCandidates.size())
                 .put("us_market_exploration_sample", new JSONArray(sampledExploration))
@@ -1060,9 +1075,29 @@ final class UsDeviceFinancials {
                 .put("cik", target.getInt("cik")).put("market_only", true).put("partial_value", true);
     }
 
+    // Price-only observations are exploration signals, not valuation evidence.
+    static JSONObject verifiedPriceShock(LocalDate day, String symbol, BigDecimal close, JSONObject history) {
+        if (close == null || close.signum() <= 0 || !day.toString().equals(history.optString("date"))
+                || !"IWV".equals(history.optString("benchmark"))) return null;
+        var paths = history.optJSONObject("price_shocks");
+        var row = paths == null ? null : paths.optJSONObject(symbol);
+        if (row == null || row.optInt("sessions") < 6 || row.optInt("sessions") > 21) return null;
+        try {
+            if (close.compareTo(new BigDecimal(row.getString("close"))) != 0) return null;
+            var one = new BigDecimal(row.getString("one_day"));
+            var five = new BigDecimal(row.getString("five_day"));
+            if (one.compareTo(BigDecimal.ONE.negate()) <= 0 || five.compareTo(BigDecimal.ONE.negate()) <= 0) return null;
+            boolean shock = one.compareTo(new BigDecimal("-0.08")) <= 0 || five.compareTo(new BigDecimal("-0.15")) <= 0;
+            if (!(row.opt("shock") instanceof Boolean) || shock != row.optBoolean("shock")) return null;
+            return row;
+        } catch (JSONException | NumberFormatException invalid) { return null; }
+    }
+
     static int marketActivityPriority(LocalDate day, String symbol, Map<String, BigDecimal> closes, JSONObject history) {
         var close = closes.get(symbol);
         if (close == null) return 0;
+        var shock = verifiedPriceShock(day, symbol, close, history);
+        if (shock != null && shock.optBoolean("shock")) return 4;
         var path = marketPrices(day, Map.of(symbol, close), history).get(symbol);
         if (path == null) return 0;
         if (MarketActivityAssessment.assess(path, List.of(), false, false).status() == MarketActivityAssessment.Status.EXPLORATION)
