@@ -14,6 +14,8 @@ on:
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/UsDeviceFinancials.java'
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/UsFinancialFacts.java'
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/JpxOperatingValuation.java'
+      - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/JpxDailyCheck.java'
+      - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/JpxHistoryReference.java'
       - 'android-private/tools/us_market_history_probe.py'
       - 'android-private/tools/us_finzdata_probe.py'
       - 'android-private/tools/us_alpaca_close_probe.py'

@@ -171,9 +171,16 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         var baseline = comparison.meterRows(screening, finance, rights);
         var history = JpxHistoryReference.load(context);
         var historyRows = comparison.meterRows(screening, finance, rights, history.pricesOnly());
+        var earningsPeers = comparison.meterRows(screening, finance, rights, history.withoutOperatingPeers());
         var rows = comparison.meterRows(screening, finance, rights, history);
         int historyAdded = historyRows.length() - baseline.length();
-        int peerAdded = rows.length() - historyRows.length();
+        int peerAdded = earningsPeers.length() - historyRows.length();
+        int operatingPeersAdded = rows.length() - earningsPeers.length();
+        int operatingPeersRejected = 0;
+        for (var keys = rows.keys(); keys.hasNext();) {
+            String code = keys.next();
+            if (!earningsPeers.has(code) && rows.getJSONArray(code).getInt(1) == 0) operatingPeersRejected++;
+        }
         var acquisition = new JSONObject();
         var holdCounts = new java.util.TreeMap<String, Integer>();
         var strictExclusionsWithAnnual = new java.util.TreeMap<String, Integer>();
@@ -221,6 +228,8 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
                 .put("edinet_crosschecked_added", crosschecked)
                 .put("history_recovery_assessed", historyAdded)
                 .put("peer_recovery_assessed", peerAdded)
+                .put("operating_peer_recovery_assessed", operatingPeersAdded)
+                .put("operating_peer_supported_non_value", operatingPeersRejected)
                 .put("annual_hold_reasons", new JSONObject(holdCounts))
                 .put("trading_date", day.toString()).put("close_source", report.source())
                 .put("source_pdf_sha256", digest(pdf))

@@ -21,6 +21,19 @@ public class JpxAutomaticFinanceTest {
     private static final LocalDate RELEASED = LocalDate.of(2026, 5, 11);
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
 
+    @Test public void nonPerPeerGradeNeedsSeparateHistoryAndOperatingImprovementForUltra() {
+        var facts = new JpxAnnualSummary.OperatingFacts(BigDecimal.valueOf(30), BigDecimal.valueOf(200),
+                BigDecimal.valueOf(100), BigDecimal.valueOf(70), BigDecimal.TEN,
+                BigDecimal.valueOf(15), BigDecimal.TEN, BigDecimal.valueOf(25));
+        var yield = new BigDecimal("0.30");
+        assertEquals(1, JpxDailyCheck.Comparison.operatingPeerGrade(facts, yield, false)
+                .level(ValueAlertMeter.DEFAULT));
+        assertEquals(2, JpxDailyCheck.Comparison.operatingPeerGrade(facts, new BigDecimal("0.12"), true)
+                .level(ValueAlertMeter.DEFAULT));
+        assertEquals(3, JpxDailyCheck.Comparison.operatingPeerGrade(facts, yield, true)
+                .level(ValueAlertMeter.DEFAULT));
+    }
+
     @Test public void sameIndustryPeerComparisonRecoversOnlyWithEnoughPeers() throws Exception {
         var entries = new HashMap<String, JpxAutomaticFinance.Entry>();
         var quotes = new HashMap<String, JpxCloseTable.Sessions>();

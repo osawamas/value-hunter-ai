@@ -295,8 +295,10 @@ final class JpxDailyCheck {
                     if (peer != null && score == null) score = peer;
                     else if (peer != null) score = new ValueAlertMeter.Score(78, 2, 3);
                 }
-                if (score == null && operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())) {
-                    score = peerOperatingScore(code, annual, report, finance, rights, history, close);
+                if (history.operatingPeersEnabled() && (score == null || score.ceiling() == 0)
+                        && operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())) {
+                    var operatingPeer = peerOperatingScore(code, annual, report, finance, rights, history, close);
+                    if (score == null || (operatingPeer != null && operatingPeer.ceiling() > 0)) score = operatingPeer;
                 }
                 if (score != null) {
                     score = JpxDisclosureEvidence.adjust(score, entry.events(), day);
@@ -348,16 +350,36 @@ final class JpxDailyCheck {
             }
             if (sales.size() < 8) return null;
             var facts = annual.operating();
-            boolean cheap = current.priceToSales().compareTo(peerMedian(sales).multiply(new BigDecimal("0.70"))) <= 0
-                    && current.cashYield().compareTo(peerMedian(cash)) > 0
+            var salesMedian = peerMedian(sales);
+            var cashMedian = peerMedian(cash);
+            boolean cheap = current.priceToSales().compareTo(salesMedian.multiply(new BigDecimal("0.70"))) <= 0
+                    && current.cashYield().compareTo(cashMedian) > 0
                     && current.cashYield().compareTo(new BigDecimal("0.10")) >= 0;
-            boolean sound = annual.bps() != null && annual.bps().signum() > 0
-                    && facts.operatingProfit() != null && facts.operatingProfit().signum() > 0
+            boolean weak = (annual.bps() != null && annual.bps().signum() <= 0)
+                    || facts.operatingProfit() != null && facts.operatingProfit().signum() < 0
+                    || current.cashYield().signum() <= 0;
+            boolean expensive = current.priceToSales().compareTo(salesMedian) >= 0
+                    && current.cashYield().compareTo(cashMedian) <= 0;
+            if (weak || expensive) return new ValueAlertMeter.Score(0, 0, 2);
+            boolean sound = facts.operatingProfit() != null && facts.operatingProfit().signum() > 0
                     && facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.40"))) >= 0;
-            if (cheap && sound) return new ValueAlertMeter.Score(65, 1, 3);
-            if (!cheap || (annual.bps() != null && annual.bps().signum() <= 0))
-                return new ValueAlertMeter.Score(0, 0, 2);
-            return null;
+            if (!cheap || !sound) return null;
+            boolean historyConfirmed = history.supportsRecovery(code, day, close, rights);
+            return operatingPeerGrade(facts, current.cashYield(), historyConfirmed);
+        }
+
+        static ValueAlertMeter.Score operatingPeerGrade(JpxAnnualSummary.OperatingFacts facts,
+                BigDecimal cashYield, boolean historyConfirmed) {
+            if (!historyConfirmed) return new ValueAlertMeter.Score(65, 1, 3);
+            boolean expandingProfit = facts.priorProfit() != null && facts.priorProfit().signum() > 0
+                    && facts.operatingProfit().compareTo(facts.priorProfit()) > 0;
+            boolean expandingCash = facts.priorCashFlow() != null && facts.priorCashFlow().signum() > 0
+                    && facts.cashFlow().compareTo(facts.priorCashFlow()) >= 0;
+            if (expandingProfit && expandingCash && cashYield.compareTo(new BigDecimal("0.25")) >= 0
+                    && facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.60"))) >= 0) {
+                return new ValueAlertMeter.Score(88, 3, 5);
+            }
+            return new ValueAlertMeter.Score(78, 2, 4);
         }
 
         private static BigDecimal peerMedian(java.util.ArrayList<BigDecimal> values) {

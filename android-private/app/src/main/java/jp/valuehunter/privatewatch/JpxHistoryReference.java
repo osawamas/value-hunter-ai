@@ -20,7 +20,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class JpxHistoryReference {
     private static final String ASSET = "jpx-history.json";
     private static final int MAX_BYTES = 2_097_152;
-    private static final JpxHistoryReference EMPTY = new JpxHistoryReference(Map.of(), null, Map.of());
+    private static final JpxHistoryReference EMPTY = new JpxHistoryReference(Map.of(), null, Map.of(), true);
 
     private record Bounds(BigDecimal low, BigDecimal high) {}
 
@@ -30,11 +30,13 @@ final class JpxHistoryReference {
 
     private final LocalDate sectorDate;
     private final Map<String, String> sectors;
+    private final boolean operatingPeers;
 
-    private JpxHistoryReference(Map<String, Range> byCode, LocalDate sectorDate, Map<String, String> sectors) {
+    private JpxHistoryReference(Map<String, Range> byCode, LocalDate sectorDate, Map<String, String> sectors, boolean operatingPeers) {
         this.byCode = byCode;
         this.sectorDate = sectorDate;
         this.sectors = sectors;
+        this.operatingPeers = operatingPeers;
     }
 
     String sector(String code, LocalDate session) {
@@ -43,7 +45,15 @@ final class JpxHistoryReference {
     }
 
     JpxHistoryReference pricesOnly() {
-        return new JpxHistoryReference(byCode, null, Map.of());
+        return new JpxHistoryReference(byCode, null, Map.of(), false);
+    }
+
+    JpxHistoryReference withoutOperatingPeers() {
+        return new JpxHistoryReference(byCode, sectorDate, sectors, false);
+    }
+
+    boolean operatingPeersEnabled() {
+        return operatingPeers && !sectors.isEmpty();
     }
 
     static JpxHistoryReference empty() {
@@ -101,7 +111,7 @@ final class JpxHistoryReference {
                 sectors.clear();
             }
         }
-        return new JpxHistoryReference(Map.copyOf(ranges), sectorDate, Map.copyOf(sectors));
+        return new JpxHistoryReference(Map.copyOf(ranges), sectorDate, Map.copyOf(sectors), true);
     }
 
     private static Bounds bounds(JSONObject row) {
@@ -116,18 +126,22 @@ final class JpxHistoryReference {
 
     ValueAlertMeter.Score corroborateEarnings(String code, LocalDate session, BigDecimal close,
             BigDecimal earningsPerShare, JpxShareRights rights) {
+        return earningsPerShare.signum() > 0
+                && close.compareTo(earningsPerShare.multiply(BigDecimal.TEN)) <= 0
+                && supportsRecovery(code, session, close, rights)
+                ? new ValueAlertMeter.Score(65, 1, 2) : null;
+    }
+
+    boolean supportsRecovery(String code, LocalDate session, BigDecimal close, JpxShareRights rights) {
         var range = byCode.get(code);
         if (range == null || range.bounds() == null || range.months() != 60
                 || !range.last().isBefore(session) || range.last().isBefore(session.minusDays(45))
-                || !rights.holdReason(code, range.last(), session).isEmpty()
-                || earningsPerShare.signum() <= 0 || close.signum() <= 0) return null;
+                || !rights.holdReason(code, range.last(), session).isEmpty() || close.signum() <= 0) return false;
         var bounds = range.bounds();
         var span = bounds.high().subtract(bounds.low());
         var reboundFloor = bounds.low().add(span.multiply(range.position().add(new BigDecimal("0.02"))));
         var lowerThird = bounds.low().add(span.multiply(new BigDecimal("0.33")));
-        boolean supported = close.compareTo(reboundFloor) >= 0 && close.compareTo(lowerThird) <= 0
-                && close.compareTo(earningsPerShare.multiply(BigDecimal.valueOf(10))) <= 0;
-        return supported ? new ValueAlertMeter.Score(65, 1, 2) : null;
+        return close.compareTo(reboundFloor) >= 0 && close.compareTo(lowerThird) <= 0;
     }
 
     void appendHtml(StringBuilder message, String code, LocalDate session,
