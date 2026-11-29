@@ -162,6 +162,26 @@ final class UsDisclosureEvidence {
         }
     }
 
+    static boolean marketAdverse(JSONObject row, LocalDate day) {
+        if (adjust(new ValueAlertMeter.Score(100, 3, 2), row, day).points() < 100) return true;
+        var events = row.optJSONArray("disclosure_events");
+        if (events == null) return false;
+        for (int index = 0; index < events.length(); index++) {
+            var event = events.optJSONObject(index);
+            if (event == null || event.optInt("cik", -1) != row.optInt("cik", -2)) continue;
+            try {
+                var filed = LocalDate.parse(event.getString("day"));
+                if (!filed.isBefore(day) || filed.isBefore(day.minusDays(30))) continue;
+                var items = event.getJSONArray("items");
+                for (int item = 0; item < items.length(); item++)
+                    if ("1.02".equals(items.optString(item))) return true;
+            } catch (JSONException | java.time.DateTimeException invalid) {
+                // A malformed event does not establish a termination.
+            }
+        }
+        return false;
+    }
+
     static ValueAlertMeter.Score adjust(ValueAlertMeter.Score score, JSONObject row, LocalDate day) {
         var events=row.optJSONArray("disclosure_events");
         if(events==null) return score;
@@ -178,7 +198,7 @@ final class UsDisclosureEvidence {
                     if ("1.03".equals(item)) {
                         return new ValueAlertMeter.Score(Math.max(0, score.points() - 10), 0, score.confirmed());
                     }
-                    if (List.of("1.02", "2.04", "2.06", "4.02").contains(item)) risk = true;
+                    if (List.of("2.04", "2.06", "4.02").contains(item)) risk = true;
                 }
             } catch(JSONException | java.time.DateTimeException invalid) { }
         }

@@ -320,7 +320,7 @@ final class UsDeviceFinancials {
                 var activity = MarketActivityAssessment.assess(path,
                         MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol)),
                         UsDisclosureEvidence.activity(row, day),
-                        UsDisclosureEvidence.adjust(new ValueAlertMeter.Score(100, 3, 2), row, day).points() < 100);
+                        UsDisclosureEvidence.marketAdverse(row, day));
                 boolean value = activity.status() == MarketActivityAssessment.Status.RELATIVE_VALUE;
                 if (!value && activity.status() != MarketActivityAssessment.Status.NON_MATCH) continue;
                 int cik = row.getInt("cik");
@@ -384,7 +384,7 @@ final class UsDeviceFinancials {
             var activity = marketPrice == null ? null : MarketActivityAssessment.assess(marketPrice,
                     MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol)),
                     UsDisclosureEvidence.activity(row, day),
-                    UsDisclosureEvidence.adjust(new ValueAlertMeter.Score(100, 3, 2), row, day).points() < 100
+                    UsDisclosureEvidence.marketAdverse(row, day)
                             || Integer.valueOf(0).equals(meterBalance(row)));
             boolean bookAndHistory = composite == null && needsAlternative && !partial
                     && recovery == null && operatingRecovery == null && peerScore == null;
@@ -515,7 +515,7 @@ final class UsDeviceFinancials {
             var comparisons = MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol));
             var row = activityRows.get(symbol);
             var evidence = row == null ? MarketActivityAssessment.Activity.EMPTY : UsDisclosureEvidence.activity(row, day);
-            boolean adverse = row != null && (UsDisclosureEvidence.adjust(new ValueAlertMeter.Score(100, 3, 2), row, day).points() < 100
+            boolean adverse = row != null && (UsDisclosureEvidence.marketAdverse(row, day)
                     || Integer.valueOf(0).equals(meterBalance(row)));
             var marketOnly = MarketActivityAssessment.assess(item.getValue(), comparisons, MarketActivityAssessment.Activity.EMPTY, adverse);
             if (auditActivity) {

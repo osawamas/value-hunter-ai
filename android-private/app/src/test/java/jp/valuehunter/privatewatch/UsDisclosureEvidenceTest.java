@@ -20,6 +20,16 @@ public class UsDisclosureEvidenceTest {
    assertFalse(UsDisclosureEvidence.hasCommercialAgreement(row, filed));
  }
 
+ @Test public void commercialTerminationBlocksMarketActivityWithoutChangingFinancialScore() throws Exception {
+   var day = LocalDate.parse("2026-11-26");
+   var event = new JSONObject().put("day", day.minusDays(1).toString()).put("cik", 1234)
+           .put("items", new JSONArray().put("1.02"));
+   var row = new JSONObject().put("cik", 1234).put("disclosure_events", new JSONArray().put(event));
+   var score = new ValueAlertMeter.Score(70, 1, 3);
+   assertTrue(UsDisclosureEvidence.marketAdverse(row, day));
+   assertEquals(score, UsDisclosureEvidence.adjust(score, row, day));
+ }
+
  @Test public void asOfIdentityAndNoContractBonus() throws Exception {
    var day=LocalDate.parse("2026-11-26");
    var recent=new JSONObject().put("form",new JSONArray().put("8-K").put("8-K").put("8-K"))
