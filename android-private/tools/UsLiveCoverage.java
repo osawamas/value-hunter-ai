@@ -165,6 +165,7 @@ public final class UsLiveCoverage {
         var factsByIssuer = new java.util.HashMap<Integer, JSONObject>();
         var originals = new DisclosureBudget(contact);
         try (var archive = companyFactsArchive(report); var submissions = submissionsArchive(report)) {
+            var submissionEntries = new SubmissionEntries(submissions, report);
             for (; processed < targets.length() && Instant.now().isBefore(deadline); processed++) {
                 var target = targets.getJSONObject(processed);
                 int cik = target.getInt("cik");
@@ -235,7 +236,7 @@ public final class UsLiveCoverage {
                     result = new UsDeviceFinancials.FetchAssessment(null, "sec_unusable_financial_row");
                 }
                 if (result.row() != null) {
-                    var original = attachSubmissions(submissions, cik, day, result.row());
+                    var original = submissionEntries.attach(cik, day, result.row());
                     if (original != null && Duration.between(Instant.now(), deadline).toSeconds() > 30)
                         originals.check(original, result.row());
                     rows.put(result.row());
@@ -275,23 +276,58 @@ public final class UsLiveCoverage {
         return null;
     }
 
-    private static UsDisclosureEvidence.Original attachSubmissions(java.util.zip.ZipFile archive, int cik, java.time.LocalDate day,
-                                          JSONObject row) {
-        if (archive == null) return null;
-        var entry = archive.getEntry(String.format(Locale.ROOT, "CIK%010d.json", cik));
-        int sizeLimit = 4 * 1024 * 1024;
-        if (entry == null || entry.getSize() > sizeLimit) return null;
-        try (var stream = archive.getInputStream(entry)) {
-            var bytes = stream.readNBytes(sizeLimit + 1);
-            if (bytes.length > sizeLimit) return null;
-            var payload = new JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
-            String sic = UsDisclosureEvidence.industryCode(payload, cik);
-            if (!sic.isEmpty()) row.put("sec_sic", sic);
-            row.put("disclosure_events", UsDisclosureEvidence.read(payload, cik, day));
-            return row.has("operating_recovery") && UsDeviceFinancials.nonPositiveFinancials(row)
-                    ? UsDisclosureEvidence.recentAgreement(payload, cik, day) : null;
-        } catch (IOException | JSONException ignored) {
-            // Industry metadata is optional when the issuer or archive cannot be verified.
+    private static final class SubmissionEntries {
+        final java.util.zip.ZipFile archive;
+        final java.util.Map<Integer, java.util.zip.ZipEntry> byCik = new java.util.HashMap<>();
+        final java.util.Set<Integer> ambiguous = new java.util.HashSet<>();
+        final JSONObject outcomes = new JSONObject();
+
+        SubmissionEntries(java.util.zip.ZipFile archive, JSONObject report) throws JSONException {
+            this.archive = archive;
+            report.put("sec_submissions_outcomes", outcomes);
+            if (archive == null) return;
+            var pattern = java.util.regex.Pattern.compile("(?:.*/)?(?:CIK)?([0-9]{1,10})[.]json",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+            var entries = archive.entries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                var match = pattern.matcher(entry.getName());
+                if (entry.isDirectory() || !match.matches()) continue;
+                long cik = Long.parseLong(match.group(1));
+                if (cik <= 0 || cik > Integer.MAX_VALUE || ambiguous.contains((int) cik)) continue;
+                if (byCik.putIfAbsent((int) cik, entry) != null) {
+                    byCik.remove((int) cik);
+                    ambiguous.add((int) cik);
+                }
+            }
+            report.put("sec_submissions_indexed_issuers", byCik.size())
+                    .put("sec_submissions_ambiguous_issuers", ambiguous.size());
+        }
+
+        UsDisclosureEvidence.Original attach(int cik, java.time.LocalDate day, JSONObject row) throws JSONException {
+            if (archive == null) return null;
+            var entry = byCik.get(cik);
+            int sizeLimit = 4 * 1024 * 1024;
+            if (entry == null) return missing(ambiguous.contains(cik) ? "ambiguous_entry" : "entry_not_found");
+            if (entry.getSize() > sizeLimit) return missing("entry_size_limit");
+            try (var stream = archive.getInputStream(entry)) {
+                var bytes = stream.readNBytes(sizeLimit + 1);
+                if (bytes.length > sizeLimit) return missing("entry_size_limit");
+                var payload = new JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+                if (!UsFinancialFacts.matchesIssuer(payload, cik)) return missing("cik_mismatch");
+                String sic = UsDisclosureEvidence.industryCode(payload, cik);
+                if (!sic.isEmpty()) row.put("sec_sic", sic);
+                missing(sic.isEmpty() ? "industry_missing" : "industry_verified");
+                row.put("disclosure_events", UsDisclosureEvidence.read(payload, cik, day));
+                return row.has("operating_recovery") && UsDeviceFinancials.nonPositiveFinancials(row)
+                        ? UsDisclosureEvidence.recentAgreement(payload, cik, day) : null;
+            } catch (IOException | JSONException rejected) {
+                return missing("entry_unreadable");
+            }
+        }
+
+        private UsDisclosureEvidence.Original missing(String outcome) throws JSONException {
+            outcomes.put(outcome, outcomes.optInt(outcome) + 1);
             return null;
         }
     }

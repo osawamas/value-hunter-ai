@@ -26,7 +26,8 @@ public class UsDisclosureEvidenceTest {
     .put("filingDate",new JSONArray().put("2026-11-25").put("2026-11-25").put("2026-11-26"))
     .put("items",new JSONArray().put("1.01").put("2.06,4.02").put("1.03"))
     .put("accessionNumber",new JSONArray().put("0000001234-26-000001").put("0000001234-26-000002").put("0000001234-26-000003"));
-   var payload=new JSONObject().put("cik","1234").put("filings",new JSONObject().put("recent",recent));
+   var payload=new JSONObject().put("cik","0000001234").put("sic","3571").put("filings",new JSONObject().put("recent",recent));
+   assertEquals("3571", UsDisclosureEvidence.industryCode(payload, 1234));
    var events=UsDisclosureEvidence.read(payload,1234,day);
    assertEquals(1,events.length());
    assertEquals(0,UsDisclosureEvidence.read(payload,999,day).length());

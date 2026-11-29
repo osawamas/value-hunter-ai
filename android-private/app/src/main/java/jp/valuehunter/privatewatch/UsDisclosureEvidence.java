@@ -7,12 +7,12 @@ final class UsDisclosureEvidence {
     static String url(int cik) { return String.format(Locale.ROOT,"https://data.sec.gov/submissions/CIK%010d.json",cik); }
     static String industryCode(JSONObject payload, int cik) {
         String sic = payload.optString("sic");
-        return payload.optInt("cik", -1) == cik && sic.matches("[1-9][0-9]{3}|0[1-9][0-9]{2}") ? sic : "";
+        return UsFinancialFacts.matchesIssuer(payload, cik) && sic.matches("[1-9][0-9]{3}|0[1-9][0-9]{2}") ? sic : "";
     }
 
     static JSONArray read(JSONObject payload, int cik, LocalDate day) throws JSONException {
         var result = new JSONArray();
-        if (payload.optInt("cik",-1) != cik) return result;
+        if (!UsFinancialFacts.matchesIssuer(payload, cik)) return result;
         var recent = payload.getJSONObject("filings").getJSONObject("recent");
         var forms = recent.getJSONArray("form");
         var dates = recent.getJSONArray("filingDate");
@@ -38,7 +38,7 @@ final class UsDisclosureEvidence {
     record Original(LocalDate filed, int cik, String accession, String url) {}
 
     static Original recentAgreement(JSONObject payload, int cik, LocalDate day) {
-        if (payload.optInt("cik", -1) != cik) return null;
+        if (!UsFinancialFacts.matchesIssuer(payload, cik)) return null;
         var filings = payload.optJSONObject("filings");
         var recent = filings == null ? null : filings.optJSONObject("recent");
         if (recent == null) return null;
