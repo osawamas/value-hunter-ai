@@ -645,6 +645,18 @@ final class JpxDailyCheck {
                     dividendIntervalVerifiedFree, minimumAbsolutePercent);
         }
 
+        // Separate price-first exploration across the entire listing scope,
+        // including financially assessed issuers. No formal valuation promotion.
+        List<PriceOnlyScreen.RapidMove> verifiedPriceFirstDeclines(Set<String> exclusions,
+                BigDecimal threshold) {
+            if (exclusions == null || previous == null || !previous.date().isBefore(latest.date())) return List.of();
+            var codes = latest.universe() == null ? latest.quotes().keySet() : latest.universe().codes();
+            return PriceOnlyScreen.rapidMoves(codes, Set.of(),
+                    previous::close, latest::close, code -> !exclusions.contains(code),
+                    code -> !exclusions.contains(code), threshold).stream()
+                    .filter(move -> move.percent().signum() < 0).collect(java.util.stream.Collectors.toUnmodifiableList());
+        }
+
         private ReferenceChange automaticChange(String code, JpxShareRights rights,
                                                 JpxAutomaticFinance.Batch finance, JpxAutomaticFinance.Entry entry) {
             var held = new Candidate(code, 0, Level.HELD);
