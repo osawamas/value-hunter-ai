@@ -3,10 +3,23 @@ from decimal import Decimal
 import sqlite3
 import unittest
 
-from us_alpaca_history import DownloadBudget, collect, pages, schema, update_batch, valuation_history
+from us_alpaca_history import DownloadBudget, collect, pages, schema, update_batch, valuation_history, price_shock
 
 
 class HistoryCollectionTest(unittest.TestCase):
+    def test_price_shock_without_financial_data(self):
+        day = date(2026, 11, 27)
+        days = sorted(day - timedelta(days=n) for n in range(9)
+                      if (day - timedelta(days=n)).weekday() < 5)
+        series = [(session, Decimal("100")) for session in days]
+        series[-1] = (day, Decimal("88"))
+        result = price_shock(series, set(days), day)
+        self.assertTrue(result["shock"])
+        self.assertEqual(Decimal(result["one_day"]), Decimal("-0.12"))
+        self.assertIsNone(price_shock(series[:-1], set(days), day))
+        self.assertIsNone(price_shock(series[:2] + series[3:], set(days), day))
+        self.assertFalse(price_shock([(session, Decimal("100")) for session in days], set(days), day)["shock"])
+
     def test_resumes_at_the_first_uncommitted_batch(self):
         day = date(2026, 11, 27)
         with sqlite3.connect(":memory:") as db:
