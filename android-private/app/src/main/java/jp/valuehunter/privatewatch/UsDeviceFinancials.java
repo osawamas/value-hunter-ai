@@ -568,6 +568,9 @@ final class UsDeviceFinancials {
                         if (balance == null) barriers.put("missing_balance_quality");
                         else if (balance == 0) barriers.put("adverse_balance");
                         else if (balance < 70) barriers.put("weak_balance");
+                        String sic = financial.optString("sec_sic");
+                        if (sic.startsWith("6") || sic.startsWith("49")) barriers.put("non_comparable_industry");
+                        if (facts != null) auditOperatingBarriers(financial, facts, price, day, barriers);
                         if (!historySupports(history, symbol, day, price)) barriers.put("no_verified_price_recovery");
                         if (!Double.isFinite(historicPriceRatio(history, symbol, day, price)))
                             barriers.put("missing_annual_price_path");
@@ -630,6 +633,37 @@ final class UsDeviceFinancials {
             }
         }
         counts.merge(outcome, 1, Integer::sum);
+    }
+
+    private static void auditOperatingBarriers(JSONObject row, JSONObject facts, BigDecimal close,
+                                               LocalDate day, JSONArray barriers) throws JSONException {
+        try {
+            LocalDate period = LocalDate.parse(facts.getString("end"));
+            if (period.isBefore(day.minusMonths(13))) barriers.put("stale_operating_financials");
+            if (!period.isBefore(day) || !LocalDate.parse(row.getString("filed")).isBefore(day)
+                    || !LocalDate.parse(row.getString("share_date")).isBefore(day))
+                barriers.put("financial_evidence_not_available_as_of_close");
+            var cash = new BigDecimal(facts.getString("cash"));
+            var priorCash = new BigDecimal(facts.getString("prior_cash"));
+            var sales = new BigDecimal(facts.getString("sales"));
+            var priorSales = new BigDecimal(facts.getString("prior_sales"));
+            var cap = close.multiply(new BigDecimal(row.getString("shares")));
+            if (cap.signum() <= 0 || cash.signum() <= 0 || priorCash.signum() <= 0
+                    || sales.signum() <= 0 || priorSales.signum() <= 0) {
+                barriers.put("non_positive_operating_inputs");
+                return;
+            }
+            if (sales.compareTo(priorSales.multiply(new BigDecimal("0.85"))) < 0)
+                barriers.put("sales_deterioration");
+            if (cash.compareTo(priorCash.multiply(new BigDecimal("0.80"))) < 0)
+                barriers.put("operating_cash_deterioration");
+            if (cash.compareTo(cap.multiply(new BigDecimal("0.075"))) < 0)
+                barriers.put("below_cheap_cash_yield");
+            if (cap.compareTo(sales.multiply(new BigDecimal("1.50"))) > 0)
+                barriers.put("above_cheap_sales_multiple");
+        } catch (JSONException | DateTimeParseException | NumberFormatException invalid) {
+            barriers.put("malformed_operating_evidence");
+        }
     }
 
     private enum CompositePolicy { STANDARD, SHADOW_ONE_CORROBORATOR,
@@ -710,6 +744,7 @@ final class UsDeviceFinancials {
             int points = cashYield >= 0.15 && multiple <= 0.75 ? 83 : cashYield >= 0.10 && multiple <= 1.0 ? 73 : 64;
             if (priceRecovery) points += 7;
             if (salesTrend >= 1.02 && cashTrend >= 1.02) points += 5;
+            if (!row.optBoolean("operating_only") && nonPositiveFinancials(row)) points -= 4;
             if (earningsDeterioration) points -= 8;
             if (UsDisclosureEvidence.hasCommercialAgreement(row, day)
                     || facts.optBoolean("repurchases_within_operating_cash")) points += 2;

@@ -9,6 +9,37 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class UsDeviceFinancialBreakdownTest {
+    @Test public void compositeUsesCashTrendAndBalanceWithoutDemandingPriceRecovery() throws Exception {
+        var day = LocalDate.parse("2026-11-23");
+        var rows = new JSONArray()
+                .put(peerRow("COMPOSITE", 10, -10, "3571", 100, 90))
+                .put(peerRow("EXPENSIVE", 11, -10, "3572", 100, 90))
+                .put(peerRow("ADVERSE", 12, -10, "3573", 100, 90).put("meter_balance", 0))
+                .put(peerRow("SHADOW", 13, -10, "3574", 100, 90));
+        var prices = Map.of("COMPOSITE", BigDecimal.valueOf(9), "EXPENSIVE", BigDecimal.valueOf(30),
+                "ADVERSE", BigDecimal.valueOf(9), "SHADOW", BigDecimal.valueOf(13));
+        var result = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "b".repeat(64),
+                rows, prices, new UsScreen.Fx(day, 150), Map.of());
+        var diagnostics = result.getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(2, diagnostics.getInt("us_composite_added"));
+        assertEquals(1, diagnostics.getInt("us_composite_non_value"));
+        var evidence = diagnostics.getJSONObject("us_composite_evidence");
+        assertTrue(evidence.getJSONObject("COMPOSITE").getInt("confidence") >= 50);
+        assertEquals(1, evidence.getJSONObject("COMPOSITE").getInt("tier"));
+        assertEquals(0, evidence.getJSONObject("EXPENSIVE").getInt("tier"));
+        assertFalse(evidence.has("ADVERSE"));
+        assertFalse(evidence.has("SHADOW"));
+        var checkpoint = new JSONObject().put("coverage_listing_date", day.toString())
+                .put("coverage_symbols", new JSONArray(prices.keySet())).put("results", rows)
+                .put("replay_condition_audit", true);
+        var replay = UsDeviceFinancials.scopedAssessment(day, UsDoltCloses.SOURCE, "b".repeat(64), checkpoint,
+                prices, new UsScreen.Fx(day, 150), Map.of());
+        assertEquals(2, replay.getJSONObject("condition_barriers_by_symbol").length());
+        assertEquals(1, replay.getJSONObject("condition_barriers").getInt("adverse_balance"));
+        assertEquals(1, replay.getJSONObject("shadow_extra_assessed").getInt("SHADOW_LOWER_CASH_YIELD"));
+        assertEquals(1, replay.getJSONObject("shadow_extra_assessed_confidence_under_60").getInt("SHADOW_LOWER_CASH_YIELD"));
+    }
+
     @Test public void operatingPeersSeparateNonValueFromMissingEvidenceWithoutUsingPer() throws Exception {
         var day = LocalDate.parse("2026-11-23");
         var rows = new JSONArray();
