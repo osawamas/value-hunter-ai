@@ -283,7 +283,7 @@ final class UsDeviceFinancials {
         int partialInsufficient = 0, partialWithinBudget = 0;
         int partialAssessed = 0, partialEligible = 0, strictAssessed = 0, strictEligible = 0;
         int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0;
-        int compositeAdded = 0, compositeNonValue = 0;
+        int compositeAdded = 0, compositeNonValue = 0, bookHistoryAdded = 0;
         var compositeAudit = new JSONObject();
         int peerPromotions = 0, peerWithOriginalDisclosure = 0;
         int industryRows = 0, sectorCandidates = 0, sparseCandidates = 0;
@@ -335,6 +335,9 @@ final class UsDeviceFinancials {
                     ? independentOperatingScore(inputs, peers, verifiedHistory) : null;
             var composite = needsAlternative && recovery == null && operatingRecovery == null && peerScore == null
                     ? compositeEvidence(row, close, day, history, CompositePolicy.STANDARD) : null;
+            boolean bookAndHistory = composite == null && needsAlternative && !partial
+                    && recovery == null && operatingRecovery == null && peerScore == null;
+            if (bookAndHistory) composite = bookHistoryEvidence(row, close, day, history);
             if (partial || recovery != null || operatingRecovery != null || peerScore != null || composite != null) {
                 var score = operatingRecovery != null ? operatingRecovery : operatingOnly
                         ? new ValueAlertMeter.Score(0, 0, 0)
@@ -352,6 +355,7 @@ final class UsDeviceFinancials {
                 if (score.confirmed() < 2 && composite != null) {
                     score = UsDisclosureEvidence.adjust(composite.score(), row, day);
                     compositeAdded++;
+                    if (bookAndHistory) bookHistoryAdded++;
                     if (score.level(ValueAlertMeter.DEFAULT) == 0) compositeNonValue++;
                     compositeAudit.put(symbol, new JSONObject().put("confidence", composite.confidence())
                             .put("families", composite.families()).put("score", score.points())
@@ -459,6 +463,7 @@ final class UsDeviceFinancials {
                 .put("us_alternative_operating_inputs", sectorCandidates)
                 .put("us_operating_peer_added", peerAssessed)
                 .put("us_composite_added", compositeAdded)
+                .put("us_book_history_composite_added", bookHistoryAdded)
                 .put("us_composite_non_value", compositeNonValue)
                 .put("us_composite_evidence", compositeAudit)
                 .put("us_peer_with_original_disclosure", peerWithOriginalDisclosure)
@@ -753,6 +758,31 @@ final class UsDeviceFinancials {
                     : confidence >= 63 && !earningsDeterioration ? 2 : 1;
             return new CompositeEvidence(new ValueAlertMeter.Score(Math.min(100, points), ceiling, corroborators + 1),
                     confidence, families);
+        } catch (JSONException | DateTimeParseException | NumberFormatException invalid) {
+            return null;
+        }
+    }
+
+    private static CompositeEvidence bookHistoryEvidence(JSONObject row, BigDecimal close, LocalDate day,
+            JSONObject history) {
+        if (!historySupports(history, row.optString("symbol"), day, close)) return null;
+        String sic = row.optString("sec_sic");
+        if (!sic.matches("[0-9]{4}") || sic.startsWith("6") || sic.startsWith("49")) return null;
+        if (!Integer.valueOf(100).equals(meterBalance(row)) || !Integer.valueOf(100).equals(meterCash(row)))
+            return null;
+        try {
+            var equityDate = LocalDate.parse(row.getString("equity_date"));
+            var filed = LocalDate.parse(row.getString("filed"));
+            var shareDate = LocalDate.parse(row.getString("share_date"));
+            var cap = close.multiply(new BigDecimal(row.getString("shares")));
+            var book = new BigDecimal(row.getString("equity"));
+            if (!equityDate.isBefore(day) || !filed.isBefore(day) || !shareDate.isBefore(day)
+                    || equityDate.isBefore(day.minusDays(150)) || shareDate.isBefore(day.minusDays(150))
+                    || cap.signum() <= 0 || book.signum() <= 0
+                    || cap.compareTo(book.multiply(new BigDecimal("0.65"))) > 0) return null;
+            var families = new JSONArray().put("balance_sheet_discount").put("operating_cash_continuity")
+                    .put("price_history");
+            return new CompositeEvidence(new ValueAlertMeter.Score(65, 1, 3), 62, families);
         } catch (JSONException | DateTimeParseException | NumberFormatException invalid) {
             return null;
         }

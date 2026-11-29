@@ -9,6 +9,20 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class UsDeviceFinancialBreakdownTest {
+    @Test public void recentBookDiscountAndCashContinuityCanReplacePositiveEarnings() throws Exception {
+        var day = LocalDate.parse("2026-11-23");
+        var row = financial("BOOK", 15, 100, -10, 1000).put("meter_cash", 100).put("meter_balance", 100)
+                .put("filed", "2026-10-20").put("equity_date", "2026-09-30").put("sec_sic", "3571");
+        var prices = Map.of("BOOK", BigDecimal.valueOf(5));
+        var history = new JSONObject().put("date", day.toString()).put("benchmark", "IWV")
+                .put("confirmed", new JSONObject().put("BOOK", "5"));
+        var result = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "b".repeat(64),
+                new JSONArray().put(row), prices, new UsScreen.Fx(day, 150), Map.of(), history);
+        var diagnostics = result.getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(1, diagnostics.getInt("us_book_history_composite_added"));
+        assertEquals(1, diagnostics.getJSONObject("us_composite_evidence").getJSONObject("BOOK").getInt("tier"));
+    }
+
     @Test public void compositeUsesCashTrendAndBalanceWithoutDemandingPriceRecovery() throws Exception {
         var day = LocalDate.parse("2026-11-23");
         var rows = new JSONArray()
