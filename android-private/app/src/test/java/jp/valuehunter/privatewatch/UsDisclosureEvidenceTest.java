@@ -17,6 +17,32 @@ public class UsDisclosureEvidenceTest {
    assertTrue(originals.get(0).url().endsWith("/report.htm"));
    assertTrue(UsDisclosureEvidence.recentActivity(payload,999,day).isEmpty());
  }
+ @Test public void insiderPurchaseRequiresDirectPaidOrdinarySharesAndMatchingIssuer() throws Exception {
+   var filed=LocalDate.parse("2026-11-25");
+   var original=new UsDisclosureEvidence.Original(filed,1234,"0000001234-26-000001","https://www.sec.gov/Archives/edgar/data/1234/000000123426000001/form4.xml");
+   String xml="<ownershipDocument><documentType>4</documentType><aff10b5One>0</aff10b5One>"
+      +"<issuer><issuerCik>0000001234</issuerCik></issuer><reportingOwner><reportingOwnerRelationship><isOfficer>1</isOfficer></reportingOwnerRelationship></reportingOwner>"
+      +"<nonDerivativeTable><nonDerivativeTransaction><securityTitle><value>Common Stock</value></securityTitle>"
+      +"<transactionDate><value>2026-11-24</value></transactionDate>"
+      +"<transactionCoding><transactionCode>P</transactionCode><equitySwapInvolved>0</equitySwapInvolved></transactionCoding>"
+      +"<transactionAmounts><transactionShares><value>100</value></transactionShares><transactionPricePerShare><value>12.50</value></transactionPricePerShare>"
+      +"<transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts>"
+      +"<ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>"
+      +"</nonDerivativeTransaction></nonDerivativeTable></ownershipDocument>";
+   var evidence=UsDisclosureEvidence.confirmedInsiderPurchase(original,xml);
+   assertNotNull(evidence);
+   assertEquals("insider_purchase", evidence.getString("kind"));
+   assertEquals("1250.00",evidence.getString("reported_purchase_amount"));
+   assertNull(UsDisclosureEvidence.confirmedInsiderPurchase(original,xml.replace("0000001234","0000009999")));
+   assertNull(UsDisclosureEvidence.confirmedInsiderPurchase(original,xml.replace(">P<",">A<")));
+   assertNull(UsDisclosureEvidence.confirmedInsiderPurchase(original,xml.replace("<aff10b5One>0","<aff10b5One>1")));
+   assertNull(UsDisclosureEvidence.confirmedInsiderPurchase(original,xml.replace("2026-11-24","2026-11-26")));
+   assertNull(UsDisclosureEvidence.confirmedInsiderPurchase(original,"<!DOCTYPE ownershipDocument SYSTEM 'https://example.invalid/test'>"+xml));
+   var row=new JSONObject().put("cik",1234);
+   UsDisclosureEvidence.recordActivity(row,evidence);
+   assertEquals(3,UsDisclosureEvidence.activity(row,filed.plusDays(1)).strength());
+   assertEquals(0,UsDisclosureEvidence.activity(row,filed).strength());
+ }
  @Test public void fixedContractValueRequiresAnExplicitCurrencyAndRejectsEstimates() {
    assertEquals("12500000", UsDisclosureEvidence.disclosedContractValue(
            "the total contract value is usd 12.5 million").toPlainString());
