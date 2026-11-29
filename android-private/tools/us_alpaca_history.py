@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+from statistics import median
 import time
 from urllib.error import HTTPError
 
@@ -29,8 +30,16 @@ def price_shock(series, benchmark_sessions, day):
     five = close / recent[-6][1] - 1
     # Fixed starting thresholds; calibrate on separate historical periods.
     shock = one <= Decimal("-0.08") or five <= Decimal("-0.15")
-    return {"close": str(close), "one_day": str(one), "five_day": str(five),
-            "sessions": len(recent), "shock": shock}
+    result = {"close": str(close), "one_day": str(one), "five_day": str(five),
+              "sessions": len(recent), "shock": shock}
+    # Exclude the event day from the baseline. A floor prevents stale/flat
+    # prices from manufacturing an infinite anomaly ratio.
+    if len(recent) == 21:
+        baseline = median(abs(recent[i][1] / recent[i-1][1] - 1) for i in range(1, 20))
+        relative = one <= -max(Decimal("0.04"), baseline * 5)
+        result.update({"baseline_abs_median": str(baseline), "relative_shock": relative,
+                       "shock": shock or relative})
+    return result
 
 
 def five_year_start(day):
@@ -236,7 +245,8 @@ def collect(db, symbols, day, fetch):
              "eligible_by_years": eligible, "confirmed_by_years": Counter(horizons.values()), "stop": stop,
              "market_price_replay_21_sessions": replay, "market_paths": len(market_paths),
              "price_shock_assessable": len(price_shocks),
-             "price_shock_candidates": sum(row["shock"] for row in price_shocks.values())},
+             "price_shock_candidates": sum(row["shock"] for row in price_shocks.values()),
+             "price_relative_shock_candidates": sum(row.get("relative_shock", False) for row in price_shocks.values())},
             {"date": day.isoformat(), "benchmark": "IWV", "confirmed": confirmed,
              "horizons": horizons, "legacy_confirmed": legacy, "one_year_price_ratio": one_year,
              "market_paths": market_paths, "price_shocks": price_shocks})
