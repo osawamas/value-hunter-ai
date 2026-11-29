@@ -58,9 +58,12 @@ final class UsDisclosureEvidence {
         var originals = new ArrayList<Original>();
         var seen = new HashSet<String>();
         for (int i = 0; i < dates.length(); i++) {
-            if (!"8-K".equals(forms.optString(i))
+            String form = forms.optString(i);
+            // Foreign issuers report material business developments on Form 6-K,
+            // which does not use domestic 8-K item numbers.
+            if (!"6-K".equals(form) && (!"8-K".equals(form)
                     || Collections.disjoint(Arrays.asList(items.optString(i).replace(" ", "").split(",")),
-                            List.of("1.01", "2.01", "8.01", "7.01"))) continue;
+                            List.of("1.01", "2.01", "8.01", "7.01")))) continue;
             String accession = accessions.optString(i);
             String name = documents.optString(i);
             try {
