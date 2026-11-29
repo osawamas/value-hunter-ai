@@ -8,6 +8,20 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class UsPriceShockTest {
+    @Test public void relativeShockRequiresValidBaselineAndConsistentFlag() throws Exception {
+        var day = LocalDate.parse("2026-11-27");
+        var row = new JSONObject().put("close","95").put("one_day","-0.05")
+                .put("five_day","-0.05").put("sessions",21).put("shock",true)
+                .put("baseline_abs_median","0.009").put("relative_shock",true);
+        var history = new JSONObject().put("date",day.toString()).put("benchmark","IWV")
+                .put("price_shocks",new JSONObject().put("TEST",row));
+        assertNotNull(UsDeviceFinancials.verifiedPriceShock(day,"TEST",new BigDecimal("95"),history));
+        row.put("baseline_abs_median","0.02");
+        assertNull(UsDeviceFinancials.verifiedPriceShock(day,"TEST",new BigDecimal("95"),history));
+        row.put("baseline_abs_median","-0.01");
+        assertNull(UsDeviceFinancials.verifiedPriceShock(day,"TEST",new BigDecimal("95"),history));
+    }
+
     @Test public void acuteDeclinePrioritizedWithoutAnnualHistoryOrFinancials() throws Exception {
         var day = LocalDate.parse("2026-11-27");
         var close = new BigDecimal("88");
