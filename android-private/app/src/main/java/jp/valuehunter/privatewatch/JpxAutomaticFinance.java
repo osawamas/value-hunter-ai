@@ -35,6 +35,7 @@ final class JpxAutomaticFinance {
     private static final int RECHECK_DAYS = 21;
     private static final int RETRY_MISSING_DAYS = 7;
     private static final int ANNUAL_PARSER_VERSION = 3;
+    static final String SHARE_BASIS_HOLD = "株式分割・併合等の開示を確認中";
     private static final String ANNUAL_PARSE_HOLD = "通期EPS・BPSを照合できなかった";
     private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
     private static final String PREFIX = "annual-";
@@ -471,9 +472,9 @@ final class JpxAutomaticFinance {
         if (previous == null && annual.bps() == null) {
             previous = archivedPreviousAnnual(code, annual, page, sources);
         }
-        var resolved = withShareBasis(code, page, annual, sources);
-        if (previous != null) previous = withShareBasis(code, page, previous, sources);
-        return resolved == null ? new Entry(through, annual, "株式分割・併合等の開示を確認中", previous)
+        var resolved = withShareBasis(code, page, annual, through, sources);
+        if (previous != null) previous = withShareBasis(code, page, previous, through, sources);
+        return resolved == null ? new Entry(through, annual, SHARE_BASIS_HOLD, previous)
                 : new Entry(through, resolved, "", previous);
     }
 
@@ -504,9 +505,9 @@ final class JpxAutomaticFinance {
     }
 
     private static JpxAnnualSummary.Annual withShareBasis(String code, JpxIssuerArchive.Page page,
-                                                        JpxAnnualSummary.Annual annual, Sources sources) throws IOException {
+                                                        JpxAnnualSummary.Annual annual, LocalDate through, Sources sources) throws IOException {
         var since = annual.end().minusYears(1);
-        var relevant = page.disclosures().stream().filter(d -> !d.day().isBefore(since)
+        var relevant = page.disclosures().stream().filter(d -> !d.day().isBefore(since) && !d.day().isAfter(through)
                 && JpxIssuerArchive.shareChange(d.title())).distinct().collect(Collectors.toUnmodifiableList());
         if (relevant.size() > 6) return null;
         for (var disclosure : relevant) {
@@ -526,7 +527,7 @@ final class JpxAutomaticFinance {
         }
         return new JpxAnnualSummary.Annual(annual.end(), annual.released(), annual.eps(), annual.bps(),
                 annual.source(), List.copyOf(adjustments), annual.reportingBasis(),
-                page.disclosures().stream().anyMatch(d -> d.day().isAfter(annual.end())
+                page.disclosures().stream().anyMatch(d -> d.day().isAfter(annual.end()) && !d.day().isAfter(through)
                         && JpxIssuerArchive.dilutiveEvent(d.title())) ? null : annual.operating());
     }
 

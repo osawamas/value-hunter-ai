@@ -273,6 +273,12 @@ final class JpxDailyCheck {
                 var entry=item.getValue();
                 var annual=entry.annualFor(day);
                 var close=report.close(code);
+                if (annual != null && close != null && JpxAutomaticFinance.SHARE_BASIS_HOLD.equals(entry.hold())) {
+                    var score = unresolvedShareBasisScore(code, entry, annual, day, close, finance, rights, history);
+                    if (score != null) rows.put(code, ValueAlertPreview.encode(
+                            JpxDisclosureEvidence.adjust(score, entry.events(), day), budgetQuantity(close)));
+                    continue;
+                }
                 if(entry.annual()==null || annual==null || close==null
                     || !entry.evidenceFailure(code,day,finance.updates()).isEmpty()
                     || !rights.adjustments().containsAll(annual.adjustments())
@@ -306,6 +312,28 @@ final class JpxDailyCheck {
                 }
             }
             return rows;
+        }
+
+        private static ValueAlertMeter.Score unresolvedShareBasisScore(String code, JpxAutomaticFinance.Entry entry,
+                JpxAnnualSummary.Annual annual, LocalDate day, BigDecimal close, JpxAutomaticFinance.Batch finance,
+                JpxShareRights rights, JpxHistoryReference history) {
+            if (annual.end().isBefore(day.minusMonths(13)) || annual.bps() != null && annual.bps().signum() <= 0
+                    || !history.supportsRecovery(code, day, close, rights)
+                    || !operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())) return null;
+            for (var next = entry.checkedThrough().plusDays(1); !next.isAfter(day); next = next.plusDays(1)) {
+                var update = finance.updates().get(next);
+                if (update == null || update.rights().contains(code) || update.annual().contains(code)) return null;
+            }
+            var facts = annual.operating();
+            if (facts == null || facts.cashFlow() == null || facts.priorCashFlow() == null
+                    || facts.priorCashFlow().signum() <= 0 || facts.cashFlow().compareTo(facts.priorCashFlow()) < 0
+                    || facts.priorProfit() == null || facts.operatingProfit() == null || facts.priorProfit().signum() <= 0
+                    || facts.operatingProfit().compareTo(facts.priorProfit()) < 0
+                    || facts.cashFlow().compareTo(facts.revenue().multiply(new BigDecimal("0.15"))) < 0
+                    || facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.60"))) < 0) return null;
+            // Margins and operating trends use issuer totals. The history independently
+            // verifies its own share basis, and no financial multiple uses a share count.
+            return new ValueAlertMeter.Score(65, 1, 4);
         }
 
         private record OperatingMultiples(BigDecimal priceToSales, BigDecimal cashYield) {}

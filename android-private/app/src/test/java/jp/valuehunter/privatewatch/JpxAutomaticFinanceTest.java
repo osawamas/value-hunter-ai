@@ -808,6 +808,15 @@ public class JpxAutomaticFinanceTest {
         assertEquals(List.of("1421", CODE), order);
     }
 
+    @Test public void laterAnnouncementsDoNotChangeHistoricalShareBasis() throws Exception {
+        String html = archive("決算短信〔日本基準〕(連結)", PATH).replace("2026/11/12", "2026/11/18")
+                .replace("自己株式の取得状況",
+                        "<a href=\"/disc/14200/140120261118000000.pdf\">株式分割の中止に関するお知らせ</a>");
+        assertEquals("", acquire(html, filing()).hold());
+        String alreadyPublic = html.replace("2026/11/18", "2026/11/12");
+        assertEquals(JpxAutomaticFinance.SHARE_BASIS_HOLD, acquire(alreadyPublic, filing()).hold());
+    }
+
     @Test public void verifiedHistoricSplitCanBeScreenedAndLaterOrUncertainActionsStayHeld() throws Exception {
         String link = "/disc/14200/140120251112000000.pdf";
         String archive = archive("決算短信〔日本基準〕(連結)", PATH).replace("2026/11/12", "2025/11/12")

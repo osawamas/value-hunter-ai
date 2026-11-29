@@ -181,6 +181,8 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
             String code = keys.next();
             if (!earningsPeers.has(code) && rows.getJSONArray(code).getInt(1) == 0) operatingPeersRejected++;
         }
+        long independentShareBasisAdded = finance.entries().entrySet().stream().filter(item ->
+                JpxAutomaticFinance.SHARE_BASIS_HOLD.equals(item.getValue().hold()) && rows.has(item.getKey())).count();
         var acquisition = new JSONObject();
         var holdCounts = new java.util.TreeMap<String, Integer>();
         var strictExclusionsWithAnnual = new java.util.TreeMap<String, Integer>();
@@ -227,6 +229,7 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         return JpxWatchWorker.assessmentCounts(report, screening, rows)
                 .put("edinet_crosschecked_added", crosschecked)
                 .put("history_recovery_assessed", historyAdded)
+                .put("independent_share_basis_assessed", independentShareBasisAdded)
                 .put("peer_recovery_assessed", peerAdded)
                 .put("operating_peer_recovery_assessed", operatingPeersAdded)
                 .put("operating_peer_supported_non_value", operatingPeersRejected)
