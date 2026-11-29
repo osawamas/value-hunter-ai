@@ -5,6 +5,19 @@ import java.util.List;
 import org.junit.Test;
 
 public class ParallelValuationTest {
+    @Test public void annualEarningsAnchorDoesNotRequireBookOrCashFlow() {
+        var inputs = new java.util.ArrayList<ParallelValuation.Evidence>();
+        ParallelValuation.earnings(inputs, new java.math.BigDecimal("8"), new java.math.BigDecimal("1"), 85);
+        assertEquals(1, inputs.size());
+        assertNull(ParallelValuation.evaluate(inputs, false, ParallelValuation.Model.HYBRID).score());
+        inputs.add(new ParallelValuation.Evidence(ParallelValuation.Origin.PRICE_SERIES, 69, 72, true));
+        assertNotNull(ParallelValuation.evaluate(inputs, false, ParallelValuation.Model.HYBRID).score());
+        assertNull(ParallelValuation.evaluate(inputs, true, ParallelValuation.Model.HYBRID).score());
+        var invalid = new java.util.ArrayList<ParallelValuation.Evidence>();
+        ParallelValuation.earnings(invalid, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO, 85);
+        assertTrue(invalid.isEmpty());
+    }
+
     @Test public void priceAndFinanceAreSufficientWithoutActivityOrPeers() {
         var finance = new ParallelValuation.Evidence(ParallelValuation.Origin.FINANCIAL_STATEMENTS, 88, 89, true);
         var market = new ParallelValuation.Evidence(ParallelValuation.Origin.PRICE_SERIES, 77, 77, true);
