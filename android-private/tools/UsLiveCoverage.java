@@ -176,23 +176,33 @@ public final class UsLiveCoverage {
         var originals = new DisclosureBudget(contact);
         try (var archive = companyFactsArchive(report); var submissions = submissionsArchive(report)) {
             var submissionEntries = new SubmissionEntries(submissions, report);
-            // Reserve a bounded portion of the existing document budget for price-first
-            // discovery before companyfacts processing can consume the entire deadline.
-            var earlyShockRows = new java.util.HashMap<String, JSONObject>();
-            int shockQueued = 0;
-            for (int index = 0; index < targets.length() && Instant.now().isBefore(deadline); index++) {
-                var target = targets.getJSONObject(index);
+            // Explore all three groups before companyfacts can consume the deadline.
+            // Local archive reads are bounded; original-document network cap is unchanged.
+            var earlyRows = new java.util.HashMap<String, DisclosureBudget.Candidate>();
+            var earlyTargets = new java.util.ArrayList<JSONObject>();
+            for (int index = 0; index < targets.length(); index++) earlyTargets.add(targets.getJSONObject(index));
+            java.util.Collections.shuffle(earlyTargets, new java.util.Random(day.toEpochDay()));
+            int[] examined = new int[3], queued = new int[3];
+            for (var target : earlyTargets) {
+                if (Instant.now().isAfter(deadline.minusSeconds(60))) break;
                 String symbol = target.getString("symbol");
-                if (UsDeviceFinancials.marketActivityPriority(day, symbol, prices, priceHistory) != 4) continue;
+                if (!prices.containsKey(symbol)) continue;
+                int priority = UsDeviceFinancials.marketActivityPriority(day, symbol, prices, priceHistory);
+                int group = DisclosureBudget.group(priority);
+                if (examined[group] >= 32 || queued[group] >= 8) continue;
+                examined[group]++;
                 var row = UsDeviceFinancials.activityRow(target);
                 var documents = submissionEntries.attach(target.getInt("cik"), day, row);
                 if (documents.isEmpty()) continue;
-                earlyShockRows.put(symbol, row);
-                originals.queue.add(new DisclosureBudget.Candidate(row, documents, 4));
-                shockQueued++;
+                var candidate = new DisclosureBudget.Candidate(row, documents, priority);
+                earlyRows.put(symbol, candidate);
+                originals.queue.add(candidate);
+                queued[group]++;
             }
-            report.put("price_first_shock_issuers_queued", shockQueued);
-            for (; processed < targets.length() && Instant.now().isBefore(shockQueued > 0 ? deadline.minusSeconds(45) : deadline); processed++) {
+            report.put("price_first_shock_issuers_queued", queued[0])
+                    .put("early_disclosure_groups_examined", new JSONArray(examined))
+                    .put("early_disclosure_groups_queued", new JSONArray(queued));
+            for (; processed < targets.length() && Instant.now().isBefore(originals.queue.isEmpty() ? deadline : deadline.minusSeconds(45)); processed++) {
                 var target = targets.getJSONObject(processed);
                 int cik = target.getInt("cik");
                 var payload = factsByIssuer.get(cik);
@@ -263,14 +273,18 @@ public final class UsLiveCoverage {
                 }
                 int activityPriority = UsDeviceFinancials.marketActivityPriority(
                         day, target.getString("symbol"), prices, priceHistory);
-                if (result.row() != null || activityPriority > 0) {
-                    var row = result.row() == null ? UsDeviceFinancials.activityRow(target) : result.row();
-                    var documents = submissionEntries.attach(cik, day, row);
-                    var early = earlyShockRows.remove(target.getString("symbol"));
+                var early = earlyRows.remove(target.getString("symbol"));
+                if (result.row() != null || activityPriority > 0 || early != null) {
+                    var row = result.row() != null ? result.row() : early != null
+                            ? early.row() : UsDeviceFinancials.activityRow(target);
+                    java.util.List<UsDisclosureEvidence.Original> documents;
                     if (early != null) {
-                        originals.queue.removeIf(candidate -> candidate.row() == early);
-                    }
-                    if (activityPriority > 0 && !documents.isEmpty())
+                        originals.queue.remove(early);
+                        documents = early.documents();
+                        for (String field : java.util.List.of("sec_sic", "disclosure_events"))
+                            if (early.row().has(field)) row.put(field, early.row().get(field));
+                    } else documents = submissionEntries.attach(cik, day, row);
+                    if (!documents.isEmpty())
                         originals.queue.add(new DisclosureBudget.Candidate(row, documents, activityPriority));
                     if (result.row() != null) rows.put(row);
                 }
@@ -286,6 +300,7 @@ public final class UsLiveCoverage {
         priceHistory.put("activity_audit", true);
         report.put("sec_original_disclosure_attempts", originals.attempted)
                 .put("sec_original_disclosure_confirmed", originals.confirmed)
+                .put("sec_original_disclosure_attempts_by_group", new JSONArray(originals.attemptsByGroup))
                 .put("sec_original_disclosure_by_symbol", originals.outcomes);
         var measured = UsDeviceFinancials.scopedAssessment(day, closeSource, hash, checkpoint, prices, fx, splits, priceHistory);
         String status = processed != targets.length() ? "partial_financial_pass"
@@ -381,14 +396,43 @@ public final class UsLiveCoverage {
 
         DisclosureBudget(String contact) { this.contact = contact; }
 
+        // Group order: acute shock, other market patterns, no market trigger.
+        static int group(int priority) { return priority == 4 ? 0 : priority > 0 ? 1 : 2; }
+        final int[] attemptsByGroup = new int[3];
+
         void resolve(java.time.LocalDate day, Instant deadline, JSONArray rows) throws InterruptedException, JSONException {
             java.util.Collections.shuffle(queue, new java.util.Random(day.toEpochDay()));
-            queue.sort(java.util.Comparator.comparingInt(Candidate::priority).reversed());
+            var groups = java.util.List.of(new java.util.ArrayList<Candidate>(),
+                    new java.util.ArrayList<Candidate>(), new java.util.ArrayList<Candidate>());
+            for (var candidate : queue) groups.get(group(candidate.priority())).add(candidate);
+            // One document per group per round, one per issuer before second documents.
+            // Empty groups do not waste slots. Rotate first group with the session.
+            int first = Math.floorMod(day.toEpochDay(), 3);
+            var checked = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Candidate, Boolean>());
+            int depth = 0;
+            boolean progress = true;
+            while (progress && !stopped && attempted < 24) {
+                progress = false;
+                int max = groups.stream().mapToInt(java.util.List::size).max().orElse(0);
+                for (int index = 0; index < max; index++) {
+                    for (int offset = 0; offset < 3; offset++) {
+                        int group = (first + offset) % 3;
+                        if (stopped || attempted >= 24 || Duration.between(Instant.now(), deadline).toSeconds() < 5) break;
+                        if (index >= groups.get(group).size()) continue;
+                        var candidate = groups.get(group).get(index);
+                        if (depth >= candidate.documents().size()) continue;
+                        int before = attempted;
+                        check(candidate.documents().get(depth), candidate.row());
+                        attemptsByGroup[group] += attempted - before;
+                        if (attempted > before) { checked.add(candidate); progress = true; }
+                    }
+                    if (stopped || attempted >= 24 || Duration.between(Instant.now(), deadline).toSeconds() < 5) break;
+                }
+                depth++;
+            }
             for (var candidate : queue) {
-                if (stopped || attempted >= 24 || Duration.between(Instant.now(), deadline).toSeconds() < 5) break;
-                for (var document : candidate.documents()) check(document, candidate.row());
-                if (candidate.row().optBoolean("market_only") && candidate.row().has("verified_activities"))
-                    rows.put(candidate.row());
+                if (checked.contains(candidate) && candidate.row().optBoolean("market_only")
+                        && candidate.row().has("verified_activities")) rows.put(candidate.row());
             }
         }
 
