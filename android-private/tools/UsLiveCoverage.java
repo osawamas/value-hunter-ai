@@ -50,7 +50,7 @@ public final class UsLiveCoverage {
             report.put("error", unavailable.getClass().getSimpleName());
         } finally {
             Files.writeString(directory.resolve("us-public-coverage.json"), report.toString(2));
-            System.out.println(new JSONObject(report, new String[]{"status", "stage", "error", "trade_date", "scope", "closes", "valuation"}));
+            System.out.println(new JSONObject(report, new String[]{"status", "stage", "error", "trade_date", "scope", "closes", "batch_history_import", "batch_history_bytes", "early_disclosure_groups_queued", "sec_original_disclosure_attempts_by_group", "sec_original_disclosure_confirmed", "valuation"}));
         }
     }
 
