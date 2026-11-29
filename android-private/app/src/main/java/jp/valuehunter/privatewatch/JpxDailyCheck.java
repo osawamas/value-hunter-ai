@@ -321,7 +321,7 @@ final class JpxDailyCheck {
                         ParallelValuation.book(inputs, close, bookPerTradingShare(annual, day), 89);
                     }
                     if (!apply) fusion.record(code, inputs, adverse);
-                    var combined = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.WEIGHTED);
+                    var combined = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.HYBRID);
                     if (combined.score() != null) {
                         fused++;
                         if (apply) rows.put(code, ValueAlertPreview.encode(combined.score(), budgetQuantity(close)));

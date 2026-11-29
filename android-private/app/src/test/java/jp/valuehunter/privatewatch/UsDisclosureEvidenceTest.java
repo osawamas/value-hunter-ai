@@ -4,6 +4,13 @@ import org.junit.Test;
 import java.time.LocalDate;
 import static org.junit.Assert.*;
 public class UsDisclosureEvidenceTest {
+ @Test public void fixedContractValueRequiresAnExplicitCurrencyAndRejectsEstimates() {
+   assertEquals("12500000", UsDisclosureEvidence.disclosedContractValue(
+           "the total contract value is usd 12.5 million").toPlainString());
+   assertNull(UsDisclosureEvidence.disclosedContractValue("the estimated total contract value is usd 12.5 million"));
+   assertNull(UsDisclosureEvidence.disclosedContractValue("the total contract value is $12.5 million"));
+ }
+
  @Test public void commercialAgreementRequiresOriginalTermsAndRejectsNonBindingAnnouncements() throws Exception {
    var filed = LocalDate.parse("2026-11-25");
    var original = new UsDisclosureEvidence.Original(filed, 1234, "0000001234-26-000001",

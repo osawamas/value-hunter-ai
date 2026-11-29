@@ -23,6 +23,17 @@ public class ParallelValuationTest {
         assertNull(conflict.score());
     }
 
+    @Test public void hybridCanUseAHighReliabilityAnchorWithoutTreatingModelVotesAsNewEvidence() {
+        var anchor = new ParallelValuation.Evidence(ParallelValuation.Origin.FINANCIAL_STATEMENTS, 66, 95, true);
+        var support = new ParallelValuation.Evidence(ParallelValuation.Origin.PRICE_SERIES, 49, 72, false);
+        var inputs = List.of(anchor, support);
+        assertNull(ParallelValuation.evaluate(inputs, false, ParallelValuation.Model.WEIGHTED).score());
+        var hybrid = ParallelValuation.evaluate(inputs, false, ParallelValuation.Model.HYBRID);
+        assertEquals(1, hybrid.score().level(ValueAlertMeter.DEFAULT));
+        assertEquals(2, hybrid.sources());
+        assertNull(ParallelValuation.evaluate(List.of(anchor), false, ParallelValuation.Model.HYBRID).score());
+    }
+
     @Test public void highestTierRequiresIndependentAnchorsAndStrongConfidence() {
         var finance = new ParallelValuation.Evidence(ParallelValuation.Origin.FINANCIAL_STATEMENTS, 94, 89, true);
         var market = new ParallelValuation.Evidence(ParallelValuation.Origin.PRICE_SERIES, 89, 77, true);

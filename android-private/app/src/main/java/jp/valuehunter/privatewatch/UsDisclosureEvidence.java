@@ -93,8 +93,40 @@ final class UsDisclosureEvidence {
                 || !item.matches("(?s).*(customer|supply of|purchase of|provide services).*")
                 || item.matches("(?s).*(did not enter|has not entered|may enter|expected to enter|non.binding|letter of intent|terminated|rescinded|securities purchase|asset purchase).*"))
             return null;
-        return new JSONObject().put("kind", "commercial_agreement").put("day", original.filed().toString())
+        var evidence = new JSONObject().put("kind", "commercial_agreement").put("day", original.filed().toString())
                 .put("cik", original.cik()).put("accession", original.accession()).put("source", original.url());
+        var amount = disclosedContractValue(item);
+        if (amount != null) evidence.put("contract_value_usd", amount.toPlainString());
+        return evidence;
+    }
+
+    static java.math.BigDecimal disclosedContractValue(String item) {
+        if (item.matches("(?s).*(up to|approximately|contingent|estimated|not disclosed|subject to adjustment|(?:cad|aud|nzd|hkd) *[$]).*"))
+            return null;
+        var match = java.util.regex.Pattern.compile(
+                "(?:fixed contract value|total contract value) (?:of |is |was )?(?:us[ ]*[$]|usd *)"
+                + "([0-9][0-9,]*(?:[.][0-9]{1,2})?)(?: (million|billion))?(?![0-9.,])").matcher(item);
+        if (!match.find()) return null;
+        var number = new java.math.BigDecimal(match.group(1).replace(",", ""));
+        String unit = match.group(2);
+        if (unit != null) number = number.scaleByPowerOfTen("million".equals(unit) ? 6 : 9);
+        return match.find() || number.signum() <= 0 ? null : number;
+    }
+
+    static String contractScale(JSONObject row, java.math.BigDecimal capitalization) {
+        var events = row.optJSONArray("verified_activities");
+        if (events == null || capitalization.signum() <= 0) return null;
+        for (int index = 0; index < events.length(); index++) {
+            var event = events.optJSONObject(index);
+            if (event == null || !event.has("contract_value_usd")) continue;
+            try {
+                return new java.math.BigDecimal(event.getString("contract_value_usd"))
+                        .divide(capitalization, java.math.MathContext.DECIMAL64).toPlainString();
+            } catch (JSONException | NumberFormatException invalid) {
+                // Missing or malformed disclosure values are unknown.
+            }
+        }
+        return null;
     }
 
     static JSONObject confirmedActivity(Original original, String html) throws JSONException {

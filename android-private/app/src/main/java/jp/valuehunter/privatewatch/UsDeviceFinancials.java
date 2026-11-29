@@ -244,7 +244,7 @@ final class UsDeviceFinancials {
         return counts;
     }
 
-    static final int ASSESSMENT_COUNT_VERSION = 10;
+    static final int ASSESSMENT_COUNT_VERSION = 11;
 
     static boolean currentScreenVersion(JSONObject ledger) {
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");
@@ -288,6 +288,7 @@ final class UsDeviceFinancials {
         var compositeAudit = new JSONObject();
         var fusion = new ParallelValuation.Audit(history.optBoolean("activity_audit"));
         int fused = 0;
+        var contractScales = new JSONObject();
         int activityAdded = 0, activityNonMatch = 0;
         var marketExploration = new HashSet<String>();
         var marketOnlyCandidates = new HashSet<String>();
@@ -331,7 +332,7 @@ final class UsDeviceFinancials {
                     ParallelValuation.market(inputs, path, comparisons);
                     ParallelValuation.activity(inputs, issuerActivity);
                     fusion.record(symbol, inputs, adverse);
-                    marketScore = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.WEIGHTED).score();
+                    marketScore = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.HYBRID).score();
                     if (marketScore == null) continue;
                 }
                 int level = marketScore.level(ValueAlertMeter.DEFAULT);
@@ -418,10 +419,14 @@ final class UsDeviceFinancials {
                     }
                 }
             }
+            if (auditActivity && !partial) {
+                String scale = UsDisclosureEvidence.contractScale(row, close.multiply(new BigDecimal(row.getString("shares"))));
+                if (scale != null) contractScales.put(symbol, scale);
+            }
             boolean fusionAdverse = UsDisclosureEvidence.marketAdverse(row, day)
                     || Integer.valueOf(0).equals(meterBalance(row))
                     || !partial && new BigDecimal(row.getString("equity")).signum() <= 0;
-            var fusedResult = ParallelValuation.evaluate(inputsForFusion, fusionAdverse, ParallelValuation.Model.WEIGHTED);
+            var fusedResult = ParallelValuation.evaluate(inputsForFusion, fusionAdverse, ParallelValuation.Model.HYBRID);
             if (partial || recovery != null || operatingRecovery != null || peerScore != null || composite != null
                     || needsAlternative && (classifiedByActivity || fusedResult.score() != null)) {
                 var score = operatingRecovery != null ? operatingRecovery : operatingOnly
@@ -594,6 +599,7 @@ final class UsDeviceFinancials {
                 .put("us_market_relative_exploration_candidates", marketOnlyCandidates.size())
                 .put("us_market_exploration_sample", new JSONArray(sampledExploration))
                 .put("us_market_activity_by_symbol", activityAudit)
+                .put("us_contract_value_to_market_cap", contractScales)
                 .put("us_parallel_added", fused).put("us_parallel_models", fusion.report(day.toEpochDay()))
                 .put("us_market_activity_added", activityAdded)
                 .put("us_market_activity_non_match", activityNonMatch)
