@@ -288,6 +288,7 @@ final class UsDeviceFinancials {
         int compositeAdded = 0, compositeNonValue = 0, bookHistoryAdded = 0;
         var compositeAudit = new JSONObject();
         var discoveryBySymbol = new HashMap<String, PriceFirstDiscovery.Status>();
+        var opportunities = new HashMap<String, PriceFirstDiscovery.Opportunity>();
         var fusion = new ParallelValuation.Audit(history.optBoolean("activity_audit"));
         int fused = 0;
         var contractScales = new JSONObject();
@@ -325,6 +326,11 @@ final class UsDeviceFinancials {
                 var comparisons = MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol));
                 var issuerActivity = UsDisclosureEvidence.activity(row, day);
                 boolean adverse = UsDisclosureEvidence.marketAdverse(row, day);
+                var explorationInputs = new ArrayList<ParallelValuation.Evidence>();
+                ParallelValuation.market(explorationInputs, path, comparisons);
+                var marketShock = verifiedPriceShock(day, symbol, close, history);
+                opportunities.put(symbol, PriceFirstDiscovery.opportunity(
+                        marketShock != null && marketShock.optBoolean("shock"), explorationInputs, issuerActivity, adverse));
                 var activity = MarketActivityAssessment.assess(path, comparisons, issuerActivity, adverse);
                 boolean value = activity.status() == MarketActivityAssessment.Status.RELATIVE_VALUE;
                 ValueAlertMeter.Score marketScore = new ValueAlertMeter.Score(activity.points(), value ? 1 : 0, 2);
@@ -446,6 +452,25 @@ final class UsDeviceFinancials {
                 discoveryBySymbol.put(symbol, PriceFirstDiscovery.classify(true, inputsForFusion,
                         UsDisclosureEvidence.activity(row, day), fusionAdverse));
             }
+            // Keep formal fusion untouched; build separate discovery evidence for strict rows too.
+            var explorationInputs = new ArrayList<>(inputsForFusion);
+            if (!partial && !needsAlternative) {
+                ParallelValuation.market(explorationInputs, marketPrice, MarketActivityAssessment.comparables(
+                        marketPrices, marketSectors, symbol, marketSectors.get(symbol)));
+                try {
+                    var end = LocalDate.parse(row.optString("equity_date"));
+                    if (end.isBefore(day) && !end.isBefore(day.minusDays(150))) {
+                        var shares = new BigDecimal(row.getString("shares"));
+                        ParallelValuation.book(explorationInputs, close.multiply(shares),
+                                new BigDecimal(row.getString("equity")), 89);
+                    }
+                } catch (java.time.DateTimeException | NumberFormatException invalid) {
+                    // Missing dates or values do not create a new anchor.
+                }
+            }
+            opportunities.put(symbol, PriceFirstDiscovery.opportunity(
+                    verifiedShock != null && verifiedShock.optBoolean("shock"), explorationInputs,
+                    UsDisclosureEvidence.activity(row, day), fusionAdverse));
             var fusedResult = ParallelValuation.evaluate(inputsForFusion, fusionAdverse, ParallelValuation.Model.HYBRID);
             if (partial || recovery != null || operatingRecovery != null || peerScore != null || composite != null
                     || needsAlternative && (classifiedByActivity || fusedResult.score() != null)) {
@@ -619,6 +644,17 @@ final class UsDeviceFinancials {
                 marketContextDetails.put(symbol, marketContext.name());
             }
         }
+        var opportunityCounts = new java.util.TreeMap<String, Integer>();
+        var opportunityWithoutShock = new java.util.TreeMap<String, Integer>();
+        var opportunityDetails = new JSONObject();
+        for (var entry : opportunities.entrySet()) {
+            var status = entry.getValue().name();
+            opportunityCounts.merge(status, 1, Integer::sum);
+            var shock = verifiedPriceShock(day, entry.getKey(), prices.get(entry.getKey()), history);
+            if (shock != null && !shock.optBoolean("shock"))
+                opportunityWithoutShock.merge(status, 1, Integer::sum);
+            if (auditActivity) opportunityDetails.put(entry.getKey(), status);
+        }
         var sampledExploration = MarketActivityAssessment.explore(marketExploration, day.toEpochDay());
         var diagnostics = new JSONObject()
                 .put("financial_records", records.length())
@@ -642,6 +678,9 @@ final class UsDeviceFinancials {
                 .put("us_price_shock_candidates", shockCandidates)
                 .put("us_price_shock_already_assessed", shockAlreadyAssessed)
                 .put("us_price_shock_symbols", shockSymbols)
+                .put("us_opportunity_counts", new JSONObject(opportunityCounts))
+                .put("us_opportunity_verified_no_shock_counts", new JSONObject(opportunityWithoutShock))
+                .put("us_opportunity_by_symbol", opportunityDetails)
                 .put("us_price_first_discovery_counts", new JSONObject(discoveryCounts))
                 .put("us_price_first_discovery_by_symbol", discoveryDetails)
                 .put("us_price_first_market_context_counts", new JSONObject(marketContextCounts))
