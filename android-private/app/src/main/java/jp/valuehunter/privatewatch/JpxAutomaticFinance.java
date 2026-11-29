@@ -378,14 +378,14 @@ final class JpxAutomaticFinance {
         }
     }
 
-    // Reserve one existing request slot per fifty for eligible, unverified names.
-    // Use the trading date as seed. Retries and urgent filings keep their own priority.
+    // Put one eligible unverified name in the normal-sized batch, then keep
+    // existing exploration slots in larger batches. The request count is unchanged.
     static List<String> explorationOrder(List<String> ordered, LocalDate day,
                                          java.util.function.Predicate<String> mayExplore) {
-        if (ordered.size() < 50) return ordered;
+        if (ordered.size() <= 16) return ordered;
         var result = new ArrayList<>(ordered);
         var random = new java.util.Random(day.toEpochDay());
-        for (int slot = 49; slot < result.size(); slot += 50) {
+        for (int slot = 15; slot < result.size(); slot = slot == 15 ? 49 : slot + 50) {
             if (!mayExplore.test(result.get(slot))) continue;
             int selected = -1;
             int candidates = 0;

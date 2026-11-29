@@ -1023,7 +1023,8 @@ public class JpxAutomaticFinanceTest {
         var ordinary = java.util.stream.IntStream.range(0, 101).mapToObj(Integer::toString).toList();
         var day = java.time.LocalDate.of(2026, 11, 26);
         var ordered = JpxAutomaticFinance.explorationOrder(ordinary, day, code -> !code.equals("99"));
-        org.junit.Assert.assertEquals(ordinary.subList(0, 49), ordered.subList(0, 49));
+        org.junit.Assert.assertEquals(ordinary.subList(0, 15), ordered.subList(0, 15));
+        org.junit.Assert.assertNotEquals("15", ordered.get(15));
         org.junit.Assert.assertNotEquals("49", ordered.get(49));
         org.junit.Assert.assertEquals("99", ordered.get(99));
         org.junit.Assert.assertEquals(new java.util.HashSet<>(ordinary), new java.util.HashSet<>(ordered));
