@@ -288,6 +288,36 @@ def collect(db, symbols, day, fetch):
              "market_paths": market_paths, "price_shocks": price_shocks})
 
 
+def collect_short_shocks(symbols, day, fetch):
+    """Acquire recent history across the universe before expensive five-year history."""
+    start = day - timedelta(days=45)
+    result, market = {}, {}
+    completed = 0
+    stop = None
+    try:
+        bars = pages(start, day, ["IWV"], fetch)
+        market = {session: value for (_, session), value in bars.items()}
+        if day not in market:
+            return result, {"completed": 0, "stop": "benchmark_missing"}
+        for offset in range(0, len(symbols), 100):
+            batch = symbols[offset:offset+100]
+            rows = pages(start, day, batch, fetch)
+            grouped = {}
+            for (code, session), value in rows.items():
+                grouped.setdefault(code, []).append((session, value))
+            for code, series in grouped.items():
+                shock = price_shock(sorted(series), set(market), day, market)
+                if shock is not None:
+                    result[code] = shock
+            completed += len(batch)
+    except HTTPError as error:
+        stop = f"http_{error.code}"
+        error.close()
+    except (DownloadBudget, OSError, ValueError, KeyError, TypeError) as error:
+        stop = type(error).__name__
+    return result, {"completed": completed, "stop": stop}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scope", type=Path, required=True)
@@ -318,12 +348,23 @@ def main():
         finally:
             time.sleep(0.45)
 
+    # Use at most one quarter of the existing budget for price-first collection.
+    full_deadline = deadline
+    deadline = min(full_deadline, time.monotonic() + min(240, args.time_budget / 4))
+    short, short_report = collect_short_shocks(sorted(symbols), day, fetch)
+    deadline = full_deadline
     args.database.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(args.database) as db:
         report, history = collect(db, sorted(symbols), day, fetch)
-    report["requests"] = calls
+    # Prefer a full-history observation on overlap; do not double count.
+    history["price_shocks"] = short | history["price_shocks"]
+    shocks = history["price_shocks"]
+    report.update(price_shock_assessable=len(shocks),
+                  price_shock_candidates=sum(row["shock"] for row in shocks.values()),
+                  price_relative_shock_candidates=sum(row.get("relative_shock", False) for row in shocks.values()),
+                  short_history=short_report, requests=calls)
     if args.history_output is not None:
-        args.history_output.write_text(json.dumps(history), encoding="utf-8")
+        args.history_output.write_text(json.dumps(history, separators=(",", ":")), encoding="utf-8")
     print(json.dumps(report))
 
 
