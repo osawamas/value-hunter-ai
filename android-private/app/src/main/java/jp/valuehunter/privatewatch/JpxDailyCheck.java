@@ -318,7 +318,7 @@ final class JpxDailyCheck {
                 JpxAnnualSummary.Annual annual, LocalDate day, BigDecimal close, JpxAutomaticFinance.Batch finance,
                 JpxShareRights rights, JpxHistoryReference history) {
             if (annual.end().isBefore(day.minusMonths(13)) || annual.bps() != null && annual.bps().signum() <= 0
-                    || !history.supportsRecovery(code, day, close, rights)
+                    || !history.supportsIndependentRecovery(code, day, close, rights, finance.updates())
                     || !operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())) return null;
             for (var next = entry.checkedThrough().plusDays(1); !next.isAfter(day); next = next.plusDays(1)) {
                 var update = finance.updates().get(next);

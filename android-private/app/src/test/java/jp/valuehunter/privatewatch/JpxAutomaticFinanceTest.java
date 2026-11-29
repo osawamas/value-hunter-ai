@@ -21,6 +21,26 @@ public class JpxAutomaticFinanceTest {
     private static final LocalDate RELEASED = LocalDate.of(2026, 5, 11);
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
 
+    @Test public void independentPriceHistoryRequiresEveryPostHistoryTdnetDay() throws Exception {
+        var last = LocalDate.of(2026, 10, 30);
+        var day = last.plusDays(2);
+        var history = JpxHistoryReference.parse("""
+                {"by_code":{"1420":{"status":"split_adjusted","first_session":"2021-11-30",
+                "last_session":"2026-10-30","months_with_close":60,"range_position":"0.10",
+                "range_low":"100","range_high":"200"}}}""");
+        var rights = new JpxShareRights(Set.of(), Set.of(), List.of());
+        var empty = new JpxDisclosureCalendar.Day(Set.of(), Set.of(), Set.of());
+        var split = new JpxDisclosureCalendar.Day(Set.of(CODE), Set.of(), Set.of());
+        var close = BigDecimal.valueOf(120);
+        assertNull(history.recoveryCheckpoint(CODE, last));
+        assertEquals(last, history.recoveryCheckpoint(CODE, day));
+        assertFalse(history.supportsIndependentRecovery(CODE, day, close, rights, Map.of(day, empty)));
+        assertFalse(history.supportsIndependentRecovery(CODE, day, close, rights,
+                Map.of(last.plusDays(1), empty, day, split)));
+        assertTrue(history.supportsIndependentRecovery(CODE, day, close, rights,
+                Map.of(last.plusDays(1), empty, day, empty)));
+    }
+
     @Test public void supplementalJpxRatiosPreserveCoverageAndRejectConflictingRatios() {
         var exDay = LocalDate.of(2026, 5, 27);
         var recordDay = exDay.plusDays(2);

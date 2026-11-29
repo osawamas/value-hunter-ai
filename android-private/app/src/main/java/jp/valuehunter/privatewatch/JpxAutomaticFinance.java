@@ -134,7 +134,12 @@ final class JpxAutomaticFinance {
         // The company archive receives the current TDnet documents on the following day.
         // Use completed archive days and reconcile later dates against the dated TDnet lists.
         LocalDate through = LocalDate.now(TOKYO).minusDays(2);
+        var history = JpxHistoryReference.load(context);
         return refresh(state, report, through, new Sources() {
+            @Override public LocalDate historyCheckpoint(String code) {
+                return history.recoveryCheckpoint(code, report.date());
+            }
+
             @Override public JpxIssuerArchive.Page archive(String code) throws IOException {
                 if (audit == null) return session.archive(code);
                 var source = JpxIssuerArchive.archiveEndpoint();
@@ -228,6 +233,7 @@ final class JpxAutomaticFinance {
     interface Sources {
         JpxIssuerArchive.Page archive(String code) throws IOException;
         String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException;
+        default LocalDate historyCheckpoint(String code) { return null; }
         default boolean hasShareAdjustments(String code) { return false; }
         default LocalDate effective(JpxIssuerArchive.Disclosure disclosure) throws IOException { return null; }
         default JpxShareRights.Adjustment adjustment(String code, JpxIssuerArchive.Disclosure disclosure)
@@ -259,6 +265,11 @@ final class JpxAutomaticFinance {
             entries.put(code, entry);
             LocalDate tomorrow = entry.checkedThrough().plusDays(1);
             if (entry.annual() != null && entry.hold().isEmpty() && tomorrow.isBefore(earliest)) earliest = tomorrow;
+            if (sources != null && entry.annual() != null && entry.annual().operating() != null
+                    && SHARE_BASIS_HOLD.equals(entry.hold())) {
+                LocalDate checkpoint = sources.historyCheckpoint(code);
+                if (checkpoint != null && checkpoint.plusDays(1).isBefore(earliest)) earliest = checkpoint.plusDays(1);
+            }
         }
         var updates = JpxDisclosureCalendar.refresh(state, report.date(), earliest, stopped,
                 disclosureLoader, recheckFrom);

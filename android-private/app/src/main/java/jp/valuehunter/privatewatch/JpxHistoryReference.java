@@ -133,10 +133,37 @@ final class JpxHistoryReference {
     }
 
     boolean supportsRecovery(String code, LocalDate session, BigDecimal close, JpxShareRights rights) {
+        var range = recoveryRange(code, session);
+        return range != null && rights.holdReason(code, range.last(), session).isEmpty()
+                && reboundingInLowerThird(range, close);
+    }
+
+    LocalDate recoveryCheckpoint(String code, LocalDate session) {
+        var range = recoveryRange(code, session);
+        return range == null ? null : range.last();
+    }
+
+    boolean supportsIndependentRecovery(String code, LocalDate session, BigDecimal close, JpxShareRights rights,
+                                         Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
+        var range = recoveryRange(code, session);
+        if (range == null || !reboundingInLowerThird(range, close)
+                || rights.firstUnadjustedChange(code, range.last(), session, java.util.List.of()) != null) return false;
+        for (var day = range.last().plusDays(1); !day.isAfter(session); day = day.plusDays(1)) {
+            var review = updates.get(day);
+            if (review == null || review.dilution() == null || review.dilution().contains(code)
+                    || review.rights().contains(code)) return false;
+        }
+        return true;
+    }
+
+    private Range recoveryRange(String code, LocalDate session) {
         var range = byCode.get(code);
-        if (range == null || range.bounds() == null || range.months() != 60
-                || !range.last().isBefore(session) || range.last().isBefore(session.minusDays(45))
-                || !rights.holdReason(code, range.last(), session).isEmpty() || close.signum() <= 0) return false;
+        return range != null && range.bounds() != null && range.months() == 60 && range.last().isBefore(session)
+                && !range.last().isBefore(session.minusDays(45)) ? range : null;
+    }
+
+    private static boolean reboundingInLowerThird(Range range, BigDecimal close) {
+        if (close.signum() <= 0) return false;
         var bounds = range.bounds();
         var span = bounds.high().subtract(bounds.low());
         var reboundFloor = bounds.low().add(span.multiply(range.position().add(new BigDecimal("0.02"))));
