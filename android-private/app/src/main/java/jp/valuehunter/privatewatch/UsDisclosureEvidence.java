@@ -105,7 +105,7 @@ final class UsDisclosureEvidence {
             return null;
         var match = java.util.regex.Pattern.compile(
                 "(?:fixed contract value|total contract value) (?:of |is |was )?(?:us[ ]*[$]|usd *)"
-                + "([0-9][0-9,]*(?:[.][0-9]{1,2})?)(?: (million|billion))?(?![0-9.,])").matcher(item);
+                + "((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:[.][0-9]{1,2})?)(?: (million|billion))?(?![0-9.,]| (?:thousand|trillion))").matcher(item);
         if (!match.find()) return null;
         var number = new java.math.BigDecimal(match.group(1).replace(",", ""));
         String unit = match.group(2);
