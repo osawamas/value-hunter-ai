@@ -412,11 +412,15 @@ final class UsDeviceFinancials {
                 ParallelValuation.activity(inputsForFusion, UsDisclosureEvidence.activity(row, day));
                 if (partial && !operatingOnly) {
                     var earnings = meterEps(row);
-                    var end = LocalDate.parse(row.getString("equity_date"));
-                    var filed = LocalDate.parse(row.getString("filed"));
-                    if (!earnings.isEmpty() && end.isBefore(filed) && filed.isBefore(day)
-                            && !end.isBefore(day.minusMonths(13))) {
-                        ParallelValuation.earnings(inputsForFusion, close, earnings.get(0), 85);
+                    try {
+                        var end = LocalDate.parse(row.optString("equity_date"));
+                        var filed = LocalDate.parse(row.optString("filed"));
+                        if (!earnings.isEmpty() && !end.isAfter(filed) && filed.isBefore(day)
+                                && !end.isBefore(day.minusMonths(13))) {
+                            ParallelValuation.earnings(inputsForFusion, close, earnings.get(0), 85);
+                        }
+                    } catch (java.time.DateTimeException missingDate) {
+                        // Legacy or incomplete rows must retain their existing assessment path.
                     }
                 }
                 if (!partial) {
