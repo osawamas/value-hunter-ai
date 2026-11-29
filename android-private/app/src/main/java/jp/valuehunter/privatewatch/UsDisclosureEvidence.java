@@ -81,6 +81,112 @@ final class UsDisclosureEvidence {
         return List.copyOf(originals.subList(0, Math.min(2, originals.size())));
     }
 
+    // Form 4 code P covers open-market OR private purchases; do not claim
+    // that an individual filing establishes an open-market purchase.
+    static Original recentInsiderPurchaseFiling(JSONObject payload, int cik, LocalDate day) {
+        if (!UsFinancialFacts.matchesIssuer(payload,cik)) return null;
+        var filings=payload.optJSONObject("filings");
+        var recent=filings==null?null:filings.optJSONObject("recent");
+        if(recent==null) return null;
+        var forms=recent.optJSONArray("form");
+        var dates=recent.optJSONArray("filingDate");
+        var ids=recent.optJSONArray("accessionNumber");
+        var docs=recent.optJSONArray("primaryDocument");
+        if(forms==null || dates==null || ids==null || docs==null || forms.length()!=dates.length()
+                || forms.length()!=ids.length() || forms.length()!=docs.length()) return null;
+        Original newest=null;
+        for(int i=0;i<forms.length();i++) {
+            if(!"4".equals(forms.optString(i))) continue;
+            String id=ids.optString(i), name=docs.optString(i);
+            if(!id.matches("[0-9]{10}-[0-9]{2}-[0-9]{6}")
+                    || !name.matches("(?:xslF345X[0-9]{2}/)?[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}[.]xml")) continue;
+            try {
+                var filed=LocalDate.parse(dates.optString(i));
+                if(!filed.isBefore(day)||filed.isBefore(day.minusDays(30))) continue;
+                if(newest==null||filed.isAfter(newest.filed()))
+                    newest=new Original(filed,cik,id,"https://www.sec.gov/Archives/edgar/data/"+cik+"/"+
+                        id.replace("-","")+"/"+name.substring(name.lastIndexOf('/')+1));
+            } catch(java.time.DateTimeException invalid) { }
+        }
+        return newest;
+    }
+
+    private static String direct(org.w3c.dom.Element parent,String name) {
+        org.w3c.dom.Element child=null;
+        for(var n=parent.getFirstChild();n!=null;n=n.getNextSibling()) {
+            if(n instanceof org.w3c.dom.Element e && name.equals(e.getTagName())) {
+                if(child!=null) return "";
+                child=e;
+            }
+        }
+        return child==null?"":child.getTextContent().trim();
+    }
+
+    private static org.w3c.dom.Element element(org.w3c.dom.Element parent,String name) {
+        org.w3c.dom.Element child=null;
+        for(var n=parent.getFirstChild();n!=null;n=n.getNextSibling()) {
+            if(n instanceof org.w3c.dom.Element e && name.equals(e.getTagName())) {
+                if(child!=null) return null;
+                child=e;
+            }
+        }
+        return child;
+    }
+
+    static JSONObject confirmedInsiderPurchase(Original original,String xml) throws JSONException {
+        if(xml==null || xml.length()>500000 || xml.contains("<!DOCTYPE") || xml.contains("<!ENTITY")) return null;
+        try {
+            var factory=javax.xml.parsers.DocumentBuilderFactory.newInstance();
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true);
+            factory.setExpandEntityReferences(false);
+            var builder=factory.newDocumentBuilder();
+            builder.setEntityResolver((publicId,systemId)->{throw new org.xml.sax.SAXException("External entity denied");});
+            var root=builder.parse(new org.xml.sax.InputSource(new java.io.StringReader(xml))).getDocumentElement();
+            if(!"ownershipDocument".equals(root.getTagName()) || !"4".equals(direct(root,"documentType"))) return null;
+            var issuer=element(root,"issuer");
+            if(issuer==null || !direct(issuer,"issuerCik").matches("[0-9]{1,10}")
+                    || Long.parseLong(direct(issuer,"issuerCik"))!=original.cik()) return null;
+            var owner=element(root,"reportingOwner");
+            var relationship=owner==null?null:element(owner,"reportingOwnerRelationship");
+            if(relationship==null || !(List.of("1","true").contains(direct(relationship,"isDirector"))
+                    || List.of("1","true").contains(direct(relationship,"isOfficer")))) return null;
+            if(!List.of("0","false").contains(direct(root,"aff10b5One"))) return null;
+            var table=element(root,"nonDerivativeTable");
+            if(table==null) return null;
+            java.math.BigDecimal total=java.math.BigDecimal.ZERO;
+            for(var n=table.getFirstChild();n!=null;n=n.getNextSibling()) {
+                if(!(n instanceof org.w3c.dom.Element tx)||!"nonDerivativeTransaction".equals(tx.getTagName())) continue;
+                var coding=element(tx,"transactionCoding");
+                var amounts=element(tx,"transactionAmounts");
+                var ownership=element(tx,"ownershipNature");
+                if(coding==null||amounts==null||ownership==null) continue;
+                if(!"P".equals(direct(coding,"transactionCode"))
+                    || !List.of("0","false").contains(direct(coding,"equitySwapInvolved"))) continue;
+                if(tx.getElementsByTagName("footnoteId").getLength()>0) continue;
+                var title=element(tx,"securityTitle");
+                if(title==null || !direct(title,"value").toLowerCase(Locale.ROOT).matches("common stock|common shares|ordinary shares")) continue;
+                var disposition=element(amounts,"transactionAcquiredDisposedCode");
+                var owned=element(ownership,"directOrIndirectOwnership");
+                if(disposition==null||owned==null||!"A".equals(direct(disposition,"value"))||!"D".equals(direct(owned,"value"))) continue;
+                var date=element(tx,"transactionDate");
+                var shares=element(amounts,"transactionShares");
+                var price=element(amounts,"transactionPricePerShare");
+                if(date==null||shares==null||price==null) continue;
+                var executed=LocalDate.parse(direct(date,"value"));
+                if(executed.isAfter(original.filed())||executed.isBefore(original.filed().minusDays(30))) continue;
+                var q=new java.math.BigDecimal(direct(shares,"value"));
+                var p=new java.math.BigDecimal(direct(price,"value"));
+                if(q.signum()>0&&p.signum()>0) total=total.add(q.multiply(p));
+            }
+            if(total.signum()<=0) return null;
+            return new JSONObject().put("kind","insider_purchase").put("strength",3)
+                .put("day",original.filed().toString()).put("cik",original.cik())
+                .put("accession",original.accession()).put("source",original.url())
+                .put("reported_purchase_amount",total.toPlainString());
+        } catch(javax.xml.parsers.ParserConfigurationException | org.xml.sax.SAXException | java.io.IOException |
+                IllegalArgumentException | java.time.DateTimeException invalid) { return null; }
+    }
+
     static JSONObject confirmedCommercialAgreement(Original original, String html) throws JSONException {
         if (html.length() > 1_500_000) return null;
         String text = html.replaceAll("(?is)<!--.*?-->|<(script|style)[ >].*?</(script|style)>", " ")
@@ -173,7 +279,7 @@ final class UsDisclosureEvidence {
             if (event == null || event.optInt("cik", -1) != row.optInt("cik", -2)) continue;
             String kind = event.optString("kind");
             String accession = event.optString("accession");
-            if (!List.of("commercial_agreement", "commercial", "patent", "expansion", "capital_return", "turnaround").contains(kind)
+            if (!List.of("commercial_agreement", "commercial", "patent", "expansion", "capital_return", "turnaround", "insider_purchase").contains(kind)
                     || !accession.matches("[0-9]{10}-[0-9]{2}-[0-9]{6}")) continue;
             try {
                 events.add(new MarketActivityAssessment.Event("commercial_agreement".equals(kind) ? "commercial" : kind,
