@@ -12,6 +12,7 @@ from statistics import median
 import time
 from urllib.error import HTTPError
 
+from price_first_rule_search import RuleSearch
 from market_activity_history import dimensions, encode, recovery, resilient, worst_drawdown
 from us_alpaca_close_probe import read_bars, request_bars, valuation_history
 
@@ -174,6 +175,9 @@ def collect(db, symbols, day, fetch):
     benchmark_sessions = {session for _, session in market}
     benchmark_prices = {session: value for (_, session), value in market.items()}
     replay = Counter()
+    discovery = RuleSearch(day)
+    market_dates = sorted(benchmark_sessions)
+    market_index = {session: i for i, session in enumerate(market_dates)}
     eligible = Counter()
     full = final_close = returned = 0
     for code in finished.intersection(symbols):
@@ -209,6 +213,29 @@ def collect(db, symbols, day, fetch):
                 ratio = volume_ratio(series[-21:], volumes)
                 ratio = format(ratio, ".6g") if ratio is not None else None
                 market_paths[code] = [str(close), *encode(metrics), ratio, format(worst_drawdown(path), ".6g")]
+        # Fixed global sampling grid, next-session entry and 21-session exit.
+        # Require exact matching market sessions, including the feature window.
+        if code != "IWV" and "IWV" in finished:
+            for i in range(20, len(series)-22):
+                session = series[i][0]
+                mi = market_index.get(session, -1)
+                if mi < 20 or mi % 22 != 0 or mi + 22 >= len(market_dates):
+                    continue
+                if [d for d, _ in series[i-20:i+23]] != market_dates[mi-20:mi+23]:
+                    continue
+                entry_day, entry = series[i+1]
+                exit_day, exit_price = series[i+22]
+                if min(entry, exit_price, benchmark_prices[entry_day], benchmark_prices[exit_day]) <= 0:
+                    continue
+                signal = price_shock(series[i-20:i+1], set(market_dates[mi-20:mi+1]), session, benchmark_prices)
+                if signal is None or "benchmark_one_day" not in signal:
+                    continue
+                one = float(signal["one_day"])*100
+                five = float(signal["five_day"])*100
+                lag = one-float(signal["benchmark_one_day"])*100
+                normal = float(signal["baseline_abs_median"])*100
+                excess = float(exit_price/entry-benchmark_prices[exit_day]/benchmark_prices[entry_day])*100
+                discovery.observe(session, entry_day, exit_day, one, five, lag, normal, excess, exit_price < entry)
         # Non-overlapping observations using 252 past sessions and 21 later sessions.
         # Compare only exact benchmark dates. Uses today's listing scope.
         for index in range(251, len(series) - 21, 21):
@@ -252,6 +279,7 @@ def collect(db, symbols, day, fetch):
              "valuation_history_confirmed": len(confirmed), "legacy_history_confirmed": len(legacy),
              "eligible_by_years": eligible, "confirmed_by_years": Counter(horizons.values()), "stop": stop,
              "market_price_replay_21_sessions": replay, "market_paths": len(market_paths),
+             "price_first_rule_search": discovery.report(),
              "price_shock_assessable": len(price_shocks),
              "price_shock_candidates": sum(row["shock"] for row in price_shocks.values()),
              "price_relative_shock_candidates": sum(row.get("relative_shock", False) for row in price_shocks.values())},
