@@ -23,6 +23,33 @@ final class PriceFirstDiscovery {
         if (change) return Status.TRANSFORMATION;
         return Status.PRICE_ONLY;
     }
+    enum Opportunity { NONE, FINANCIAL_VALUE, MARKET_VALUE, ISSUER_CHANGE, MULTIPLE_EVIDENCE, PRICE_SHOCK_ONLY, MIXED, ADVERSE }
+    // Independent discovery routes. A shock is optional, not a gate.
+    static Opportunity opportunity(boolean shock, List<ParallelValuation.Evidence> inputs,
+                                   MarketActivityAssessment.Activity activity, boolean adverse) {
+        if (adverse) return Opportunity.ADVERSE;
+        boolean financial = false, market = false, expensive = false;
+        for (var evidence : inputs) {
+            if (!evidence.priceAnchor()) continue;
+            if (evidence.origin() == ParallelValuation.Origin.FINANCIAL_STATEMENTS && evidence.quality() >= 75) {
+                financial |= evidence.value() >= 65;
+                expensive |= evidence.value() <= 40;
+            }
+            if (evidence.origin() == ParallelValuation.Origin.PRICE_SERIES && evidence.quality() >= 67) {
+                market |= evidence.value() >= 65;
+                expensive |= evidence.value() <= 40;
+            }
+        }
+        boolean change = activity != null && activity.qualifying() && activity.originals() > 0;
+        if (expensive && (financial || market || change || shock)) return Opportunity.MIXED;
+        if ((financial ? 1 : 0) + (market ? 1 : 0) + (change ? 1 : 0) >= 2)
+            return Opportunity.MULTIPLE_EVIDENCE;
+        if (financial) return Opportunity.FINANCIAL_VALUE;
+        if (market) return Opportunity.MARKET_VALUE;
+        if (change) return Opportunity.ISSUER_CHANGE;
+        return shock ? Opportunity.PRICE_SHOCK_ONLY : Opportunity.NONE;
+    }
+
     enum MarketContext { UNKNOWN, STOCK_SPECIFIC, BROAD_DECLINE, MIXED }
     // Separate market context from valuation and from issuer-specific causal claims.
     static MarketContext marketContext(org.json.JSONObject shock) {
