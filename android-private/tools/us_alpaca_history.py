@@ -12,7 +12,7 @@ from statistics import median
 import time
 from urllib.error import HTTPError
 
-from price_first_rule_search import RuleSearch
+from price_first_rule_search import RuleSearch, BroadRuleSearch, broad_features
 from market_activity_history import dimensions, encode, recovery, resilient, worst_drawdown
 from us_alpaca_close_probe import read_bars, request_bars, valuation_history
 
@@ -176,6 +176,7 @@ def collect(db, symbols, day, fetch):
     benchmark_prices = {session: value for (_, session), value in market.items()}
     replay = Counter()
     discovery = RuleSearch(day)
+    broad_discovery = BroadRuleSearch(day)
     market_dates = sorted(benchmark_sessions)
     market_index = {session: i for i, session in enumerate(market_dates)}
     eligible = Counter()
@@ -236,6 +237,15 @@ def collect(db, symbols, day, fetch):
                 normal = float(signal["baseline_abs_median"])*100
                 excess = float(exit_price/entry-benchmark_prices[exit_day]/benchmark_prices[entry_day])*100
                 discovery.observe(session, entry_day, exit_day, one, five, lag, normal, excess, exit_price < entry)
+                # Broad research is independent of shock; use only pre-entry data.
+                if i >= 251 and mi >= 251:
+                    past = series[i-251:i+1]
+                    dates = market_dates[mi-251:mi+1]
+                    if [d for d, _ in past] == dates:
+                        features = broad_features([v for _, v in past], [benchmark_prices[d] for d in dates])
+                        if features is not None:
+                            broad_discovery.observe_pattern(session, entry_day, exit_day, features,
+                                                            excess, exit_price < entry)
         # Non-overlapping observations using 252 past sessions and 21 later sessions.
         # Compare only exact benchmark dates. Uses today's listing scope.
         for index in range(251, len(series) - 21, 21):
@@ -280,6 +290,7 @@ def collect(db, symbols, day, fetch):
              "eligible_by_years": eligible, "confirmed_by_years": Counter(horizons.values()), "stop": stop,
              "market_price_replay_21_sessions": replay, "market_paths": len(market_paths),
              "price_first_rule_search": discovery.report(),
+             "broad_rule_search": broad_discovery.report(),
              "price_shock_assessable": len(price_shocks),
              "price_shock_candidates": sum(row["shock"] for row in price_shocks.values()),
              "price_relative_shock_candidates": sum(row.get("relative_shock", False) for row in price_shocks.values())},
