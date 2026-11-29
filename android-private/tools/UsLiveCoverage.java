@@ -245,26 +245,28 @@ public final class UsLiveCoverage {
                 } catch (JSONException malformedIssuer) {
                     result = new UsDeviceFinancials.FetchAssessment(null, "sec_unusable_financial_row");
                 }
-                boolean activityCandidate = UsDeviceFinancials.marketActivityCandidate(
+                int activityPriority = UsDeviceFinancials.marketActivityPriority(
                         day, target.getString("symbol"), prices, priceHistory);
-                if (result.row() != null || activityCandidate) {
+                if (result.row() != null || activityPriority > 0) {
                     var row = result.row() == null ? UsDeviceFinancials.activityRow(target) : result.row();
-                    var original = submissionEntries.attach(cik, day, row);
-                    if (original != null && activityCandidate
-                            && Duration.between(Instant.now(), deadline).toSeconds() > 30)
-                        originals.check(original, row);
-                    if (result.row() != null || row.has("verified_disclosure")) rows.put(row);
+                    var documents = submissionEntries.attach(cik, day, row);
+                    if (activityPriority > 0 && !documents.isEmpty())
+                        originals.queue.add(new DisclosureBudget.Candidate(row, documents, activityPriority));
+                    if (result.row() != null) rows.put(row);
                 }
                 UsDeviceFinancials.recordFetchOutcome(checkpoint, target.getString("symbol"), result);
                 report.put("financial_processed", processed + 1);
             }
         }
+        originals.resolve(day, deadline, rows);
         var hash = UsReferenceAlerts.sha256(closes.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         report.put("stage", "valuation_join").put("sec_evidence_rows", rows.length())
                 .put("sec_identity_retries", identityRetries).put("sec_identity_recovered", identityRecovered)
                 .put("sec_identity_retry_outcomes", identityOutcomes);
+        priceHistory.put("activity_audit", true);
         report.put("sec_original_disclosure_attempts", originals.attempted)
-                .put("sec_original_disclosure_confirmed", originals.confirmed);
+                .put("sec_original_disclosure_confirmed", originals.confirmed)
+                .put("sec_original_disclosure_by_symbol", originals.outcomes);
         var measured = UsDeviceFinancials.scopedAssessment(day, closeSource, hash, checkpoint, prices, fx, splits, priceHistory);
         String status = processed != targets.length() ? "partial_financial_pass"
                 : report.optBoolean("quote_pass_timed_out") ? "partial_quote_pass" : "completed_scope";
@@ -318,8 +320,8 @@ public final class UsLiveCoverage {
                     .put("sec_submissions_ambiguous_issuers", ambiguous.size());
         }
 
-        UsDisclosureEvidence.Original attach(int cik, java.time.LocalDate day, JSONObject row) throws JSONException {
-            if (archive == null) return null;
+        java.util.List<UsDisclosureEvidence.Original> attach(int cik, java.time.LocalDate day, JSONObject row) throws JSONException {
+            if (archive == null) return java.util.List.of();
             var entry = byCik.get(cik);
             int sizeLimit = 4 * 1024 * 1024;
             if (entry == null) return missing(ambiguous.contains(cik) ? "ambiguous_entry" : "entry_not_found");
@@ -333,41 +335,66 @@ public final class UsLiveCoverage {
                 if (!sic.isEmpty()) row.put("sec_sic", sic);
                 missing(sic.isEmpty() ? "industry_missing" : "industry_verified");
                 row.put("disclosure_events", UsDisclosureEvidence.read(payload, cik, day));
-                return UsDisclosureEvidence.recentAgreement(payload, cik, day);
+                return UsDisclosureEvidence.recentActivity(payload, cik, day);
             } catch (IOException | JSONException rejected) {
                 return missing("entry_unreadable");
             }
         }
 
-        private UsDisclosureEvidence.Original missing(String outcome) throws JSONException {
+        private java.util.List<UsDisclosureEvidence.Original> missing(String outcome) throws JSONException {
             outcomes.put(outcome, outcomes.optInt(outcome) + 1);
-            return null;
+            return java.util.List.of();
         }
     }
 
     private static final class DisclosureBudget {
+        record Candidate(JSONObject row, java.util.List<UsDisclosureEvidence.Original> documents, int priority) {}
         final String contact;
+        final java.util.List<Candidate> queue = new java.util.ArrayList<>();
+        final JSONObject outcomes = new JSONObject();
         int attempted;
         int confirmed;
         boolean stopped;
 
         DisclosureBudget(String contact) { this.contact = contact; }
 
+        void resolve(java.time.LocalDate day, Instant deadline, JSONArray rows) throws InterruptedException, JSONException {
+            java.util.Collections.shuffle(queue, new java.util.Random(day.toEpochDay()));
+            queue.sort(java.util.Comparator.comparingInt(Candidate::priority).reversed());
+            for (var candidate : queue) {
+                if (stopped || attempted >= 24 || Duration.between(Instant.now(), deadline).toSeconds() < 5) break;
+                for (var document : candidate.documents()) check(document, candidate.row());
+                if (candidate.row().optBoolean("market_only") && candidate.row().has("verified_activities"))
+                    rows.put(candidate.row());
+            }
+        }
+
         void check(UsDisclosureEvidence.Original original, JSONObject row) throws InterruptedException, JSONException {
-            if (stopped || attempted >= 8 || contact.isBlank()) return;
+            if (stopped || attempted >= 24 || contact.isBlank()) return;
             attempted++;
+            String symbol = row.getString("symbol");
+            String outcome = "contents_did_not_confirm_activity";
             try {
                 var text = read(original.url(), contact, Duration.ofSeconds(4));
-                var verified = UsDisclosureEvidence.confirmedCommercialAgreement(original, text);
+                var verified = UsDisclosureEvidence.confirmedActivity(original, text);
                 if (verified != null) {
-                    row.put("verified_disclosure", verified);
+                    UsDisclosureEvidence.recordActivity(row, verified);
                     confirmed++;
+                    outcome = "confirmed_" + verified.optString("kind");
                 }
             } catch (HttpFailure denied) {
+                outcome = "http_" + denied.status;
                 stopped = denied.status == 403 || denied.status == 429 || denied.status == 503;
             } catch (IOException unavailable) {
+                outcome = "transport_unavailable";
                 stopped = true;
             } finally {
+                var existing = outcomes.optJSONArray(symbol);
+                if (existing == null) {
+                    existing = new JSONArray();
+                    outcomes.put(symbol, existing);
+                }
+                existing.put(outcome);
                 Thread.sleep(350);
             }
         }

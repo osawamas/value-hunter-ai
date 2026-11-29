@@ -13,7 +13,7 @@ import pymupdf
 from jpx_rights_sources import download, monthly_archive_links
 
 from jpx_share_basis import load_rights_reports, missing_rights_months, read_monthly_rights
-from market_activity_history import dimensions, encode, recovery
+from market_activity_history import dimensions, encode, recovery, resilient, worst_drawdown
 from value_candidate_screen import range_position, usable
 
 
@@ -79,8 +79,9 @@ def analyze(points, coverage, events, *, include_prices=False, include_range=Fal
         if (tail[-1][0].year - tail[0][0].year) * 12 + tail[-1][0].month - tail[0][0].month == 12:
             metrics = dimensions([close for _, close in tail], 3)
             if metrics is not None:
-                result["market_path"] = [str(tail[-1][1]), *encode(metrics)]
-        replay = {"signal_windows": 0, "signal_up": 0, "other_windows": 0, "other_up": 0}
+                result["market_path"] = [str(tail[-1][1]), *encode(metrics), None,
+                                         format(worst_drawdown([close for _, close in tail]), ".6g")]
+        replay = {"signal_windows": 0, "signal_up": 0, "other_windows": 0, "other_up": 0, "resilient_windows": 0, "resilient_up": 0}
         for index in range(12, len(series) - 1):
             previous, current = series[index - 12][0], series[index][0]
             following = series[index + 1][0]
@@ -88,7 +89,11 @@ def analyze(points, coverage, events, *, include_prices=False, include_range=Fal
                 continue
             if (following.year - current.year) * 12 + following.month - current.month != 1:
                 continue
-            metrics = dimensions([close for _, close in series[index - 12:index + 1]], 3)
+            path = [close for _, close in series[index - 12:index + 1]]
+            metrics = dimensions(path, 3)
+            if resilient(metrics, worst_drawdown(path)):
+                replay["resilient_windows"] += 1
+                replay["resilient_up"] += series[index + 1][1] > series[index][1]
             group = "signal" if recovery(metrics) else "other"
             replay[group + "_windows"] += 1
             replay[group + "_up"] += series[index + 1][1] > series[index][1]

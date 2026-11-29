@@ -283,6 +283,7 @@ final class JpxDailyCheck {
             for (String code : paths.keySet()) sectors.put(code, history.sector(code, day));
             var exploration = new HashSet<String>();
             int relativeExploration = 0, added = 0, nonMatch = 0, verifiedActivities = 0;
+            var details = new JSONObject();
             var headlineKinds = new java.util.TreeMap<String, Integer>();
             for (var item : paths.entrySet()) {
                 String code = item.getKey();
@@ -291,7 +292,7 @@ final class JpxDailyCheck {
                 if (close == null) continue;
                 var entry = finance.entries().get(code);
                 var events = entry == null ? java.util.List.<JpxDisclosureEvidence.Event>of() : entry.events();
-                boolean material = JpxDisclosureEvidence.verifiedActivity(events, day);
+                var activity = JpxDisclosureEvidence.activity(events, day);
                 var annual = entry == null ? null : entry.annualFor(day);
                 boolean adverse = JpxDisclosureEvidence.adverse(events, day)
                         || annual != null && annual.bps() != null && annual.bps().signum() <= 0;
@@ -300,10 +301,17 @@ final class JpxDailyCheck {
                     if (event.day().isBefore(day) && !event.day().isBefore(day.minusDays(30))) kinds.add(event.kind());
                 }
                 for (String kind : kinds) headlineKinds.merge(kind, 1, Integer::sum);
-                if (material) verifiedActivities++;
+                if (events.stream().anyMatch(event -> event.originalVerified() && event.day().isBefore(day)
+                        && !event.day().isBefore(day.minusDays(60)))) verifiedActivities++;
                 var peers = MarketActivityAssessment.comparables(paths, sectors, code, sectors.get(code));
+                boolean basis = activity.qualifying()
+                        && history.marketBasisVerified(code, day, close, rights, finance.updates());
                 var result = MarketActivityAssessment.assess(item.getValue(), peers,
-                        material && history.marketBasisVerified(code, day, close, rights, finance.updates()), adverse);
+                        basis ? activity : MarketActivityAssessment.Activity.EMPTY, adverse);
+                if (!apply) details.put(code, new JSONObject().put("status", result.status().name())
+                        .put("reason", MarketActivityAssessment.barrier(result, activity, peers.size(), adverse, basis))
+                        .put("activity_strength", activity.strength()).put("activity_families", activity.families())
+                        .put("peer_count", peers.size()).put("confidence", result.confidence()));
                 if (result.status() == MarketActivityAssessment.Status.EXPLORATION) {
                     exploration.add(code);
                     if (result.points() >= 70) relativeExploration++;
@@ -320,7 +328,7 @@ final class JpxDailyCheck {
             return new JSONObject().put("paths", paths.size()).put("exploration_candidates", exploration.size())
                     .put("relative_exploration_candidates", relativeExploration)
                     .put("sample", new org.json.JSONArray(MarketActivityAssessment.explore(exploration, day.toEpochDay())))
-                    .put("headline_categories", new JSONObject(headlineKinds)).put("verified_activity", verifiedActivities).put("added", added).put("non_match", nonMatch);
+                    .put("by_symbol", details).put("headline_categories", new JSONObject(headlineKinds)).put("verified_activity", verifiedActivities).put("added", added).put("non_match", nonMatch);
         }
 
         private JSONObject withPartialRows(Report report, Set<String> strict, JpxAutomaticFinance.Batch finance,

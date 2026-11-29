@@ -28,7 +28,7 @@ final class UsDisclosureEvidence {
             if(!filed.isBefore(day) || filed.isBefore(day.minusDays(60)) || !id.matches("[0-9]{10}-[0-9]{2}-[0-9]{6}") || !seen.add(id)) continue;
             var codes=Arrays.asList(items.optString(i).replace(" ","").split(","));
             var risks=new ArrayList<String>();
-            for(String code:List.of("1.03","2.04","2.06","4.02")) if(codes.contains(code)) risks.add(code);
+            for(String code:List.of("1.02","1.03","2.04","2.06","4.02")) if(codes.contains(code)) risks.add(code);
             if(!risks.isEmpty()) result.put(new JSONObject().put("day",filed.toString()).put("cik",cik)
                 .put("accession",id).put("items",new JSONArray(risks))
                 .put("source","https://www.sec.gov/Archives/edgar/data/"+cik+"/"+id.replace("-","")+"/"+id+"-index.htm"));
@@ -38,10 +38,15 @@ final class UsDisclosureEvidence {
     record Original(LocalDate filed, int cik, String accession, String url) {}
 
     static Original recentAgreement(JSONObject payload, int cik, LocalDate day) {
-        if (!UsFinancialFacts.matchesIssuer(payload, cik)) return null;
+        var documents = recentActivity(payload, cik, day);
+        return documents.isEmpty() ? null : documents.get(0);
+    }
+
+    static List<Original> recentActivity(JSONObject payload, int cik, LocalDate day) {
+        if (!UsFinancialFacts.matchesIssuer(payload, cik)) return List.of();
         var filings = payload.optJSONObject("filings");
         var recent = filings == null ? null : filings.optJSONObject("recent");
-        if (recent == null) return null;
+        if (recent == null) return List.of();
         var dates = recent.optJSONArray("filingDate");
         var forms = recent.optJSONArray("form");
         var items = recent.optJSONArray("items");
@@ -49,26 +54,28 @@ final class UsDisclosureEvidence {
         var documents = recent.optJSONArray("primaryDocument");
         if (dates == null || forms == null || items == null || accessions == null || documents == null
                 || dates.length() != forms.length() || dates.length() != items.length()
-                || dates.length() != accessions.length() || dates.length() != documents.length()) return null;
-        Original latest = null;
+                || dates.length() != accessions.length() || dates.length() != documents.length()) return List.of();
+        var originals = new ArrayList<Original>();
+        var seen = new HashSet<String>();
         for (int i = 0; i < dates.length(); i++) {
             if (!"8-K".equals(forms.optString(i))
-                    || !Arrays.asList(items.optString(i).replace(" ", "").split(",")).contains("1.01")) continue;
+                    || Collections.disjoint(Arrays.asList(items.optString(i).replace(" ", "").split(",")),
+                            List.of("1.01", "2.01", "8.01", "7.01"))) continue;
             String accession = accessions.optString(i);
             String name = documents.optString(i);
             try {
                 var filed = LocalDate.parse(dates.optString(i));
-                if (!filed.isBefore(day) || filed.isBefore(day.minusDays(30))
+                if (!filed.isBefore(day) || filed.isBefore(day.minusDays(60))
                         || !accession.matches("[0-9]{10}-[0-9]{2}-[0-9]{6}")
                         || !name.matches("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}[.]html?")) continue;
-                if (latest == null || filed.isAfter(latest.filed()))
-                    latest = new Original(filed, cik, accession, "https://www.sec.gov/Archives/edgar/data/"
-                            + cik + "/" + accession.replace("-", "") + "/" + name);
+                if (seen.add(accession)) originals.add(new Original(filed, cik, accession,
+                        "https://www.sec.gov/Archives/edgar/data/" + cik + "/" + accession.replace("-", "") + "/" + name));
             } catch (java.time.DateTimeException invalid) {
                 // Malformed metadata cannot locate a filing.
             }
         }
-        return latest;
+        originals.sort(Comparator.comparing(Original::filed).reversed().thenComparing(Original::accession));
+        return List.copyOf(originals.subList(0, Math.min(2, originals.size())));
     }
 
     static JSONObject confirmedCommercialAgreement(Original original, String html) throws JSONException {
@@ -88,6 +95,59 @@ final class UsDisclosureEvidence {
             return null;
         return new JSONObject().put("kind", "commercial_agreement").put("day", original.filed().toString())
                 .put("cik", original.cik()).put("accession", original.accession()).put("source", original.url());
+    }
+
+    static JSONObject confirmedActivity(Original original, String html) throws JSONException {
+        var contract = confirmedCommercialAgreement(original, html);
+        if (contract != null) return contract.put("strength", 5);
+        if (html.length() > 1_500_000) return null;
+        String text = html.replaceAll("(?is)<!--.*?-->|<(script|style)[ >].*?</(script|style)>", " ")
+                .replaceAll("<[^<>]{1,2000}>", " ").replaceAll("(?i)&nbsp;|&#160;", " ")
+                .replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+        if (text.contains("non-binding") || text.contains("letter of intent") || text.contains("terminated")) return null;
+        String family = "";
+        if (text.contains("received a patent") && text.contains("patent number")) family = "patent";
+        else if (text.contains("commenced commercial operations") || text.contains("began commercial production")
+                || text.contains("completed the acquisition")) family = "expansion";
+        else if (text.contains("entered into a strategic partnership agreement")
+                || text.contains("executed a collaboration agreement")) family = "commercial";
+        else if (java.util.regex.Pattern.compile("repurchased [1-9][0-9,]* shares of (its |our )?common stock")
+                .matcher(text).find()) family = "capital_return";
+        else if (text.contains("achieved cost savings") && text.contains("restructuring")) family = "turnaround";
+        if (family.isEmpty()) return null;
+        return new JSONObject().put("kind", family).put("strength", 3).put("day", original.filed().toString())
+                .put("cik", original.cik()).put("accession", original.accession()).put("source", original.url());
+    }
+
+    static void recordActivity(JSONObject row, JSONObject verified) throws JSONException {
+        var records = row.optJSONArray("verified_activities");
+        if (records == null) {
+            records = new JSONArray();
+            row.put("verified_activities", records);
+        }
+        records.put(verified);
+        if ("commercial_agreement".equals(verified.optString("kind"))) row.put("verified_disclosure", verified);
+    }
+
+    static MarketActivityAssessment.Activity activity(JSONObject row, LocalDate day) {
+        var events = new ArrayList<MarketActivityAssessment.Event>();
+        var verified = row.optJSONArray("verified_activities");
+        if (verified == null && hasCommercialAgreement(row, day)) verified = new JSONArray().put(row.optJSONObject("verified_disclosure"));
+        if (verified != null) for (int index = 0; index < verified.length(); index++) {
+            var event = verified.optJSONObject(index);
+            if (event == null || event.optInt("cik", -1) != row.optInt("cik", -2)) continue;
+            String kind = event.optString("kind");
+            String accession = event.optString("accession");
+            if (!List.of("commercial_agreement", "commercial", "patent", "expansion", "capital_return", "turnaround").contains(kind)
+                    || !accession.matches("[0-9]{10}-[0-9]{2}-[0-9]{6}")) continue;
+            try {
+                events.add(new MarketActivityAssessment.Event("commercial_agreement".equals(kind) ? "commercial" : kind,
+                        accession, LocalDate.parse(event.getString("day")), "commercial_agreement".equals(kind) ? 5 : 3));
+            } catch (JSONException | java.time.DateTimeException invalid) {
+                // An invalid filing time cannot be used on a dated assessment.
+            }
+        }
+        return MarketActivityAssessment.evidence(events, day);
     }
 
     static boolean hasCommercialAgreement(JSONObject row, LocalDate day) {
@@ -118,7 +178,7 @@ final class UsDisclosureEvidence {
                     if ("1.03".equals(item)) {
                         return new ValueAlertMeter.Score(Math.max(0, score.points() - 10), 0, score.confirmed());
                     }
-                    if (List.of("2.04", "2.06", "4.02").contains(item)) risk = true;
+                    if (List.of("1.02", "2.04", "2.06", "4.02").contains(item)) risk = true;
                 }
             } catch(JSONException | java.time.DateTimeException invalid) { }
         }

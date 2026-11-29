@@ -18,5 +18,20 @@ def recovery(values):
             and values[2] >= Decimal("0.55") and values[3] >= Decimal("1.05"))
 
 
+def worst_drawdown(closes):
+    peak = closes[0]
+    worst = Decimal(1)
+    for close in closes[1:]:
+        peak = max(peak, close)
+        worst = min(worst, close / peak)
+    return worst
+
+
+def resilient(values, drawdown):
+    return (values is not None and values[1] <= Decimal("0.55")
+            and values[2] >= Decimal("0.70") and values[3] >= Decimal("1.025")
+            and drawdown >= Decimal("0.55"))
+
+
 def encode(values):
     return [format(value, ".8g") for value in values]

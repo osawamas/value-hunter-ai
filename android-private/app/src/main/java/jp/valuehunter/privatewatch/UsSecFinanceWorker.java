@@ -835,17 +835,17 @@ public final class UsSecFinanceWorker extends Worker {
                     String sic = UsDisclosureEvidence.industryCode(filings, cik);
                     if (!sic.isEmpty()) row.put("sec_sic", sic);
                     row.put("disclosure_events", UsDisclosureEvidence.read(filings, cik, day));
-                    var original = originalDisclosuresRemaining > 0 && (marketActivityCandidate
+                    var originals = originalDisclosuresRemaining > 0 && (marketActivityCandidate
                             || row.has("operating_recovery") && UsDeviceFinancials.nonPositiveFinancials(row))
-                            ? UsDisclosureEvidence.recentAgreement(filings, cik, day) : null;
-                    if (original != null) {
+                            ? UsDisclosureEvidence.recentActivity(filings, cik, day) : java.util.List.<UsDisclosureEvidence.Original>of();
+                    for (var original : originals) {
+                        if (originalDisclosuresRemaining == 0 || networkStopped()) break;
                         originalDisclosuresRemaining--;
-                        var verified = UsDisclosureEvidence.confirmedCommercialAgreement(original, download.get(original.url()));
-                        if (verified != null) {
-                            row.put("verified_disclosure", verified);
-                            if (assessed.row() == null) return new UsDeviceFinancials.FetchAssessment(row, assessed.hold());
-                        }
+                        var verified = UsDisclosureEvidence.confirmedActivity(original, download.get(original.url()));
+                        if (verified != null) UsDisclosureEvidence.recordActivity(row, verified);
                     }
+                    if (assessed.row() == null && row.has("verified_activities"))
+                        return new UsDeviceFinancials.FetchAssessment(row, assessed.hold());
                 } catch (UsDailyWorker.HttpStatus unavailable) {
                     if (unavailable.code == 403 || unavailable.code == 429) disclosureThrottle = unavailable;
                     row.put("disclosure_unavailable", true);

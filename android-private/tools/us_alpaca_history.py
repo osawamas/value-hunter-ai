@@ -11,7 +11,7 @@ import sqlite3
 import time
 from urllib.error import HTTPError
 
-from market_activity_history import dimensions, encode, recovery
+from market_activity_history import dimensions, encode, recovery, resilient, worst_drawdown
 from us_alpaca_close_probe import read_bars, request_bars, valuation_history
 
 
@@ -163,11 +163,12 @@ def collect(db, symbols, day, fetch):
             base, close = data[code, comparison], data[code, day]
             if base > 0 and close > 0:
                 one_year[code] = [str(close), format(close / base, ".8g")]
-            metrics = dimensions([value for session, value in series if comparison <= session <= day], 21)
+            path = [value for session, value in series if comparison <= session <= day]
+            metrics = dimensions(path, 21)
             if metrics is not None:
                 ratio = volume_ratio(series[-21:], volumes)
                 ratio = format(ratio, ".6g") if ratio is not None else None
-                market_paths[code] = [str(close), *encode(metrics), ratio]
+                market_paths[code] = [str(close), *encode(metrics), ratio, format(worst_drawdown(path), ".6g")]
         # Non-overlapping observations using 252 past sessions and 21 later sessions.
         # Compare only exact benchmark dates. Uses today's listing scope.
         for index in range(251, len(series) - 21, 21):
@@ -178,11 +179,16 @@ def collect(db, symbols, day, fetch):
                 continue
             if (session - series[index - 251][0]).days > 385:
                 continue
-            flag = recovery(dimensions([value for _, value in series[index - 251:index + 1]], 21))
+            path = [value for _, value in series[index - 251:index + 1]]
+            metrics = dimensions(path, 21)
+            flag = recovery(metrics)
             group = "signal" if flag else "other"
             replay[group + "_windows"] += 1
             beat = exit_price * market_entry > entry * market_exit
             replay[group + "_beat_iwv"] += beat
+            if resilient(metrics, worst_drawdown(path)):
+                replay["resilient_windows"] += 1
+                replay["resilient_beat_iwv"] += beat
             if flag:
                 ratio = volume_ratio(series[index - 20:index + 1], volumes)
                 if ratio is not None:

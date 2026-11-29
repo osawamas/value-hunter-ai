@@ -141,7 +141,7 @@ final class JpxAutomaticFinance {
 
             @Override public boolean verifyActivity(JpxDisclosureEvidence.Event event) {
                 if (originalBudget == 0 || stopped.getAsBoolean()
-                        || !("order".equals(event.kind()) || "executed_buyback".equals(event.kind()))) return false;
+                        || !JpxDisclosureEvidence.verifiable(event.kind())) return false;
                 originalBudget--;
                 try {
                     return JpxDisclosureEvidence.supportsOriginal(event,

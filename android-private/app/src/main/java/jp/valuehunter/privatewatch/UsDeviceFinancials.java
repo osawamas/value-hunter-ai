@@ -244,7 +244,7 @@ final class UsDeviceFinancials {
         return counts;
     }
 
-    static final int ASSESSMENT_COUNT_VERSION = 8;
+    static final int ASSESSMENT_COUNT_VERSION = 9;
 
     static boolean currentScreenVersion(JSONObject ledger) {
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");
@@ -291,9 +291,13 @@ final class UsDeviceFinancials {
         var marketOnlyCandidates = new HashSet<String>();
         var marketPrices = marketPrices(day, prices, history);
         var marketSectors = new HashMap<String, String>();
+        var activityRows = new HashMap<String, JSONObject>();
+        var activityAudit = new JSONObject();
+        boolean auditActivity = history.optBoolean("activity_audit");
         for (int index = 0; index < records.length(); index++) {
             var row = records.getJSONObject(index);
             marketSectors.put(row.getString("symbol"), row.optString("sec_sic"));
+            activityRows.put(row.getString("symbol"), row);
         }
         int peerPromotions = 0, peerWithOriginalDisclosure = 0;
         int industryRows = 0, sectorCandidates = 0, sparseCandidates = 0;
@@ -315,13 +319,15 @@ final class UsDeviceFinancials {
                 var path = marketPrices.get(symbol);
                 var activity = MarketActivityAssessment.assess(path,
                         MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol)),
-                        UsDisclosureEvidence.hasCommercialAgreement(row, day),
+                        UsDisclosureEvidence.activity(row, day),
                         UsDisclosureEvidence.adjust(new ValueAlertMeter.Score(100, 3, 2), row, day).points() < 100);
                 boolean value = activity.status() == MarketActivityAssessment.Status.RELATIVE_VALUE;
                 if (!value && activity.status() != MarketActivityAssessment.Status.NON_MATCH) continue;
                 int cik = row.getInt("cik");
                 var yen = close.multiply(rate);
                 int quantity = yen.movePointRight(2).compareTo(BUDGET) <= 0 ? 100 : yen.compareTo(BUDGET) <= 0 ? 1 : 0;
+                if (auditActivity) activityAudit.put(symbol, new JSONObject().put("status", activity.status().name())
+                        .put("reason", "assessed").put("confidence", activity.confidence()));
                 activityAdded++;
                 partialAssessed++;
                 if (quantity == 100) affordable100++;
@@ -377,7 +383,7 @@ final class UsDeviceFinancials {
             var marketPrice = marketPrices.get(symbol);
             var activity = marketPrice == null ? null : MarketActivityAssessment.assess(marketPrice,
                     MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol)),
-                    UsDisclosureEvidence.hasCommercialAgreement(row, day),
+                    UsDisclosureEvidence.activity(row, day),
                     UsDisclosureEvidence.adjust(new ValueAlertMeter.Score(100, 3, 2), row, day).points() < 100
                             || Integer.valueOf(0).equals(meterBalance(row)));
             boolean bookAndHistory = composite == null && needsAlternative && !partial
@@ -428,6 +434,8 @@ final class UsDeviceFinancials {
                 if (score.confirmed() < 2 && classifiedByActivity) {
                     boolean relativeValue = activity.status() == MarketActivityAssessment.Status.RELATIVE_VALUE;
                     score = new ValueAlertMeter.Score(activity.points(), relativeValue ? 1 : 0, 2);
+                    if (auditActivity) activityAudit.put(symbol, new JSONObject().put("status", activity.status().name())
+                            .put("reason", "assessed").put("confidence", activity.confidence()));
                     activityAdded++;
                     if (!relativeValue) activityNonMatch++;
                 }
@@ -505,7 +513,20 @@ final class UsDeviceFinancials {
             String symbol = item.getKey();
             if (observedSymbols.contains(symbol)) continue;
             var comparisons = MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol));
-            var marketOnly = MarketActivityAssessment.assess(item.getValue(), comparisons, false, false);
+            var row = activityRows.get(symbol);
+            var evidence = row == null ? MarketActivityAssessment.Activity.EMPTY : UsDisclosureEvidence.activity(row, day);
+            boolean adverse = row != null && (UsDisclosureEvidence.adjust(new ValueAlertMeter.Score(100, 3, 2), row, day).points() < 100
+                    || Integer.valueOf(0).equals(meterBalance(row)));
+            var marketOnly = MarketActivityAssessment.assess(item.getValue(), comparisons, MarketActivityAssessment.Activity.EMPTY, adverse);
+            if (auditActivity) {
+                var prospective = MarketActivityAssessment.assess(item.getValue(), comparisons, evidence, adverse);
+                String reason = MarketActivityAssessment.barrier(prospective, evidence, comparisons.size(), adverse, true);
+                if ("assessed".equals(reason)) reason = "blocked_by_primary_identity_or_share_checks";
+                activityAudit.put(symbol, new JSONObject().put("status", marketOnly.status().name())
+                        .put("reason", reason).put("activity_strength", evidence.strength())
+                        .put("activity_families", evidence.families()).put("peer_count", comparisons.size())
+                        .put("confidence", prospective.confidence()));
+            }
             if (marketOnly.status() == MarketActivityAssessment.Status.EXPLORATION) {
                 marketExploration.add(symbol);
                 if (marketOnly.points() >= 70) marketOnlyCandidates.add(symbol);
@@ -533,6 +554,7 @@ final class UsDeviceFinancials {
                 .put("us_market_exploration_candidates", marketExploration.size())
                 .put("us_market_relative_exploration_candidates", marketOnlyCandidates.size())
                 .put("us_market_exploration_sample", new JSONArray(sampledExploration))
+                .put("us_market_activity_by_symbol", activityAudit)
                 .put("us_market_activity_added", activityAdded)
                 .put("us_market_activity_non_match", activityNonMatch)
                 .put("us_composite_added", compositeAdded)
@@ -979,13 +1001,19 @@ final class UsDeviceFinancials {
                 .put("cik", target.getInt("cik")).put("market_only", true).put("partial_value", true);
     }
 
-    static boolean marketActivityCandidate(LocalDate day, String symbol, Map<String, BigDecimal> closes,
-                                           JSONObject history) {
+    static int marketActivityPriority(LocalDate day, String symbol, Map<String, BigDecimal> closes, JSONObject history) {
         var close = closes.get(symbol);
-        if (close == null) return false;
+        if (close == null) return 0;
         var path = marketPrices(day, Map.of(symbol, close), history).get(symbol);
-        return path != null && (path.position() >= 0.85 || MarketActivityAssessment.assess(
-                path, List.of(), false, false).status() == MarketActivityAssessment.Status.EXPLORATION);
+        if (path == null) return 0;
+        if (MarketActivityAssessment.assess(path, List.of(), false, false).status() == MarketActivityAssessment.Status.EXPLORATION)
+            return 3;
+        if (path.position() <= 0.55 && path.drawdown() >= 0.70 && path.rebound() >= 1.025) return 2;
+        return path.position() >= 0.85 ? 1 : 0;
+    }
+
+    static boolean marketActivityCandidate(LocalDate day, String symbol, Map<String, BigDecimal> closes, JSONObject history) {
+        return marketActivityPriority(day, symbol, closes, history) > 0;
     }
 
     private static Map<String, MarketActivityAssessment.Price> marketPrices(LocalDate day,
@@ -996,7 +1024,7 @@ final class UsDeviceFinancials {
                 || !"IWV".equals(history.optString("benchmark"))) return result;
         for (var item : closes.entrySet()) {
             var path = paths.optJSONArray(item.getKey());
-            if (path == null || path.length() != 6) continue;
+            if (path == null || path.length() != 6 && path.length() != 7) continue;
             try {
                 if (item.getValue().compareTo(new BigDecimal(path.getString(0))) != 0) continue;
                 var price = MarketActivityAssessment.parse(path, 1);

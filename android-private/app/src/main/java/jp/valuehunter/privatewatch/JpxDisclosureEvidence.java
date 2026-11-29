@@ -23,13 +23,38 @@ final class JpxDisclosureEvidence {
                     && (normalized.contains("契約を締結しました") || normalized.contains("契約を締結いたしました"));
             case "executed_buyback" -> normalized.contains("取得した株式の総数")
                     && java.util.regex.Pattern.compile("取得した株式の総数[^0-9]{0,20}[1-9][0-9,]*株").matcher(normalized).find();
+            case "patent" -> normalized.contains("特許番号") && (normalized.contains("登録") || normalized.contains("特許を取得"));
+            case "capex" -> normalized.contains("投資額") && (normalized.contains("建設を決定") || normalized.contains("設備投資を決定"));
+            case "new_business" -> normalized.contains("事業を開始しました") || normalized.contains("事業を開始いたしました");
+            case "partnership" -> normalized.contains("業務提携契約を締結しました") || normalized.contains("業務提携契約を締結いたしました");
+            case "turnaround" -> normalized.contains("実施済") && (normalized.contains("削減額") || normalized.contains("改善効果"));
             default -> false;
         };
     }
 
-    static boolean verifiedActivity(List<Event> events, LocalDate session) {
-        return events.stream().anyMatch(event -> event.originalVerified() && event.day().isBefore(session)
-                && !event.day().isBefore(session.minusDays(30)));
+    static boolean verifiable(String kind) {
+        return List.of("order", "executed_buyback", "patent", "capex", "new_business", "partnership", "turnaround").contains(kind);
+    }
+
+    static MarketActivityAssessment.Activity activity(List<Event> events, LocalDate session) {
+        var facts = new ArrayList<MarketActivityAssessment.Event>();
+        for (var event : events) {
+            int strength = switch (event.kind()) {
+                case "order", "executed_buyback" -> event.originalVerified() ? 5 : 2;
+                case "patent", "capex", "new_business", "partnership", "turnaround" -> event.originalVerified() ? 3 : 2;
+                case "buyback" -> 1;
+                default -> 0;
+            };
+            if (strength == 0) continue;
+            String family = switch (event.kind()) {
+                case "order", "partnership" -> "commercial";
+                case "buyback", "executed_buyback" -> "capital_return";
+                case "new_business", "capex" -> "expansion";
+                default -> event.kind();
+            };
+            facts.add(new MarketActivityAssessment.Event(family, event.source(), event.day(), strength));
+        }
+        return MarketActivityAssessment.evidence(facts, session);
     }
 
     static boolean adverse(List<Event> events, LocalDate session) {
@@ -42,6 +67,9 @@ final class JpxDisclosureEvidence {
         if (title.contains("債務超過に関するお知らせ") || title.contains("民事再生手続開始の申立")
                 || title.contains("会社更生手続開始の申立")
                 || title.contains("監理銘柄（確認中）への指定")) return "distress";
+        if ((title.contains("解除") || title.contains("取消") || title.contains("中止"))
+                && (title.contains("業務提携") || title.contains("受注") || title.contains("自己株式")
+                || title.contains("新規事業") || title.contains("設備投資"))) return "risk";
         if (title.contains("自己株式") && title.contains("取得結果") && !title.contains("中止"))
             return "executed_buyback";
         if (title.contains("取消") || title.contains("中止")
@@ -54,6 +82,7 @@ final class JpxDisclosureEvidence {
         if (title.contains("特許取得") || title.contains("特許登録")) return "patent";
         if (title.contains("設備投資") || title.contains("新工場の建設")) return "capex";
         if (title.contains("新規事業の開始") || title.contains("事業の開始に関する")) return "new_business";
+        if (title.contains("業務提携契約の締結") || title.contains("資本業務提携契約の締結")) return "partnership";
         if (title.contains("経営改善計画") || title.contains("事業再構築計画")) return "turnaround";
         return "";
     }
@@ -84,7 +113,7 @@ final class JpxDisclosureEvidence {
                 var day = LocalDate.parse(row.getString(0));
                 String title = row.getString(1), url = row.getString(2), kind = kind(title);
                 if (!kind.isEmpty() && source(code,url) && !day.isAfter(through) && !day.isBefore(through.minusDays(90)))
-                    result.add(new Event(day,title,url,kind,("order".equals(kind) || "executed_buyback".equals(kind)) && row.optBoolean(3, false)));
+                    result.add(new Event(day,title,url,kind,verifiable(kind) && row.optBoolean(3, false)));
             } catch (JSONException | java.time.DateTimeException invalid) { /* Skip damaged evidence. */ }
         }
         return List.copyOf(result);
