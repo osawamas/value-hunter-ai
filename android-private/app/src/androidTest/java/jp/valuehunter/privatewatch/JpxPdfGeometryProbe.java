@@ -185,10 +185,12 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         var baseline = comparison.meterRows(screening, finance, rights);
         var historyRows = comparison.meterRows(screening, finance, rights, history.pricesOnly());
         var earningsPeers = comparison.meterRows(screening, finance, rights, history.withoutOperatingPeers());
+        var beforeMarketActivity = comparison.meterRowsBeforeMarketActivity(screening, finance, rights, history);
+        var marketActivity = comparison.marketActivityAudit(screening, finance, rights, beforeMarketActivity, history);
         var rows = comparison.meterRows(screening, finance, rights, history);
         int historyAdded = historyRows.length() - baseline.length();
         int peerAdded = earningsPeers.length() - historyRows.length();
-        int operatingPeersAdded = rows.length() - earningsPeers.length();
+        int operatingPeersAdded = beforeMarketActivity.length() - earningsPeers.length();
         int operatingPeersRejected = 0;
         for (var keys = rows.keys(); keys.hasNext();) {
             String code = keys.next();
@@ -243,6 +245,7 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
                 && !beforeScreening.assessedCodes().contains(code)
                 && (rows.has(code) || screening.assessedCodes().contains(code))).count();
         return JpxWatchWorker.assessmentCounts(report, screening, rows)
+                .put("market_activity", marketActivity)
                 .put("exploration_attempted", explored.size())
                 .put("exploration_new_evidence", explorationEvidence.size())
                 .put("exploration_newly_assessed", exploredNewlyAssessed)

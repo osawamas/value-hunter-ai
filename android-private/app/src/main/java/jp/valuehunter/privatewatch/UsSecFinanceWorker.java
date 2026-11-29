@@ -228,11 +228,13 @@ public final class UsSecFinanceWorker extends Worker {
                 long deadline = SystemClock.elapsedRealtime() + BATCH_MILLIS;
                 try {
                     int end = Math.min(targets.length(), position + BATCH);
+                    var activityHistory = priceHistory(context);
                     while (position < end && !networkStopped() && SystemClock.elapsedRealtime() < deadline) {
                         var target = targets.getJSONObject(position);
                         UsDeviceFinancials.FetchAssessment assessment;
                         try {
-                            assessment = facts(target, day, scan.optBoolean("disclosure_suspended"));
+                            assessment = facts(target, day, scan.optBoolean("disclosure_suspended"),
+                                    UsDeviceFinancials.marketActivityCandidate(day, target.getString("symbol"), prices, activityHistory));
                         } catch (IOException unavailable) {
                             if (!networkStopped()) scan.put("coverage_failed", target.getString("symbol"));
                             throw unavailable;
@@ -817,33 +819,38 @@ public final class UsSecFinanceWorker extends Worker {
     private UsDailyWorker.HttpStatus disclosureThrottle;
     private int originalDisclosuresRemaining = 3;
 
-    private UsDeviceFinancials.FetchAssessment facts(JSONObject target, LocalDate day, boolean disclosureSuspended)
-            throws IOException, JSONException {
+    private UsDeviceFinancials.FetchAssessment facts(JSONObject target, LocalDate day, boolean disclosureSuspended,
+                                                boolean marketActivityCandidate) throws IOException, JSONException {
         try {
             int cik = target.getInt("cik");
             var payload = new JSONObject(download.get(String.format(Locale.ROOT, SEC_FACTS, cik)));
             var assessed = UsDeviceFinancials.assessFetch(target, payload, day);
             if (assessed.row() != null && disclosureSuspended) {
                 assessed.row().put("disclosure_unavailable", true);
-            } else if (assessed.row() != null && !networkStopped()) {
+            } else if (!disclosureSuspended && !networkStopped()
+                    && (assessed.row() != null || marketActivityCandidate && originalDisclosuresRemaining > 0)) {
+                var row = assessed.row() == null ? UsDeviceFinancials.activityRow(target) : assessed.row();
                 try {
                     var filings = new JSONObject(download.get(UsDisclosureEvidence.url(cik)));
                     String sic = UsDisclosureEvidence.industryCode(filings, cik);
-                    if (!sic.isEmpty()) assessed.row().put("sec_sic", sic);
-                    assessed.row().put("disclosure_events", UsDisclosureEvidence.read(filings, cik, day));
-                    var original = originalDisclosuresRemaining > 0 && assessed.row().has("operating_recovery")
-                            && UsDeviceFinancials.nonPositiveFinancials(assessed.row())
+                    if (!sic.isEmpty()) row.put("sec_sic", sic);
+                    row.put("disclosure_events", UsDisclosureEvidence.read(filings, cik, day));
+                    var original = originalDisclosuresRemaining > 0 && (marketActivityCandidate
+                            || row.has("operating_recovery") && UsDeviceFinancials.nonPositiveFinancials(row))
                             ? UsDisclosureEvidence.recentAgreement(filings, cik, day) : null;
                     if (original != null) {
                         originalDisclosuresRemaining--;
                         var verified = UsDisclosureEvidence.confirmedCommercialAgreement(original, download.get(original.url()));
-                        if (verified != null) assessed.row().put("verified_disclosure", verified);
+                        if (verified != null) {
+                            row.put("verified_disclosure", verified);
+                            if (assessed.row() == null) return new UsDeviceFinancials.FetchAssessment(row, assessed.hold());
+                        }
                     }
                 } catch (UsDailyWorker.HttpStatus unavailable) {
                     if (unavailable.code == 403 || unavailable.code == 429) disclosureThrottle = unavailable;
-                    assessed.row().put("disclosure_unavailable", true);
+                    row.put("disclosure_unavailable", true);
                 } catch (IOException | JSONException unavailable) {
-                    assessed.row().put("disclosure_unavailable", true);
+                    row.put("disclosure_unavailable", true);
                 }
             }
             return assessed;

@@ -246,6 +246,13 @@ final class JpxDailyCheck {
 
         JSONObject meterRows(Screening screen, JpxAutomaticFinance.Batch finance, JpxShareRights rights,
                              JpxHistoryReference history) throws JSONException {
+            var rows = meterRowsBeforeMarketActivity(screen, finance, rights, history);
+            if (history.operatingPeersEnabled()) applyMarketActivity(latest, screen, finance, rights, rows, history, true);
+            return rows;
+        }
+
+        JSONObject meterRowsBeforeMarketActivity(Screening screen, JpxAutomaticFinance.Batch finance,
+                                                JpxShareRights rights, JpxHistoryReference history) throws JSONException {
             return withPartialRows(latest, screen.assessedCodes(), finance, rights,
                     meterRows(latest, screen.assessedCodes(), finance, rights), history);
         }
@@ -261,6 +268,59 @@ final class JpxDailyCheck {
             for (var held : screen.holds()) comparable.remove(held.code());
             return withPartialRows(previous,comparable,finance,rights,
                     meterRows(previous, comparable, finance, rights), history);
+        }
+
+        JSONObject marketActivityAudit(Screening screen, JpxAutomaticFinance.Batch finance, JpxShareRights rights,
+                                       JSONObject baseline, JpxHistoryReference history) throws JSONException {
+            return applyMarketActivity(latest, screen, finance, rights, baseline, history, false);
+        }
+
+        private static JSONObject applyMarketActivity(Report report, Screening screen, JpxAutomaticFinance.Batch finance,
+                JpxShareRights rights, JSONObject rows, JpxHistoryReference history, boolean apply) throws JSONException {
+            var day = report.date();
+            var paths = history.marketPaths(day, report.quotes().keySet());
+            var sectors = new java.util.HashMap<String, String>();
+            for (String code : paths.keySet()) sectors.put(code, history.sector(code, day));
+            var exploration = new HashSet<String>();
+            int relativeExploration = 0, added = 0, nonMatch = 0, verifiedActivities = 0;
+            var headlineKinds = new java.util.TreeMap<String, Integer>();
+            for (var item : paths.entrySet()) {
+                String code = item.getKey();
+                if (rows.has(code) || screen.assessedCodes().contains(code)) continue;
+                var close = report.close(code);
+                if (close == null) continue;
+                var entry = finance.entries().get(code);
+                var events = entry == null ? java.util.List.<JpxDisclosureEvidence.Event>of() : entry.events();
+                boolean material = JpxDisclosureEvidence.verifiedActivity(events, day);
+                var annual = entry == null ? null : entry.annualFor(day);
+                boolean adverse = JpxDisclosureEvidence.adverse(events, day)
+                        || annual != null && annual.bps() != null && annual.bps().signum() <= 0;
+                var kinds = new HashSet<String>();
+                for (var event : events) {
+                    if (event.day().isBefore(day) && !event.day().isBefore(day.minusDays(30))) kinds.add(event.kind());
+                }
+                for (String kind : kinds) headlineKinds.merge(kind, 1, Integer::sum);
+                if (material) verifiedActivities++;
+                var peers = MarketActivityAssessment.comparables(paths, sectors, code, sectors.get(code));
+                var result = MarketActivityAssessment.assess(item.getValue(), peers,
+                        material && history.marketBasisVerified(code, day, close, rights, finance.updates()), adverse);
+                if (result.status() == MarketActivityAssessment.Status.EXPLORATION) {
+                    exploration.add(code);
+                    if (result.points() >= 70) relativeExploration++;
+                } else if (result.status() == MarketActivityAssessment.Status.RELATIVE_VALUE
+                        || result.status() == MarketActivityAssessment.Status.NON_MATCH) {
+                    added++;
+                    boolean value = result.status() == MarketActivityAssessment.Status.RELATIVE_VALUE;
+                    if (!value) nonMatch++;
+                    if (apply) rows.put(code, ValueAlertPreview.encode(
+                            new ValueAlertMeter.Score(result.points(), value ? 1 : 0, 2), budgetQuantity(close)));
+                }
+            }
+            if (apply) return null;
+            return new JSONObject().put("paths", paths.size()).put("exploration_candidates", exploration.size())
+                    .put("relative_exploration_candidates", relativeExploration)
+                    .put("sample", new org.json.JSONArray(MarketActivityAssessment.explore(exploration, day.toEpochDay())))
+                    .put("headline_categories", new JSONObject(headlineKinds)).put("verified_activity", verifiedActivities).put("added", added).put("non_match", nonMatch);
         }
 
         private JSONObject withPartialRows(Report report, Set<String> strict, JpxAutomaticFinance.Batch finance,

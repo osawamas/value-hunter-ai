@@ -245,11 +245,15 @@ public final class UsLiveCoverage {
                 } catch (JSONException malformedIssuer) {
                     result = new UsDeviceFinancials.FetchAssessment(null, "sec_unusable_financial_row");
                 }
-                if (result.row() != null) {
-                    var original = submissionEntries.attach(cik, day, result.row());
-                    if (original != null && Duration.between(Instant.now(), deadline).toSeconds() > 30)
-                        originals.check(original, result.row());
-                    rows.put(result.row());
+                boolean activityCandidate = UsDeviceFinancials.marketActivityCandidate(
+                        day, target.getString("symbol"), prices, priceHistory);
+                if (result.row() != null || activityCandidate) {
+                    var row = result.row() == null ? UsDeviceFinancials.activityRow(target) : result.row();
+                    var original = submissionEntries.attach(cik, day, row);
+                    if (original != null && activityCandidate
+                            && Duration.between(Instant.now(), deadline).toSeconds() > 30)
+                        originals.check(original, row);
+                    if (result.row() != null || row.has("verified_disclosure")) rows.put(row);
                 }
                 UsDeviceFinancials.recordFetchOutcome(checkpoint, target.getString("symbol"), result);
                 report.put("financial_processed", processed + 1);
@@ -329,8 +333,7 @@ public final class UsLiveCoverage {
                 if (!sic.isEmpty()) row.put("sec_sic", sic);
                 missing(sic.isEmpty() ? "industry_missing" : "industry_verified");
                 row.put("disclosure_events", UsDisclosureEvidence.read(payload, cik, day));
-                return row.has("operating_recovery") && UsDeviceFinancials.nonPositiveFinancials(row)
-                        ? UsDisclosureEvidence.recentAgreement(payload, cik, day) : null;
+                return UsDisclosureEvidence.recentAgreement(payload, cik, day);
             } catch (IOException | JSONException rejected) {
                 return missing("entry_unreadable");
             }

@@ -11,6 +11,7 @@ import sqlite3
 import time
 from urllib.error import HTTPError
 
+from market_activity_history import dimensions, encode, recovery
 from us_alpaca_close_probe import read_bars, request_bars, valuation_history
 
 
@@ -25,7 +26,7 @@ class DownloadBudget(Exception):
     pass
 
 
-def pages(start, day, symbols, fetch):
+def pages(start, day, symbols, fetch, volumes=None):
     rows, tokens = {}, set()
     token = None
     for _ in range(20):
@@ -34,6 +35,11 @@ def pages(start, day, symbols, fetch):
         if rows.keys() & values.keys():
             raise ValueError("Duplicate historical bar across pages")
         rows.update(values)
+        if volumes is not None:
+            for key, raw in zip(values, (row for bars in page["bars"].values() for row in bars)):
+                volume = raw.get("v")
+                if type(volume) is int and 0 < volume <= 10 ** 12:
+                    volumes[key] = volume
         token = page["next_page_token"]
         if token is None:
             return rows
@@ -56,12 +62,17 @@ def schema(db):
             value TEXT NOT NULL,
             PRIMARY KEY (symbol, session)
         );
+        CREATE TABLE IF NOT EXISTS volume (
+            symbol TEXT NOT NULL, session TEXT NOT NULL, value INTEGER NOT NULL,
+            PRIMARY KEY (symbol, session)
+        );
     """)
 
 
 def update_batch(db, batch, start, day, previous, fetch):
     begin = start if previous is None else max(start, previous - timedelta(days=14))
-    rows = pages(begin, day, batch, fetch)
+    volumes = {}
+    rows = pages(begin, day, batch, fetch, volumes)
     if previous is not None:
         old = {(code, date.fromisoformat(session)): Decimal(value)
                for code in batch for session, value in db.execute(
@@ -70,13 +81,18 @@ def update_batch(db, batch, start, day, previous, fetch):
         overlap = {key: value for key, value in rows.items() if key[1] <= previous}
         if not old or old != overlap:
             # A split, symbol mapping change or provider correction may rebase history.
-            rows = pages(start, day, batch, fetch)
+            volumes.clear()
+            rows = pages(start, day, batch, fetch, volumes)
             begin = start
     with db:
         db.executemany("DELETE FROM close WHERE symbol=? AND (session>=? OR session<?)",
                        [(code, begin.isoformat(), start.isoformat()) for code in batch])
         db.executemany("INSERT INTO close VALUES (?,?,?)",
                        [(code, session.isoformat(), str(value)) for (code, session), value in rows.items()])
+        db.executemany("DELETE FROM volume WHERE symbol=? AND (session>=? OR session<?)",
+                       [(code, begin.isoformat(), start.isoformat()) for code in batch])
+        db.executemany("INSERT INTO volume VALUES (?,?,?)",
+                       [(code, session.isoformat(), value) for (code, session), value in volumes.items()])
         db.executemany("INSERT OR REPLACE INTO series VALUES (?,?,?)",
                        [(code, start.isoformat(), day.isoformat()) for code in batch])
 
@@ -110,11 +126,14 @@ def collect(db, symbols, day, fetch):
     benchmark = list(db.execute("SELECT session,value FROM close WHERE symbol='IWV' ORDER BY session"))
     market = {("IWV", date.fromisoformat(session)): Decimal(value) for session, value in benchmark}
     confirmed, legacy, horizons, one_year = {}, {}, {}, {}
+    market_paths = {}
+    replay = Counter()
     eligible = Counter()
     full = final_close = returned = 0
     for code in finished.intersection(symbols):
-        data = {(code, date.fromisoformat(session)): Decimal(value)
-                for session, value in db.execute("SELECT session,value FROM close WHERE symbol=?", (code,))}
+        series = [(date.fromisoformat(session), Decimal(value))
+                  for session, value in db.execute("SELECT session,value FROM close WHERE symbol=? ORDER BY session", (code,))]
+        data = {(code, session): value for session, value in series}
         returned += bool(data)
         final_close += (code, day) in data
         five_year_span = (len(data) >= 1200 and min(key[1] for key in data) <= start + timedelta(days=7)
@@ -128,6 +147,28 @@ def collect(db, symbols, day, fetch):
             base, close = data[code, comparison], data[code, day]
             if base > 0 and close > 0:
                 one_year[code] = [str(close), format(close / base, ".8g")]
+            metrics = dimensions([value for session, value in series if comparison <= session <= day], 21)
+            if metrics is not None:
+                volume = [value for (value,) in db.execute(
+                    "SELECT value FROM volume WHERE symbol=? AND session>=? ORDER BY session",
+                    (code, (day - timedelta(days=35)).isoformat()))]
+                ratio = format(Decimal(volume[-1] * 20) / sum(volume[-21:-1]), ".6g") if len(volume) >= 21 else None
+                market_paths[code] = [str(close), *encode(metrics), ratio]
+        # Non-overlapping observations using 252 past sessions and 21 later sessions.
+        # Compare only exact benchmark dates. Uses today's listing scope.
+        for index in range(251, len(series) - 21, 21):
+            session, entry = series[index]
+            future, exit_price = series[index + 21]
+            market_entry, market_exit = market.get(("IWV", session)), market.get(("IWV", future))
+            if market_entry is None or market_exit is None:
+                continue
+            if (session - series[index - 251][0]).days > 385:
+                continue
+            flag = recovery(dimensions([value for _, value in series[index - 251:index + 1]], 21))
+            group = "signal" if flag else "other"
+            replay[group + "_windows"] += 1
+            if exit_price * market_entry > entry * market_exit:
+                replay[group + "_beat_iwv"] += 1
         if "IWV" not in finished or code == "IWV":
             continue
         values = market | data
@@ -141,9 +182,11 @@ def collect(db, symbols, day, fetch):
              "request_complete": len(finished.intersection(symbols)), "symbols_with_bars": returned,
              "symbols_with_session_close": final_close, "five_year_span": full,
              "valuation_history_confirmed": len(confirmed), "legacy_history_confirmed": len(legacy),
-             "eligible_by_years": eligible, "confirmed_by_years": Counter(horizons.values()), "stop": stop},
+             "eligible_by_years": eligible, "confirmed_by_years": Counter(horizons.values()), "stop": stop,
+             "market_price_replay_21_sessions": replay, "market_paths": len(market_paths)},
             {"date": day.isoformat(), "benchmark": "IWV", "confirmed": confirmed,
-             "horizons": horizons, "legacy_confirmed": legacy, "one_year_price_ratio": one_year})
+             "horizons": horizons, "legacy_confirmed": legacy, "one_year_price_ratio": one_year,
+             "market_paths": market_paths})
 
 
 def main():

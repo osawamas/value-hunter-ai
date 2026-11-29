@@ -137,6 +137,23 @@ final class JpxAutomaticFinance {
         LocalDate through = LocalDate.now(TOKYO).minusDays(2);
         var history = JpxHistoryReference.load(context);
         return refresh(state, report, through, new Sources() {
+            private int originalBudget = 3;
+
+            @Override public boolean verifyActivity(JpxDisclosureEvidence.Event event) {
+                if (originalBudget == 0 || stopped.getAsBoolean()
+                        || !("order".equals(event.kind()) || "executed_buyback".equals(event.kind()))) return false;
+                originalBudget--;
+                try {
+                    return JpxDisclosureEvidence.supportsOriginal(event,
+                            JpxCorporateActionDate.readPdf(java.net.URI.create(event.source()), context));
+                } catch (JpxIssuerArchive.HttpFailure unavailable) {
+                    if (unavailable.status == 429 || unavailable.status == 503) originalBudget = 0;
+                    return false;
+                } catch (IOException unavailable) {
+                    return false;
+                }
+            }
+
             @Override public void exploration(String code, String outcome) {
                 if (audit != null) audit.record(code, "exploration", JpxIssuerArchive.archiveEndpoint(), outcome);
             }
@@ -238,6 +255,7 @@ final class JpxAutomaticFinance {
     interface Sources {
         JpxIssuerArchive.Page archive(String code) throws IOException;
         String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException;
+        default boolean verifyActivity(JpxDisclosureEvidence.Event event) { return false; }
         default void exploration(String code, String outcome) {}
         default LocalDate historyCheckpoint(String code) { return null; }
         default boolean hasShareAdjustments(String code) { return false; }
@@ -499,9 +517,16 @@ final class JpxAutomaticFinance {
     private static Entry fromPublicFiling(String code, LocalDate through, Entry old, Sources sources) throws IOException {
         var page = sources.archive(code);
         if (page == null) return held(through, old, "東証の決算開示一覧を確認できなかった");
-        var events = JpxDisclosureEvidence.extract(code, through, page);
+        var events = new ArrayList<JpxDisclosureEvidence.Event>();
+        for (var event : JpxDisclosureEvidence.extract(code, through, page)) {
+            boolean alreadyVerified = old != null && old.events().stream().anyMatch(previous ->
+                    previous.originalVerified() && previous.source().equals(event.source()));
+            boolean verified = alreadyVerified || event.day().isAfter(through.minusDays(30))
+                    && sources.verifyActivity(event);
+            events.add(new JpxDisclosureEvidence.Event(event.day(), event.title(), event.source(), event.kind(), verified));
+        }
         var result = fromArchive(code, through, old, sources, page);
-        return new Entry(result.checkedThrough(), result.annual(), result.hold(), result.previousAnnual(), events);
+        return new Entry(result.checkedThrough(), result.annual(), result.hold(), result.previousAnnual(), List.copyOf(events));
     }
 
     private static Entry fromArchive(String code, LocalDate through, Entry old, Sources sources,

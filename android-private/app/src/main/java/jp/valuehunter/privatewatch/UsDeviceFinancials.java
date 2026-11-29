@@ -244,7 +244,7 @@ final class UsDeviceFinancials {
         return counts;
     }
 
-    static final int ASSESSMENT_COUNT_VERSION = 7;
+    static final int ASSESSMENT_COUNT_VERSION = 8;
 
     static boolean currentScreenVersion(JSONObject ledger) {
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");
@@ -275,6 +275,7 @@ final class UsDeviceFinancials {
         int nyse = 0;
         int nasdaq = 0;
         var observations = new JSONArray();
+        var observedSymbols = new HashSet<String>();
         var splitHolds = new JSONArray();
         var meter = new JSONObject();
         int missingClose = 0, splitHoldCount = 0, unusableFinancials = 0;
@@ -285,6 +286,15 @@ final class UsDeviceFinancials {
         int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0;
         int compositeAdded = 0, compositeNonValue = 0, bookHistoryAdded = 0;
         var compositeAudit = new JSONObject();
+        int activityAdded = 0, activityNonMatch = 0;
+        var marketExploration = new HashSet<String>();
+        var marketOnlyCandidates = new HashSet<String>();
+        var marketPrices = marketPrices(day, prices, history);
+        var marketSectors = new HashMap<String, String>();
+        for (int index = 0; index < records.length(); index++) {
+            var row = records.getJSONObject(index);
+            marketSectors.put(row.getString("symbol"), row.optString("sec_sic"));
+        }
         int peerPromotions = 0, peerWithOriginalDisclosure = 0;
         int industryRows = 0, sectorCandidates = 0, sparseCandidates = 0;
         var peers = peerGroups(records, prices, splits, day, history);
@@ -301,6 +311,35 @@ final class UsDeviceFinancials {
             if (!seen.add(symbol)) throw new JSONException("Duplicate financial assessment symbol");
             var close = prices.get(symbol);
             if (close == null) { missingClose++; continue; }
+            if (row.optBoolean("market_only")) {
+                var path = marketPrices.get(symbol);
+                var activity = MarketActivityAssessment.assess(path,
+                        MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol)),
+                        UsDisclosureEvidence.hasCommercialAgreement(row, day),
+                        UsDisclosureEvidence.adjust(new ValueAlertMeter.Score(100, 3, 2), row, day).points() < 100);
+                boolean value = activity.status() == MarketActivityAssessment.Status.RELATIVE_VALUE;
+                if (!value && activity.status() != MarketActivityAssessment.Status.NON_MATCH) continue;
+                int cik = row.getInt("cik");
+                var yen = close.multiply(rate);
+                int quantity = yen.movePointRight(2).compareTo(BUDGET) <= 0 ? 100 : yen.compareTo(BUDGET) <= 0 ? 1 : 0;
+                activityAdded++;
+                partialAssessed++;
+                if (quantity == 100) affordable100++;
+                else if (quantity == 1) singleShare++;
+                if (quantity == 0) outsideBudget++;
+                else partialWithinBudget++;
+                if (!value) activityNonMatch++;
+                if (value && quantity > 0) {
+                    partialEligible++;
+                    flexibleTiers[1]++;
+                }
+                observedSymbols.add(symbol);
+                observations.put(new JSONObject().put("symbol", symbol).put("exchange", exchange)
+                        .put("cik", cik).put("status", "partial_assessed").put("quantity", quantity == 0 ? 1 : quantity));
+                meter.put(UsReferenceAlerts.meterKey(exchange, cik, symbol),
+                        new JSONArray().put(activity.points()).put(value ? 1 : 0).put(2).put(quantity));
+                continue;
+            }
             if (!row.optBoolean("partial_value")) {
                 if ("NYSE".equals(exchange)) nyse++;
                 else nasdaq++;
@@ -335,10 +374,19 @@ final class UsDeviceFinancials {
                     ? independentOperatingScore(inputs, peers, verifiedHistory) : null;
             var composite = needsAlternative && recovery == null && operatingRecovery == null && peerScore == null
                     ? compositeEvidence(row, close, day, history, CompositePolicy.STANDARD) : null;
+            var marketPrice = marketPrices.get(symbol);
+            var activity = marketPrice == null ? null : MarketActivityAssessment.assess(marketPrice,
+                    MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol)),
+                    UsDisclosureEvidence.hasCommercialAgreement(row, day),
+                    UsDisclosureEvidence.adjust(new ValueAlertMeter.Score(100, 3, 2), row, day).points() < 100
+                            || Integer.valueOf(0).equals(meterBalance(row)));
             boolean bookAndHistory = composite == null && needsAlternative && !partial
                     && recovery == null && operatingRecovery == null && peerScore == null;
             if (bookAndHistory) composite = bookHistoryEvidence(row, close, day, history);
-            if (partial || recovery != null || operatingRecovery != null || peerScore != null || composite != null) {
+            boolean classifiedByActivity = activity != null && (activity.status() == MarketActivityAssessment.Status.RELATIVE_VALUE
+                    || activity.status() == MarketActivityAssessment.Status.NON_MATCH);
+            if (partial || recovery != null || operatingRecovery != null || peerScore != null || composite != null
+                    || needsAlternative && classifiedByActivity) {
                 var score = operatingRecovery != null ? operatingRecovery : operatingOnly
                         ? new ValueAlertMeter.Score(0, 0, 0)
                         : partial ? flexibleUsScore(row, close, day) : recovery;
@@ -377,6 +425,12 @@ final class UsDeviceFinancials {
                         peerPromotions++;
                     }
                 }
+                if (score.confirmed() < 2 && classifiedByActivity) {
+                    boolean relativeValue = activity.status() == MarketActivityAssessment.Status.RELATIVE_VALUE;
+                    score = new ValueAlertMeter.Score(activity.points(), relativeValue ? 1 : 0, 2);
+                    activityAdded++;
+                    if (!relativeValue) activityNonMatch++;
+                }
                 var yen=close.multiply(rate);
                 int quantity=yen.movePointRight(2).compareTo(BUDGET)<=0?100:yen.compareTo(BUDGET)<=0?1:0;
                 if(quantity==100) affordable100++; else if(quantity==1) singleShare++;
@@ -399,6 +453,7 @@ final class UsDeviceFinancials {
                 }
                 if (quantity == 0) outsideBudget++;
                 else partialWithinBudget++;
+                observedSymbols.add(symbol);
                 observations.put(new JSONObject().put("symbol",symbol).put("exchange",exchange)
                     .put("cik",row.getInt("cik")).put("status","partial_assessed").put("quantity",quantity==0?1:quantity));
                 meter.put(UsReferenceAlerts.meterKey(exchange,row.getInt("cik"),symbol),
@@ -434,6 +489,7 @@ final class UsDeviceFinancials {
                 case "priority" -> priorityCount++;
                 default -> throw new JSONException("Unknown financial screen state");
             }
+            observedSymbols.add(symbol);
             observations.put(new JSONObject().put("symbol", symbol).put("exchange", exchange)
                     .put("cik", row.getInt("cik")).put("status", status).put("quantity", quantity));
             var score = ValueAlertMeter.assessUs(cap, profit, equity, meterEps(row), meterCash(row), null, meterBalance(row));
@@ -445,6 +501,17 @@ final class UsDeviceFinancials {
                     new JSONArray().put(score.points()).put(score.ceiling()).put(score.confirmed())
                             .put("outside_budget".equals(status) ? 0 : quantity));
         }
+        for (var item : marketPrices.entrySet()) {
+            String symbol = item.getKey();
+            if (observedSymbols.contains(symbol)) continue;
+            var comparisons = MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol));
+            var marketOnly = MarketActivityAssessment.assess(item.getValue(), comparisons, false, false);
+            if (marketOnly.status() == MarketActivityAssessment.Status.EXPLORATION) {
+                marketExploration.add(symbol);
+                if (marketOnly.points() >= 70) marketOnlyCandidates.add(symbol);
+            }
+        }
+        var sampledExploration = MarketActivityAssessment.explore(marketExploration, day.toEpochDay());
         var diagnostics = new JSONObject()
                 .put("financial_records", records.length())
                 .put("missing_close", missingClose)
@@ -462,6 +529,12 @@ final class UsDeviceFinancials {
                 .put("us_alternative_sparse_peers", sparseCandidates)
                 .put("us_alternative_operating_inputs", sectorCandidates)
                 .put("us_operating_peer_added", peerAssessed)
+                .put("us_market_paths_verified", marketPrices.size())
+                .put("us_market_exploration_candidates", marketExploration.size())
+                .put("us_market_relative_exploration_candidates", marketOnlyCandidates.size())
+                .put("us_market_exploration_sample", new JSONArray(sampledExploration))
+                .put("us_market_activity_added", activityAdded)
+                .put("us_market_activity_non_match", activityNonMatch)
                 .put("us_composite_added", compositeAdded)
                 .put("us_book_history_composite_added", bookHistoryAdded)
                 .put("us_composite_non_value", compositeNonValue)
@@ -559,14 +632,14 @@ final class UsDeviceFinancials {
             if (price == null) reason = "missing_close";
             else if (splitHolds.contains(symbol)) reason = "split_hold";
             else if (financial != null && nonPositiveFinancials(financial)) reason = "non_positive_financials";
-            else if (financial != null) reason = "insufficient_valuation_evidence";
+            else if (financial != null && !financial.optBoolean("market_only")) reason = "insufficient_valuation_evidence";
             else reason = holds == null ? "financial_or_identity_unavailable"
                     : holds.optString(symbol, "financial_or_identity_unavailable");
             if (!assessed.containsKey(symbol)) {
                 reasonCounts.merge(reason, 1, Integer::sum);
                 if (auditConditions) {
                     var barriers = new JSONArray().put(reason);
-                    if (financial != null && price != null && !splitHolds.contains(symbol)) {
+                    if (financial != null && !financial.optBoolean("market_only") && price != null && !splitHolds.contains(symbol)) {
                         var facts = financial.optJSONObject("operating_recovery");
                         if (facts == null) barriers.put("missing_operating_cash_sales_pair");
                         Integer balance = meterBalance(financial);
@@ -899,6 +972,40 @@ final class UsDeviceFinancials {
     private static double median(List<OperatingPeer> rows, java.util.function.ToDoubleFunction<OperatingPeer> metric) {
         var sorted = rows.stream().mapToDouble(metric).sorted().toArray();
         return sorted[sorted.length / 2] * 0.5 + sorted[(sorted.length - 1) / 2] * 0.5;
+    }
+
+    static JSONObject activityRow(JSONObject target) throws JSONException {
+        return new JSONObject().put("symbol", target.getString("symbol")).put("exchange", target.getString("exchange"))
+                .put("cik", target.getInt("cik")).put("market_only", true).put("partial_value", true);
+    }
+
+    static boolean marketActivityCandidate(LocalDate day, String symbol, Map<String, BigDecimal> closes,
+                                           JSONObject history) {
+        var close = closes.get(symbol);
+        if (close == null) return false;
+        var path = marketPrices(day, Map.of(symbol, close), history).get(symbol);
+        return path != null && (path.position() >= 0.85 || MarketActivityAssessment.assess(
+                path, List.of(), false, false).status() == MarketActivityAssessment.Status.EXPLORATION);
+    }
+
+    private static Map<String, MarketActivityAssessment.Price> marketPrices(LocalDate day,
+            Map<String, BigDecimal> closes, JSONObject history) {
+        var result = new HashMap<String, MarketActivityAssessment.Price>();
+        var paths = history.optJSONObject("market_paths");
+        if (paths == null || !day.toString().equals(history.optString("date"))
+                || !"IWV".equals(history.optString("benchmark"))) return result;
+        for (var item : closes.entrySet()) {
+            var path = paths.optJSONArray(item.getKey());
+            if (path == null || path.length() != 6) continue;
+            try {
+                if (item.getValue().compareTo(new BigDecimal(path.getString(0))) != 0) continue;
+                var price = MarketActivityAssessment.parse(path, 1);
+                if (price != null) result.put(item.getKey(), price);
+            } catch (JSONException | NumberFormatException invalid) {
+                // Mismatched history is not evidence.
+            }
+        }
+        return result;
     }
 
     private static double historicPriceRatio(JSONObject history, String symbol, LocalDate day, BigDecimal close) {
