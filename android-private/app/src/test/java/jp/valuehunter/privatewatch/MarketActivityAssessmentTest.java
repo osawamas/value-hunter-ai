@@ -20,7 +20,9 @@ public class MarketActivityAssessmentTest {
                 MarketActivityAssessment.assess(price, List.of(1.04), true, false).status());
         var premium = new MarketActivityAssessment.Price(1.3, 0.93, 0.97, 1.06, null);
         assertEquals(MarketActivityAssessment.Status.NON_MATCH,
-                MarketActivityAssessment.assess(premium, peers, true, false).status());
+                MarketActivityAssessment.assess(premium,
+                        List.of(0.98, 1.00, 1.02, 1.05, 1.08, 0.98, 1.00, 1.02, 1.05, 1.08),
+                        true, false).status());
     }
 
     @Test public void explorationIsBoundedAndReproducible() {

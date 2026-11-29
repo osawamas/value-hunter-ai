@@ -97,6 +97,15 @@ def update_batch(db, batch, start, day, previous, fetch):
                        [(code, start.isoformat(), day.isoformat()) for code in batch])
 
 
+def volume_ratio(points, volumes):
+    if len(points) != 21:
+        return None
+    values = [volumes.get(session) for session, _ in points]
+    if any(value is None for value in values):
+        return None
+    return Decimal(values[-1] * 20) / sum(values[:-1])
+
+
 def collect(db, symbols, day, fetch):
     schema(db)
     start = five_year_start(day)
@@ -131,8 +140,15 @@ def collect(db, symbols, day, fetch):
     eligible = Counter()
     full = final_close = returned = 0
     for code in finished.intersection(symbols):
-        series = [(date.fromisoformat(session), Decimal(value))
-                  for session, value in db.execute("SELECT session,value FROM close WHERE symbol=? ORDER BY session", (code,))]
+        series, volumes = [], {}
+        rows = db.execute("SELECT close.session, close.value, volume.value FROM close LEFT JOIN volume "
+                          "ON volume.symbol=close.symbol AND volume.session=close.session "
+                          "WHERE close.symbol=? ORDER BY close.session", (code,))
+        for session, value, volume in rows:
+            parsed_day = date.fromisoformat(session)
+            series.append((parsed_day, Decimal(value)))
+            if volume is not None:
+                volumes[parsed_day] = volume
         data = {(code, session): value for session, value in series}
         returned += bool(data)
         final_close += (code, day) in data
@@ -149,10 +165,8 @@ def collect(db, symbols, day, fetch):
                 one_year[code] = [str(close), format(close / base, ".8g")]
             metrics = dimensions([value for session, value in series if comparison <= session <= day], 21)
             if metrics is not None:
-                volume = [value for (value,) in db.execute(
-                    "SELECT value FROM volume WHERE symbol=? AND session>=? ORDER BY session",
-                    (code, (day - timedelta(days=35)).isoformat()))]
-                ratio = format(Decimal(volume[-1] * 20) / sum(volume[-21:-1]), ".6g") if len(volume) >= 21 else None
+                ratio = volume_ratio(series[-21:], volumes)
+                ratio = format(ratio, ".6g") if ratio is not None else None
                 market_paths[code] = [str(close), *encode(metrics), ratio]
         # Non-overlapping observations using 252 past sessions and 21 later sessions.
         # Compare only exact benchmark dates. Uses today's listing scope.
@@ -167,8 +181,16 @@ def collect(db, symbols, day, fetch):
             flag = recovery(dimensions([value for _, value in series[index - 251:index + 1]], 21))
             group = "signal" if flag else "other"
             replay[group + "_windows"] += 1
-            if exit_price * market_entry > entry * market_exit:
-                replay[group + "_beat_iwv"] += 1
+            beat = exit_price * market_entry > entry * market_exit
+            replay[group + "_beat_iwv"] += beat
+            if flag:
+                ratio = volume_ratio(series[index - 20:index + 1], volumes)
+                if ratio is not None:
+                    replay["signal_with_known_volume_windows"] += 1
+                    replay["signal_with_known_volume_beat_iwv"] += beat
+                    if ratio >= Decimal("0.85"):
+                        replay["signal_passing_volume_gate_windows"] += 1
+                        replay["signal_passing_volume_gate_beat_iwv"] += beat
         if "IWV" not in finished or code == "IWV":
             continue
         values = market | data
