@@ -3,10 +3,28 @@ from decimal import Decimal
 import sqlite3
 import unittest
 
-from us_alpaca_history import DownloadBudget, collect, pages, schema, update_batch, valuation_history, price_shock
+from us_alpaca_history import DownloadBudget, collect, pages, schema, update_batch, valuation_history, price_shock, collect_short_shocks
 
 
 class HistoryCollectionTest(unittest.TestCase):
+    def test_short_history_first_across_universe(self):
+        day = date(2026, 11, 27)
+        days = sorted(day - timedelta(days=n) for n in range(35)
+                      if (day - timedelta(days=n)).weekday() < 5)
+        calls = []
+        symbols = ["S%03d" % i for i in range(101)]
+        def fetch(start, end, batch, token):
+            calls.append(list(batch))
+            self.assertLessEqual((end-start).days, 45)
+            return {"bars": {code: [{"t": d.isoformat()+"T05:00:00Z",
+                                     "c": 90 if code != "IWV" and d == day else 100}
+                                    for d in days] for code in batch}, "next_page_token": None}
+        shocks, report = collect_short_shocks(symbols, day, fetch)
+        self.assertEqual(calls[0], ["IWV"])
+        self.assertEqual(report["completed"], 101)
+        self.assertEqual(len(shocks), 101)
+        self.assertTrue(all(row["shock"] for row in shocks.values()))
+
     def test_price_shock_without_financial_data(self):
         day = date(2026, 11, 27)
         days = sorted(day - timedelta(days=n) for n in range(9)
