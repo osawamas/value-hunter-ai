@@ -16,7 +16,7 @@ from market_activity_history import dimensions, encode, recovery, resilient, wor
 from us_alpaca_close_probe import read_bars, request_bars, valuation_history
 
 
-def price_shock(series, benchmark_sessions, day):
+def price_shock(series, benchmark_sessions, day, benchmark_prices=None):
     """Price-first exploration only; no financial prerequisites or valuation claims."""
     if len(series) < 6 or series[-1][0] != day:
         return None
@@ -39,6 +39,13 @@ def price_shock(series, benchmark_sessions, day):
         relative = one <= -max(Decimal("0.04"), baseline * 5)
         result.update({"baseline_abs_median": str(baseline), "relative_shock": relative,
                        "shock": shock or relative})
+    # Compare like-for-like sessions; an absent benchmark is unknown, not flat.
+    if benchmark_prices is not None:
+        market = [benchmark_prices.get(session) for session in (day, sessions[-2], sessions[-6])]
+        if all(value is not None and value.is_finite() and value > 0 for value in market):
+            market_one = market[0] / market[1] - 1
+            market_five = market[0] / market[2] - 1
+            result.update({"benchmark_one_day": str(market_one), "benchmark_five_day": str(market_five)})
     return result
 
 
@@ -165,6 +172,7 @@ def collect(db, symbols, day, fetch):
     market_paths = {}
     price_shocks = {}
     benchmark_sessions = {session for _, session in market}
+    benchmark_prices = {session: value for (_, session), value in market.items()}
     replay = Counter()
     eligible = Counter()
     full = final_close = returned = 0
@@ -178,7 +186,7 @@ def collect(db, symbols, day, fetch):
             series.append((parsed_day, Decimal(value)))
             if volume is not None:
                 volumes[parsed_day] = volume
-        shock = price_shock(series, benchmark_sessions, day)
+        shock = price_shock(series, benchmark_sessions, day, benchmark_prices)
         if shock is not None:
             price_shocks[code] = shock
         data = {(code, session): value for session, value in series}
