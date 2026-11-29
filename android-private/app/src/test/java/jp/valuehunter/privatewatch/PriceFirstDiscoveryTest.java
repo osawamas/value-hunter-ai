@@ -3,6 +3,16 @@ import java.util.List;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class PriceFirstDiscoveryTest {
+    @Test public void distinguishesMarketWideDeclinesFromRelativeUnderperformance() throws Exception {
+        var shock = new org.json.JSONObject().put("shock",true).put("one_day","-0.08").put("five_day","-0.10");
+        assertEquals(PriceFirstDiscovery.MarketContext.UNKNOWN,PriceFirstDiscovery.marketContext(shock));
+        shock.put("benchmark_one_day","-0.01").put("benchmark_five_day","-0.02");
+        assertEquals(PriceFirstDiscovery.MarketContext.STOCK_SPECIFIC,PriceFirstDiscovery.marketContext(shock));
+        shock.put("benchmark_one_day","-0.07").put("benchmark_five_day","-0.09");
+        assertEquals(PriceFirstDiscovery.MarketContext.BROAD_DECLINE,PriceFirstDiscovery.marketContext(shock));
+        shock.put("benchmark_one_day","-1");
+        assertEquals(PriceFirstDiscovery.MarketContext.UNKNOWN,PriceFirstDiscovery.marketContext(shock));
+    }
     @Test public void separatesExplorationEvidenceAndAdverseRisk() {
         var cheap = new ParallelValuation.Evidence(ParallelValuation.Origin.FINANCIAL_STATEMENTS,82,85,true);
         var expensive = new ParallelValuation.Evidence(ParallelValuation.Origin.FINANCIAL_STATEMENTS,30,85,true);
