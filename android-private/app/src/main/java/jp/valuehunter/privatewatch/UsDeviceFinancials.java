@@ -599,6 +599,8 @@ final class UsDeviceFinancials {
         var shockSymbols = new JSONArray();
         var discoveryCounts = new java.util.TreeMap<String, Integer>();
         var discoveryDetails = new JSONObject();
+        var marketContextCounts = new java.util.TreeMap<String, Integer>();
+        var marketContextDetails = new JSONObject();
         for (var symbol : new java.util.TreeSet<>(prices.keySet())) {
             var shock = verifiedPriceShock(day, symbol, prices.get(symbol), history);
             if (shock == null) continue;
@@ -608,9 +610,12 @@ final class UsDeviceFinancials {
             if (observedSymbols.contains(symbol)) shockAlreadyAssessed++;
             var discovery = discoveryBySymbol.getOrDefault(symbol, PriceFirstDiscovery.Status.PRICE_ONLY);
             discoveryCounts.merge(discovery.name(), 1, Integer::sum);
+            var marketContext = PriceFirstDiscovery.marketContext(shock);
+            marketContextCounts.merge(marketContext.name(), 1, Integer::sum);
             if (auditActivity) {
                 shockSymbols.put(symbol);
                 discoveryDetails.put(symbol, discovery.name());
+                marketContextDetails.put(symbol, marketContext.name());
             }
         }
         var sampledExploration = MarketActivityAssessment.explore(marketExploration, day.toEpochDay());
@@ -638,6 +643,8 @@ final class UsDeviceFinancials {
                 .put("us_price_shock_symbols", shockSymbols)
                 .put("us_price_first_discovery_counts", new JSONObject(discoveryCounts))
                 .put("us_price_first_discovery_by_symbol", discoveryDetails)
+                .put("us_price_first_market_context_counts", new JSONObject(marketContextCounts))
+                .put("us_price_first_market_context_by_symbol", marketContextDetails)
                 .put("us_market_exploration_candidates", marketExploration.size())
                 .put("us_market_relative_exploration_candidates", marketOnlyCandidates.size())
                 .put("us_market_exploration_sample", new JSONArray(sampledExploration))
