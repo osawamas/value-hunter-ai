@@ -410,6 +410,15 @@ final class UsDeviceFinancials {
                 ParallelValuation.market(inputsForFusion, marketPrice, MarketActivityAssessment.comparables(
                         marketPrices, marketSectors, symbol, marketSectors.get(symbol)));
                 ParallelValuation.activity(inputsForFusion, UsDisclosureEvidence.activity(row, day));
+                if (partial && !operatingOnly) {
+                    var earnings = meterEps(row);
+                    var end = LocalDate.parse(row.getString("equity_date"));
+                    var filed = LocalDate.parse(row.getString("filed"));
+                    if (!earnings.isEmpty() && end.isBefore(filed) && filed.isBefore(day)
+                            && !end.isBefore(day.minusMonths(13))) {
+                        ParallelValuation.earnings(inputsForFusion, close, earnings.get(0), 85);
+                    }
+                }
                 if (!partial) {
                     var dated = row.optString("equity_date");
                     if (!dated.isEmpty() && LocalDate.parse(dated).isBefore(day)
