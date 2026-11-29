@@ -9,6 +9,36 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class UsDeviceFinancialBreakdownTest {
+    @Test public void operatingPeersSeparateNonValueFromMissingEvidenceWithoutUsingPer() throws Exception {
+        var day = LocalDate.parse("2026-11-23");
+        var rows = new JSONArray();
+        var prices = new java.util.HashMap<String, BigDecimal>();
+        for (int i = 0; i < 5; i++) {
+            String symbol = "P" + i;
+            rows.put(peerRow(symbol, i + 1, 1, "3571", 100, 120));
+            prices.put(symbol, BigDecimal.TEN);
+        }
+        rows.put(peerRow("EXPENSIVE", 6, -10, "3571", 100, 85));
+        rows.put(peerRow("UNKNOWN", 7, -10, "3572", 100, 85));
+        prices.put("EXPENSIVE", BigDecimal.valueOf(20));
+        prices.put("UNKNOWN", BigDecimal.valueOf(20));
+        var ledger = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64), rows,
+                prices, new UsScreen.Fx(day, 150), Map.of());
+        var diagnostics = ledger.getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(1, diagnostics.getInt("us_operating_peer_added"));
+        assertEquals(1, diagnostics.getInt("us_peer_or_cycle_non_value"));
+        assertEquals(1, diagnostics.getInt("unusable_financials"));
+    }
+
+    private static JSONObject peerRow(String symbol, int cik, int profit, String sic, int priorCash, int nowCash)
+            throws Exception {
+        return financial(symbol, cik, 100, profit, 300)
+                .put("sec_sic", sic).put("filed", "2026-02-01").put("meter_balance", 100)
+                .put("operating_recovery", new JSONObject().put("end", "2025-12-31")
+                        .put("sales", "1000").put("prior_sales", "950")
+                        .put("cash", String.valueOf(nowCash)).put("prior_cash", String.valueOf(priorCash)));
+    }
+
     @Test public void eachIssuerHasExactlyOneExclusionReason() throws Exception {
         var rows = new JSONArray();
         rows.put(financial("AAA",1,1000,5000,6000));     // 100 shares affordable, priority

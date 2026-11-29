@@ -826,6 +826,8 @@ public final class UsSecFinanceWorker extends Worker {
             } else if (assessed.row() != null && !networkStopped()) {
                 try {
                     var filings = new JSONObject(download.get(UsDisclosureEvidence.url(cik)));
+                    String sic = UsDisclosureEvidence.industryCode(filings, cik);
+                    if (!sic.isEmpty()) assessed.row().put("sec_sic", sic);
                     assessed.row().put("disclosure_events", UsDisclosureEvidence.read(filings, cik, day));
                 } catch (UsDailyWorker.HttpStatus unavailable) {
                     if (unavailable.code == 403 || unavailable.code == 429) disclosureThrottle = unavailable;

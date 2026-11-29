@@ -76,7 +76,8 @@ final class UsFinancialFacts {
     }
 
     record OperatingEvidence(BigDecimal cashNow, BigDecimal cashPrior, BigDecimal salesNow,
-                             BigDecimal salesPrior, LocalDate end) {}
+                             BigDecimal salesPrior, LocalDate end, BigDecimal operatingProfit,
+                             BigDecimal priorOperatingProfit, boolean repurchasedShares) {}
     record OperatingOnly(OperatingEvidence evidence, BigDecimal shares, LocalDate shareDate,
                          LocalDate filed, String accession, int balance) {}
 
@@ -214,7 +215,21 @@ final class UsFinancialFacts {
                 var now = one(revenue.stream().filter(row -> row.end.equals(latest.end)).collect(Collectors.toList()));
                 var prior = precedingAnnual(revenue, latest, latest.end);
                 if (now != null && prior != null && now.value.signum() > 0 && prior.value.signum() > 0) {
-                    operating = new OperatingEvidence(cashNow.value, cashPrior.value, now.value, prior.value, latest.end);
+                    var profit = facts(gaap, ifrs ? "ProfitLossFromOperatingActivities" : "OperatingIncomeLoss",
+                            "USD", day, foreign).stream().filter(row -> sameFiling(row, latest) && fullYear(row))
+                            .collect(Collectors.toList());
+                    var operatingNow = one(profit.stream().filter(row -> row.end.equals(latest.end))
+                            .collect(Collectors.toList()));
+                    var operatingPrior = precedingAnnual(profit, latest, latest.end);
+                    var repurchases = one(facts(gaap, ifrs ? "PaymentsToAcquireOrRedeemEntitysShares"
+                            : "PaymentsForRepurchaseOfCommonStock", "USD", day, foreign).stream()
+                            .filter(row -> sameFiling(row, latest) && fullYear(row) && row.end.equals(latest.end))
+                            .collect(Collectors.toList()));
+                    operating = new OperatingEvidence(cashNow.value, cashPrior.value, now.value, prior.value,
+                            latest.end, operatingNow == null ? null : operatingNow.value,
+                            operatingPrior == null ? null : operatingPrior.value,
+                            repurchases != null && repurchases.value.signum() > 0
+                                    && repurchases.value.compareTo(cashNow.value) <= 0);
                 }
                 break;
             }

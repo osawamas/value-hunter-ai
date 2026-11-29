@@ -163,7 +163,7 @@ public final class UsLiveCoverage {
         var retriedIssuers = new java.util.HashSet<Integer>();
         var identityOutcomes = new JSONObject();
         var factsByIssuer = new java.util.HashMap<Integer, JSONObject>();
-        try (var archive = companyFactsArchive(report)) {
+        try (var archive = companyFactsArchive(report); var submissions = submissionsArchive(report)) {
             for (; processed < targets.length() && Instant.now().isBefore(deadline); processed++) {
                 var target = targets.getJSONObject(processed);
                 int cik = target.getInt("cik");
@@ -233,7 +233,10 @@ public final class UsLiveCoverage {
                 } catch (JSONException malformedIssuer) {
                     result = new UsDeviceFinancials.FetchAssessment(null, "sec_unusable_financial_row");
                 }
-                if (result.row() != null) rows.put(result.row());
+                if (result.row() != null) {
+                    attachSubmissions(submissions, cik, result.row());
+                    rows.put(result.row());
+                }
                 UsDeviceFinancials.recordFetchOutcome(checkpoint, target.getString("symbol"), result);
                 report.put("financial_processed", processed + 1);
             }
@@ -245,10 +248,43 @@ public final class UsLiveCoverage {
         var measured = UsDeviceFinancials.scopedAssessment(day, closeSource, hash, checkpoint, prices, fx, splits, priceHistory);
         String status = processed != targets.length() ? "partial_financial_pass"
                 : report.optBoolean("quote_pass_timed_out") ? "partial_quote_pass" : "completed_scope";
-        report.put("ultra_value_audit", UsDeviceFinancials.ultraAudit(day, closeSource, hash, rows, prices, fx, splits));
+        report.put("ultra_value_audit", UsDeviceFinancials.ultraAudit(day, closeSource, hash, rows, prices, fx, splits, priceHistory));
         report.put("stage", "valuation").put("status", status)
                 .put("financial_targets", targets.length()).put("financial_processed", processed)
                 .put("valuation", measured);
+    }
+
+    private static java.util.zip.ZipFile submissionsArchive(JSONObject report) {
+        String path = System.getenv().getOrDefault("SEC_SUBMISSIONS_ZIP", "");
+        if (!path.isEmpty()) {
+            try {
+                var archive = new java.util.zip.ZipFile(path);
+                report.put("industry_source", "sec_nightly_submissions_zip");
+                return archive;
+            } catch (IOException invalid) {
+                report.put("industry_source", "archive_unreadable");
+                return null;
+            }
+        }
+        report.put("industry_source", "archive_unavailable");
+        return null;
+    }
+
+    private static void attachSubmissions(java.util.zip.ZipFile archive, int cik,
+                                          JSONObject row) {
+        if (archive == null) return;
+        var entry = archive.getEntry(String.format(Locale.ROOT, "CIK%010d.json", cik));
+        int sizeLimit = 4 * 1024 * 1024;
+        if (entry == null || entry.getSize() > sizeLimit) return;
+        try (var stream = archive.getInputStream(entry)) {
+            var bytes = stream.readNBytes(sizeLimit + 1);
+            if (bytes.length > sizeLimit) return;
+            var payload = new JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            String sic = UsDisclosureEvidence.industryCode(payload, cik);
+            if (!sic.isEmpty()) row.put("sec_sic", sic);
+        } catch (IOException | JSONException ignored) {
+            // Industry metadata is optional when the issuer or archive cannot be verified.
+        }
     }
 
     private static java.util.zip.ZipFile companyFactsArchive(JSONObject report) {

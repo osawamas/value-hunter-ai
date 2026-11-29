@@ -427,11 +427,12 @@ final class JpxAutomaticFinance {
 
     static List<String> explorationOrder(List<String> ordered, LocalDate day,
                                         java.util.function.Predicate<String> mayExplore, Set<String> selectedCodes) {
-        if (ordered.size() <= 16) return ordered;
+        final int reservedSlot = 3;
+        if (ordered.size() <= reservedSlot + 1) return ordered;
         var result = new ArrayList<>(ordered);
         var random = new java.util.Random(day.toEpochDay());
-        for (int slot = 15; slot < result.size(); slot = slot == 15 ? 49 : slot + 50) {
-            if (!mayExplore.test(result.get(slot))) continue;
+        for (int slot = reservedSlot; slot < result.size(); slot = slot == reservedSlot ? 49 : slot + 50) {
+            if (slot != reservedSlot && !mayExplore.test(result.get(slot))) continue;
             int selected = -1;
             int candidates = 0;
             for (int index = slot + 1; index < result.size(); index++) {

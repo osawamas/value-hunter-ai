@@ -88,7 +88,7 @@ final class UsDeviceFinancials {
     }
 
     static final int FULL_REFRESH_DAYS = 7;
-    static final int METER_EVIDENCE_VERSION = 8;
+    static final int METER_EVIDENCE_VERSION = 9;
 
     static JSONObject startScan(String hash, LocalDate day, JSONArray targets, JSONObject previous,
                                 Set<Integer> changed) throws JSONException {
@@ -209,16 +209,21 @@ final class UsDeviceFinancials {
                 .put("shares", figures.shares().toPlainString()).put("profit", figures.profit().toPlainString())
                 .put("equity", figures.equity().toPlainString());
         var operating = history.operating();
-        if (operating != null && figures.profit().signum() <= 0) {
+        if (operating != null) {
             row.put("operating_recovery", operatingJson(operating));
         }
         return new FetchAssessment(row, "");
     }
 
     private static JSONObject operatingJson(UsFinancialFacts.OperatingEvidence operating) throws JSONException {
-        return new JSONObject().put("end", operating.end().toString())
+        var result = new JSONObject().put("end", operating.end().toString())
                 .put("cash", operating.cashNow().toPlainString()).put("prior_cash", operating.cashPrior().toPlainString())
                 .put("sales", operating.salesNow().toPlainString()).put("prior_sales", operating.salesPrior().toPlainString());
+        if (operating.operatingProfit() != null && operating.priorOperatingProfit() != null) {
+            result.put("operating_profit", operating.operatingProfit().toPlainString())
+                    .put("prior_operating_profit", operating.priorOperatingProfit().toPlainString());
+        }
+        return result.put("repurchases_within_operating_cash", operating.repurchasedShares());
     }
 
     static void recordFetchOutcome(JSONObject scan, String symbol, FetchAssessment result) throws JSONException {
@@ -238,7 +243,7 @@ final class UsDeviceFinancials {
         return counts;
     }
 
-    static final int ASSESSMENT_COUNT_VERSION = 5;
+    static final int ASSESSMENT_COUNT_VERSION = 6;
 
     static boolean currentScreenVersion(JSONObject ledger) {
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");
@@ -276,6 +281,8 @@ final class UsDeviceFinancials {
         int affordable100 = 0, singleShare = 0;
         int partialInsufficient = 0, partialWithinBudget = 0;
         int partialAssessed = 0, partialEligible = 0, strictAssessed = 0, strictEligible = 0;
+        int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0, sectorCandidates = 0;
+        var peers = peerGroups(records, prices, splits, day, history);
         int historyAssessed = 0, operatingHistoryAssessed = 0;
         int operatingRecoveryAssessed = 0, bookRecoveryAssessed = 0, missingEquityOperatingAssessed = 0;
         int[] flexibleTiers = new int[4], strictTiers = new int[4];
@@ -310,8 +317,13 @@ final class UsDeviceFinancials {
             if (usesOperatingHistory) {
                 operatingRecovery = recoverFromCashAndSales(row, close, day, true);
             }
-            if (partial || recovery != null || operatingRecovery != null) {
-                var score = operatingRecovery != null ? operatingRecovery : operatingOnly
+            var inputs = peerInputs(row, close, day, history);
+            boolean needsAlternative = operatingOnly || !partial && nonPositiveFinancials(row);
+            if (needsAlternative && inputs != null) sectorCandidates++;
+            var peerScore = needsAlternative && recovery == null && operatingRecovery == null
+                    ? independentOperatingScore(inputs, peers, verifiedHistory) : null;
+            if (partial || recovery != null || operatingRecovery != null || peerScore != null) {
+                var score = peerScore != null ? peerScore.score() : operatingRecovery != null ? operatingRecovery : operatingOnly
                         ? new ValueAlertMeter.Score(0, 0, 0)
                         : partial ? flexibleUsScore(row, close, day) : recovery;
                 if (partial && !operatingOnly && score.confirmed() == 1
@@ -331,6 +343,11 @@ final class UsDeviceFinancials {
                     continue;
                 }
                 partialAssessed++;
+                if (peerScore != null) {
+                    if (peerScore.cycleOnly()) cycleAssessed++;
+                    else peerAssessed++;
+                    if (score.level(ValueAlertMeter.DEFAULT) == 0) peerNonValue++;
+                }
                 if (operatingRecovery != null && usesOperatingHistory) operatingHistoryAssessed++;
                 else if (operatingRecovery != null && operatingOnly) missingEquityOperatingAssessed++;
                 else if (operatingRecovery != null) operatingRecoveryAssessed++;
@@ -398,6 +415,11 @@ final class UsDeviceFinancials {
                 .put("assessment_count_version", ASSESSMENT_COUNT_VERSION)
                 .put("partial_insufficient", partialInsufficient)
                 .put("history_recovery_assessed", historyAssessed)
+                .put("us_sic_peer_groups", peers.size())
+                .put("us_alternative_operating_inputs", sectorCandidates)
+                .put("us_operating_peer_added", peerAssessed)
+                .put("us_sparse_peer_cycle_added", cycleAssessed)
+                .put("us_peer_or_cycle_non_value", peerNonValue)
                 .put("operating_history_recovery_assessed", operatingHistoryAssessed)
                 .put("operating_recovery_assessed", operatingRecoveryAssessed)
                 .put("book_recovery_assessed", bookRecoveryAssessed)
@@ -523,6 +545,134 @@ final class UsDeviceFinancials {
         counts.merge(outcome, 1, Integer::sum);
     }
 
+    private record OperatingPeer(int cik, String sic, double priceSales, double cashYield,
+                                 double salesChange, double cashChange, int balance, boolean loss, double priceRatio,
+                                 boolean profitDeterioration, boolean repurchasesWithinOperatingCash) {}
+    private record IndependentOperating(ValueAlertMeter.Score score, boolean cycleOnly) {}
+
+    private static OperatingPeer peerInputs(JSONObject row, BigDecimal close, LocalDate day, JSONObject history) {
+        var facts = row.optJSONObject("operating_recovery");
+        Integer balance = meterBalance(row);
+        String sic = row.optString("sec_sic");
+        if (close == null || facts == null || balance == null || balance < 70
+                || !sic.matches("[0-9]{4}") || sic.charAt(0) == '6' || sic.startsWith("49")) return null;
+        try {
+            LocalDate end = LocalDate.parse(facts.getString("end"));
+            LocalDate filed = LocalDate.parse(row.getString("filed"));
+            LocalDate shares = LocalDate.parse(row.getString("share_date"));
+            boolean operatingOnly = row.optBoolean("operating_only");
+            if (end.isBefore(day.minusMonths(13)) || !end.isBefore(day) || !filed.isBefore(day)
+                    || !shares.isBefore(day) || shares.isBefore(day.minusMonths(13))
+                    || !operatingOnly && new BigDecimal(row.getString("equity")).signum() <= 0) return null;
+            double capital = close.multiply(new BigDecimal(row.getString("shares"))).doubleValue();
+            double sales = new BigDecimal(facts.getString("sales")).doubleValue();
+            double pastSales = new BigDecimal(facts.getString("prior_sales")).doubleValue();
+            double cash = new BigDecimal(facts.getString("cash")).doubleValue();
+            double pastCash = new BigDecimal(facts.getString("prior_cash")).doubleValue();
+            if (!(capital > 0 && sales > 0 && pastSales > 0 && cash > 0 && pastCash > 0)) return null;
+            double multiple = capital / sales;
+            double yield = cash / capital;
+            double salesChange = sales / pastSales;
+            double cashChange = cash / pastCash;
+            if (!(Double.isFinite(multiple) && Double.isFinite(yield)
+                    && Double.isFinite(salesChange) && Double.isFinite(cashChange))) return null;
+            return new OperatingPeer(row.getInt("cik"), sic, multiple, yield, salesChange, cashChange,
+                    balance, !operatingOnly && new BigDecimal(row.getString("profit")).signum() <= 0,
+                    historicPriceRatio(history, row.getString("symbol"), day, close),
+                    facts.has("operating_profit") && facts.has("prior_operating_profit")
+                            && new BigDecimal(facts.getString("operating_profit")).compareTo(
+                                    new BigDecimal(facts.getString("prior_operating_profit"))) < 0,
+                    facts.optBoolean("repurchases_within_operating_cash"));
+        } catch (JSONException | DateTimeParseException | NumberFormatException invalid) {
+            return null;
+        }
+    }
+
+    private static Map<String, Map<Integer, OperatingPeer>> peerGroups(JSONArray records,
+            Map<String, BigDecimal> prices, Map<String, LocalDate> splits, LocalDate day,
+            JSONObject history) throws JSONException {
+        var groups = new HashMap<String, Map<Integer, OperatingPeer>>();
+        var issuers = new HashSet<Integer>();
+        var duplicated = new HashSet<Integer>();
+        for (int index = 0; index < records.length(); index++) {
+            int cik = records.getJSONObject(index).getInt("cik");
+            if (!issuers.add(cik)) duplicated.add(cik);
+        }
+        for (int index = 0; index < records.length(); index++) {
+            var row = records.getJSONObject(index);
+            String symbol = row.getString("symbol");
+            var split = splits.get(symbol);
+            var candidate = peerInputs(row, prices.get(symbol), day, history);
+            if (candidate == null || duplicated.contains(candidate.cik())
+                    || split != null && !split.isBefore(LocalDate.parse(row.getString("share_date")))) continue;
+            groups.computeIfAbsent(candidate.sic(), ignored -> new HashMap<>()).put(candidate.cik(), candidate);
+        }
+        return groups;
+    }
+
+    private static IndependentOperating independentOperatingScore(OperatingPeer company,
+            Map<String, Map<Integer, OperatingPeer>> groups, boolean priceRecovery) {
+        if (company == null) return null;
+        var industry = groups.get(company.sic());
+        if (industry == null || !industry.containsKey(company.cik())) return null;
+        var comparable = industry.values().stream().filter(peer -> peer.cik() != company.cik()).collect(java.util.stream.Collectors.toList());
+        if (comparable.size() < 5) {
+            if (!priceRecovery || company.profitDeterioration() || company.balance() != 100 || company.priceSales() > 0.8
+                    || company.cashYield() < 0.15 || company.salesChange() < 0.95 || company.cashChange() < 0.95)
+                return null;
+            return new IndependentOperating(new ValueAlertMeter.Score(68, 1, 3), true);
+        }
+        double salesMedian = median(comparable, OperatingPeer::priceSales);
+        double yieldMedian = median(comparable, OperatingPeer::cashYield);
+        double salesCycle = median(comparable, OperatingPeer::salesChange);
+        double cashCycle = median(comparable, OperatingPeer::cashChange);
+        var pricePeers = comparable.stream().filter(peer -> Double.isFinite(peer.priceRatio())).collect(java.util.stream.Collectors.toList());
+        boolean hasRelativePrice = pricePeers.size() >= 5 && Double.isFinite(company.priceRatio());
+        boolean relativeWeakness = hasRelativePrice
+                && company.priceRatio() < median(pricePeers, OperatingPeer::priceRatio) * 0.70;
+        if (relativeWeakness && !priceRecovery) return null;
+        if (company.priceSales() >= salesMedian && company.cashYield() <= yieldMedian)
+            return new IndependentOperating(new ValueAlertMeter.Score(0, 0, 2), false);
+        if (company.salesChange() < Math.max(0.85, salesCycle * 0.90)
+                || company.cashChange() < Math.max(0.85, cashCycle * 0.90)
+                || company.priceSales() > salesMedian * 0.75 || company.cashYield() < yieldMedian * 1.25
+                || company.cashYield() < 0.09) return null;
+        // Renormalize available independent evidence. Correlated multiples form one peer component.
+        int peerPoints = company.priceSales() <= salesMedian * 0.50 && company.cashYield() >= yieldMedian * 1.75 ? 96 : 74;
+        int cyclePoints = company.salesChange() >= Math.max(1.02, salesCycle)
+                && company.cashChange() >= Math.max(1.02, cashCycle) ? 94 : 68;
+        int points = (peerPoints * 55 + cyclePoints * 30 + (priceRecovery ? 95 * 15 : 0))
+                / (priceRecovery ? 100 : 85);
+        // Repurchases within reported operating cash flow are supplemental to, and correlated with, operating cash flow.
+        if (company.repurchasesWithinOperatingCash()) points += 2;
+        if (company.loss()) points -= 4;
+        if (company.profitDeterioration()) points -= 10;
+        int ceiling = priceRecovery && company.balance() == 100 && cyclePoints == 94 && peerPoints == 96 ? 3
+                : priceRecovery || cyclePoints == 94 ? 2 : 1;
+        if (company.profitDeterioration()) ceiling = Math.min(ceiling, 1);
+        return new IndependentOperating(new ValueAlertMeter.Score(points, ceiling, priceRecovery ? 3 : 2), false);
+    }
+
+    private static double median(List<OperatingPeer> rows, java.util.function.ToDoubleFunction<OperatingPeer> metric) {
+        var sorted = rows.stream().mapToDouble(metric).sorted().toArray();
+        return sorted[sorted.length / 2] * 0.5 + sorted[(sorted.length - 1) / 2] * 0.5;
+    }
+
+    private static double historicPriceRatio(JSONObject history, String symbol, LocalDate day, BigDecimal close) {
+        var values = history.optJSONObject("one_year_price_ratio");
+        if (values == null || !day.toString().equals(history.optString("date"))
+                || !"IWV".equals(history.optString("benchmark"))) return Double.NaN;
+        var ratio = values.optJSONArray(symbol);
+        if (ratio == null || ratio.length() != 2) return Double.NaN;
+        try {
+            double yearly = new BigDecimal(ratio.getString(1)).doubleValue();
+            return Double.isFinite(yearly) && yearly > 0 && close.compareTo(new BigDecimal(ratio.getString(0))) == 0
+                    ? yearly : Double.NaN;
+        } catch (JSONException | NumberFormatException invalid) {
+            return Double.NaN;
+        }
+    }
+
     private static boolean historySupports(JSONObject history, String symbol, LocalDate day, BigDecimal close) {
         var verified = history.optJSONObject("confirmed");
         if (verified == null || !day.toString().equals(history.optString("date"))
@@ -605,7 +755,13 @@ final class UsDeviceFinancials {
 
     static JSONArray ultraAudit(LocalDate day, String provider, String hash, JSONArray records,
             Map<String, BigDecimal> prices, UsScreen.Fx fx, Map<String, LocalDate> splits) throws JSONException {
-        var meter = screen(day, provider, hash, records, prices, fx, splits)
+        return ultraAudit(day, provider, hash, records, prices, fx, splits, new JSONObject());
+    }
+
+    static JSONArray ultraAudit(LocalDate day, String provider, String hash, JSONArray records,
+            Map<String, BigDecimal> prices, UsScreen.Fx fx, Map<String, LocalDate> splits, JSONObject history)
+            throws JSONException {
+        var meter = screen(day, provider, hash, records, prices, fx, splits, history)
                 .getJSONObject("reference_screen").getJSONObject("meter_rows");
         var results = new JSONArray();
         for (int i = 0; i < records.length(); i++) {
@@ -617,7 +773,7 @@ final class UsDeviceFinancials {
                     || new ValueAlertMeter.Score(scored.getInt(0), scored.getInt(1), scored.getInt(2))
                             .level(ValueAlertMeter.DEFAULT) != 3) continue;
             var evidence = new JSONObject().put("symbol", symbol).put("cik", row.getInt("cik"))
-                    .put("route", row.optBoolean("partial_value") ? "flexible" : "strict")
+                    .put("route", row.optBoolean("partial_value") || nonPositiveFinancials(row) ? "flexible" : "strict")
                     .put("filed", row.getString("filed")).put("share_date", row.getString("share_date"))
                     .put("accession", row.optString("accession")).put("score", scored.getInt(0))
                     .put("ceiling", scored.getInt(1)).put("confirmed", scored.getInt(2))

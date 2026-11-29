@@ -109,7 +109,7 @@ def collect(db, symbols, day, fetch):
                                             (start.isoformat(), day.isoformat()))}
     benchmark = list(db.execute("SELECT session,value FROM close WHERE symbol='IWV' ORDER BY session"))
     market = {("IWV", date.fromisoformat(session)): Decimal(value) for session, value in benchmark}
-    confirmed, legacy, horizons = {}, {}, {}
+    confirmed, legacy, horizons, one_year = {}, {}, {}, {}
     eligible = Counter()
     full = final_close = returned = 0
     for code in finished.intersection(symbols):
@@ -120,6 +120,14 @@ def collect(db, symbols, day, fetch):
         five_year_span = (len(data) >= 1200 and min(key[1] for key in data) <= start + timedelta(days=7)
                           and (code, day) in data)
         full += five_year_span
+        cutoff = day - timedelta(days=365)
+        comparison = min((session for _, session in data if cutoff <= session <= cutoff + timedelta(days=7)),
+                         default=None)
+        window = sum(cutoff <= session <= day for _, session in data)
+        if comparison and window >= 235 and (code, day) in data:
+            base, close = data[code, comparison], data[code, day]
+            if base > 0 and close > 0:
+                one_year[code] = [str(close), str(close / base)]
         if "IWV" not in finished or code == "IWV":
             continue
         values = market | data
@@ -135,7 +143,7 @@ def collect(db, symbols, day, fetch):
              "valuation_history_confirmed": len(confirmed), "legacy_history_confirmed": len(legacy),
              "eligible_by_years": eligible, "confirmed_by_years": Counter(horizons.values()), "stop": stop},
             {"date": day.isoformat(), "benchmark": "IWV", "confirmed": confirmed,
-             "horizons": horizons, "legacy_confirmed": legacy})
+             "horizons": horizons, "legacy_confirmed": legacy, "one_year_price_ratio": one_year})
 
 
 def main():

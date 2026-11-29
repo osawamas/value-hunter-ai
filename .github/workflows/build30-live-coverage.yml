@@ -11,6 +11,8 @@ on:
       - 'android-private/tools/jpx_adjust_monthly_history.py'
       - 'android-private/tools/jpx_edinet_crosscheck.py'
       - 'android-private/tools/UsLiveCoverage.java'
+      - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/UsDisclosureEvidence.java'
+      - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/UsSecFinanceWorker.java'
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/UsDeviceFinancials.java'
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/UsFinancialFacts.java'
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/JpxOperatingValuation.java'
@@ -128,6 +130,15 @@ jobs:
                 export SEC_COMPANYFACTS_ZIP="$bulk"
               else
                 rm -f "$bulk"
+              fi
+            fi
+            submissions="$RUNNER_TEMP/sec-submissions.zip"
+            if [[ -n "$SEC_USER_AGENT" && "$SEC_USER_AGENT" != *$'\n'* && "$SEC_USER_AGENT" != *$'\r'* ]]; then
+              if curl -fsS --connect-timeout 12 --max-time 95 --max-filesize 2500000000 \
+                --user-agent "$SEC_USER_AGENT" https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip -o "$submissions"; then
+                export SEC_SUBMISSIONS_ZIP="$submissions"
+              else
+                rm -f "$submissions"
               fi
             fi
             timeout 510 java -Xmx1500m -cp "$dir/classes:$dir/json.jar" jp.valuehunter.privatewatch.UsLiveCoverage "$data" --alpaca || result=$?

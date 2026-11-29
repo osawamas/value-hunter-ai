@@ -5,6 +5,11 @@ import java.util.*;
 /** SEC 8-K item codes are event metadata, not an assertion that a contract is profitable. */
 final class UsDisclosureEvidence {
     static String url(int cik) { return String.format(Locale.ROOT,"https://data.sec.gov/submissions/CIK%010d.json",cik); }
+    static String industryCode(JSONObject payload, int cik) {
+        String sic = payload.optString("sic");
+        return payload.optInt("cik", -1) == cik && sic.matches("[1-9][0-9]{3}|0[1-9][0-9]{2}") ? sic : "";
+    }
+
     static JSONArray read(JSONObject payload, int cik, LocalDate day) throws JSONException {
         var result = new JSONArray();
         if (payload.optInt("cik",-1) != cik) return result;
