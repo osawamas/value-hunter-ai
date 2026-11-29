@@ -236,3 +236,14 @@ SECの8-K原文を予算内で取得し、契約締結という事実が確認�
 [0803fc35 の実測](https://github.com/osawamas/value-hunter-ai/actions/runs/46284584830) の銘柄別結果を比較。米国は3方式共通131銘柄、加重型と合意型のみ3銘柄、加重型のみ39銘柄。日本は順に21、14、6銘柄。合意型や組合せ型だけが判定した銘柄はなかった。割安該当だけの重複は米国14・3・39銘柄、日本2・14・6銘柄。
 
 三方式を維持し、根拠の質を二乗で重みに反映する比較型と、同一銘柄で各方式が支持する場合や十分な質の価格根拠がある場合を調べる複合型を追加。モデルの票を新しい根拠には数えない。欠損した項目への点数は与えず、矛盾・悪材料は保留。探索では同じ銘柄を異なる根拠の組み合わせでも再計算する。根拠の一部を外した比較試験は通知へ反映しない。米国では契約原文に明記された米ドルの固定額を、株数と終値が照合できる場合だけ時価総額と比較する。契約額の比率は利益や割安点に換算しない。
+
+
+## 2026-11-30 ChatGPT temporary takeover / Codex resume
+
+Codex quota reported reset 2026-12-04 13:31 JST. Continue PR #162 on `integration/valuehunter-flexible-coverage`; fetch latest remote HEAD before changes. Do not merge main or run concurrent edits from the old PR branches. Baseline `2efb3c91c2a523257c0a08f9105978b32945eea9`: JPX 2928/3689 (79.37%, tiers 898/6/0), US 2196/5080 (43.23%, tiers 141/55/8), measured on Nov 26/27 respectively. These are prior reported measurements, not a fresh replay.
+
+- `87486451`: existing Android SEC activity discovery now includes foreign issuer 6-K filings without domestic 8-K item codes. Existing issuer/date/URL validation, original-document parsing, request budget and scoring retained. This expands filing coverage, not a separate independent data provider.
+- `5f26b425`: regression test for 6-K discovery, wrong issuer and out-of-window records. CI and actual incremental coverage not yet verified at this checkpoint.
+- Next: prioritize independently sourced evidence, e.g. SEC Form 4 open-market insider purchases (exclude grants/options/automatic transactions; confirm issuer and transaction date), USAspending recipient identity and actual award obligations, and official Japanese issuer disclosures. Verify free access, source identity, timestamps, terms and actual market replay before using them. Avoid equating patents, awards or insider purchases alone with undervaluation. Do not treat multiple sources describing the same event as independent. Keep exploration separate from notifications and measured coverage.
+- Preserve all approved UI/brand resources, app ID, Android 9/15 support, silent notification, wake, history, deduplication. No paid services, paid runners, exposed API keys or private contact details. Existing secrets remain in Actions. Compare same-date baseline, actual net added assessed symbols and tiers; do not report fixtures as market results. Verify CI and real-device limitations; no main merge until ready.
+- Each development turn must append a dated checkpoint with actual commits, test evidence, measured counts, blockers and next task. On/after Dec 4 resume in Codex from latest PR #162 HEAD, read this file and do not reset to older SHA. Stop simultaneous edits before switching agents.
