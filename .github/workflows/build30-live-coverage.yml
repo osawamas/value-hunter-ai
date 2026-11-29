@@ -8,6 +8,8 @@ on:
       - 'android-private/tools/probe_jpx_archive.py'
       - 'android-private/tools/jpx_hachiquant_coverage.py'
       - 'android-private/tools/jpx_monthly_close_history.py'
+      - 'android-private/tools/*jpx_price_first_probe.py'
+      - 'android-private/tools/*price_first_rule_search.py'
       - 'android-private/tools/jpx_adjust_monthly_history.py'
       - 'android-private/tools/jpx_edinet_crosscheck.py'
       - 'android-private/tools/UsLiveCoverage.java'
@@ -63,6 +65,15 @@ jobs:
             echo 'jpx=true' >> "$GITHUB_OUTPUT"
             day=$(python -c 'import json; print(json.load(open("coverage-results/jpx-public-coverage.json"))["trade_date"])')
             echo "jpx_day=$day" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Measure JPX price-first exploration coverage
+        if: steps.acquire.outputs.jpx == 'true'
+        run: |
+          (cd android-private/tools && python -m unittest -v test_jpx_price_first_probe)
+          if timeout 90 python android-private/tools/jpx_price_first_probe.py coverage-results/jpx-list.xlsx coverage-results/jpx-session.pdf > coverage-results/jpx-price-first.json; then
+            python -c 'import json; r=json.load(open("coverage-results/jpx-price-first.json")); print({k:v for k,v in r.items() if k not in ("by_code","rights")})'
+          else
+            printf '{"status":"unavailable","reason":"daily_pair_or_rights_unverified"}\n' > coverage-results/jpx-price-first.json
           fi
       - name: Measure the free alternative JPX annual input
         env:
