@@ -176,7 +176,23 @@ public final class UsLiveCoverage {
         var originals = new DisclosureBudget(contact);
         try (var archive = companyFactsArchive(report); var submissions = submissionsArchive(report)) {
             var submissionEntries = new SubmissionEntries(submissions, report);
-            for (; processed < targets.length() && Instant.now().isBefore(deadline); processed++) {
+            // Reserve a bounded portion of the existing document budget for price-first
+            // discovery before companyfacts processing can consume the entire deadline.
+            var earlyShockRows = new java.util.HashMap<String, JSONObject>();
+            int shockQueued = 0;
+            for (int index = 0; index < targets.length() && Instant.now().isBefore(deadline); index++) {
+                var target = targets.getJSONObject(index);
+                String symbol = target.getString("symbol");
+                if (UsDeviceFinancials.marketActivityPriority(day, symbol, prices, priceHistory) != 4) continue;
+                var row = UsDeviceFinancials.activityRow(target);
+                var documents = submissionEntries.attach(target.getInt("cik"), day, row);
+                if (documents.isEmpty()) continue;
+                earlyShockRows.put(symbol, row);
+                originals.queue.add(new DisclosureBudget.Candidate(row, documents, 4));
+                shockQueued++;
+            }
+            report.put("price_first_shock_issuers_queued", shockQueued);
+            for (; processed < targets.length() && Instant.now().isBefore(shockQueued > 0 ? deadline.minusSeconds(45) : deadline); processed++) {
                 var target = targets.getJSONObject(processed);
                 int cik = target.getInt("cik");
                 var payload = factsByIssuer.get(cik);
@@ -250,6 +266,10 @@ public final class UsLiveCoverage {
                 if (result.row() != null || activityPriority > 0) {
                     var row = result.row() == null ? UsDeviceFinancials.activityRow(target) : result.row();
                     var documents = submissionEntries.attach(cik, day, row);
+                    var early = earlyShockRows.remove(target.getString("symbol"));
+                    if (early != null) {
+                        originals.queue.removeIf(candidate -> candidate.row() == early);
+                    }
                     if (activityPriority > 0 && !documents.isEmpty())
                         originals.queue.add(new DisclosureBudget.Candidate(row, documents, activityPriority));
                     if (result.row() != null) rows.put(row);
