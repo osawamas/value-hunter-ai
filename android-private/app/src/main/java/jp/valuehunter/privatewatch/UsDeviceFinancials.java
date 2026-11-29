@@ -1088,6 +1088,15 @@ final class UsDeviceFinancials {
             var five = new BigDecimal(row.getString("five_day"));
             if (one.compareTo(BigDecimal.ONE.negate()) <= 0 || five.compareTo(BigDecimal.ONE.negate()) <= 0) return null;
             boolean shock = one.compareTo(new BigDecimal("-0.08")) <= 0 || five.compareTo(new BigDecimal("-0.15")) <= 0;
+            if (row.has("baseline_abs_median") || row.has("relative_shock")) {
+                if (row.optInt("sessions") != 21 || !(row.opt("relative_shock") instanceof Boolean)) return null;
+                var baseline = new BigDecimal(row.getString("baseline_abs_median"));
+                if (baseline.signum() < 0) return null;
+                boolean relative = one.compareTo(baseline.multiply(BigDecimal.valueOf(5))
+                        .max(new BigDecimal("0.04")).negate()) <= 0;
+                if (relative != row.optBoolean("relative_shock")) return null;
+                shock |= relative;
+            }
             if (!(row.opt("shock") instanceof Boolean) || shock != row.optBoolean("shock")) return null;
             return row;
         } catch (JSONException | NumberFormatException invalid) { return null; }
