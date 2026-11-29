@@ -60,7 +60,7 @@ final class JpxDisclosureEvidence {
     static boolean adverse(List<Event> events, LocalDate session) {
         return events.stream().anyMatch(event -> event.day().isBefore(session)
                 && !event.day().isBefore(session.minusDays(30))
-                && ("risk".equals(event.kind()) || "distress".equals(event.kind())));
+                && ("risk".equals(event.kind()) || "distress".equals(event.kind()) || "cancelled_activity".equals(event.kind())));
     }
     private static String kind(String title) {
         if (title.contains("訂正")) return "";
@@ -69,7 +69,7 @@ final class JpxDisclosureEvidence {
                 || title.contains("監理銘柄（確認中）への指定")) return "distress";
         if ((title.contains("解除") || title.contains("取消") || title.contains("中止"))
                 && (title.contains("業務提携") || title.contains("受注") || title.contains("自己株式")
-                || title.contains("新規事業") || title.contains("設備投資"))) return "risk";
+                || title.contains("新規事業") || title.contains("設備投資"))) return "cancelled_activity";
         if (title.contains("自己株式") && title.contains("取得結果") && !title.contains("中止"))
             return "executed_buyback";
         if (title.contains("取消") || title.contains("中止")

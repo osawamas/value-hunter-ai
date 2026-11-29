@@ -20,7 +20,11 @@ public class JpxDisclosureEvidenceTest {
         var risk = new JpxDisclosureEvidence.Event(day.minusDays(1),"下方修正",buy.pdfLink().toString(),"risk");
         assertEquals(49,JpxDisclosureEvidence.adjust(score,List.of(events.get(0),risk),day).points());
         assertFalse(JpxDisclosureEvidence.relevant("自己株式の取得状況"));
-        assertFalse(JpxDisclosureEvidence.relevant("自己株式取得の中止"));
+        var cancellation = new JpxIssuerArchive.Disclosure(day.minusDays(1), "自己株式取得の中止", null,
+                URI.create("https://www2.jpx.co.jp/disc/12340/789.pdf"), false);
+        var cancelled = JpxDisclosureEvidence.extract("1234", day, new JpxIssuerArchive.Page(List.of(cancellation)));
+        assertTrue(JpxDisclosureEvidence.adverse(cancelled, day));
+        assertEquals(score, JpxDisclosureEvidence.adjust(score, cancelled, day));
     }
     @Test public void verifiedDistressSuppressesEvenStrongFinancialEvidence() {
         var date = LocalDate.of(2026, 11, 26);
