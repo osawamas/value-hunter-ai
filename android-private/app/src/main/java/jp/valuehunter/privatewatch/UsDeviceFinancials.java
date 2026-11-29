@@ -281,7 +281,8 @@ final class UsDeviceFinancials {
         int affordable100 = 0, singleShare = 0;
         int partialInsufficient = 0, partialWithinBudget = 0;
         int partialAssessed = 0, partialEligible = 0, strictAssessed = 0, strictEligible = 0;
-        int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0, sectorCandidates = 0;
+        int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0;
+        int industryRows = 0, sectorCandidates = 0, sparseCandidates = 0;
         var peers = peerGroups(records, prices, splits, day, history);
         int historyAssessed = 0, operatingHistoryAssessed = 0;
         int operatingRecoveryAssessed = 0, bookRecoveryAssessed = 0, missingEquityOperatingAssessed = 0;
@@ -317,9 +318,15 @@ final class UsDeviceFinancials {
             if (usesOperatingHistory) {
                 operatingRecovery = recoverFromCashAndSales(row, close, day, true);
             }
+            if (!row.optString("sec_sic").isEmpty()) industryRows++;
             var inputs = peerInputs(row, close, day, history);
             boolean needsAlternative = operatingOnly || !partial && nonPositiveFinancials(row);
-            if (needsAlternative && inputs != null) sectorCandidates++;
+            if (needsAlternative && inputs != null && recovery == null && operatingRecovery == null) {
+                sectorCandidates++;
+                var industry = peers.get(inputs.sic());
+                if (industry == null || !industry.containsKey(inputs.cik()) || industry.size() < 6)
+                    sparseCandidates++;
+            }
             var peerScore = needsAlternative && recovery == null && operatingRecovery == null
                     ? independentOperatingScore(inputs, peers, verifiedHistory) : null;
             if (partial || recovery != null || operatingRecovery != null || peerScore != null) {
@@ -415,7 +422,9 @@ final class UsDeviceFinancials {
                 .put("assessment_count_version", ASSESSMENT_COUNT_VERSION)
                 .put("partial_insufficient", partialInsufficient)
                 .put("history_recovery_assessed", historyAssessed)
+                .put("us_financial_rows_with_sec_sic", industryRows)
                 .put("us_sic_peer_groups", peers.size())
+                .put("us_alternative_sparse_peers", sparseCandidates)
                 .put("us_alternative_operating_inputs", sectorCandidates)
                 .put("us_operating_peer_added", peerAssessed)
                 .put("us_sparse_peer_cycle_added", cycleAssessed)
@@ -779,6 +788,8 @@ final class UsDeviceFinancials {
                     .put("ceiling", scored.getInt(1)).put("confirmed", scored.getInt(2))
                     .put("budget_quantity", scored.getInt(3)).put("eps", row.optJSONArray("meter_eps"))
                     .put("cash_evidence_score", row.opt("meter_cash")).put("balance_evidence_score", row.opt("meter_balance"))
+                    .put("sec_sic", row.opt("sec_sic"))
+                    .put("operating_facts", row.optJSONObject("operating_recovery"))
                     .put("notification_delivery_tested", false);
             var eps = meterEps(row);
             if (!eps.isEmpty() && eps.get(0).signum() > 0) {

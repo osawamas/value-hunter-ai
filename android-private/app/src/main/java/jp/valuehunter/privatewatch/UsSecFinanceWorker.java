@@ -787,8 +787,9 @@ public final class UsSecFinanceWorker extends Worker {
 
     private static JSONObject priceHistory(Context context) {
         try (var input = context.getAssets().open("us-valuation-history.json")) {
-            var raw = input.readNBytes(65_537);
-            if (raw.length <= 65_536) return new JSONObject(new String(raw, java.nio.charset.StandardCharsets.UTF_8));
+            int maximum = 1_048_576;
+            var raw = input.readNBytes(maximum + 1);
+            if (raw.length <= maximum) return new JSONObject(new String(raw, java.nio.charset.StandardCharsets.UTF_8));
         } catch (IOException | JSONException unavailable) {
             // The audited auxiliary asset is optional.
         }

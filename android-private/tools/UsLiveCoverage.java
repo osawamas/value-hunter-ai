@@ -234,7 +234,7 @@ public final class UsLiveCoverage {
                     result = new UsDeviceFinancials.FetchAssessment(null, "sec_unusable_financial_row");
                 }
                 if (result.row() != null) {
-                    attachSubmissions(submissions, cik, result.row());
+                    attachSubmissions(submissions, cik, day, result.row());
                     rows.put(result.row());
                 }
                 UsDeviceFinancials.recordFetchOutcome(checkpoint, target.getString("symbol"), result);
@@ -270,7 +270,7 @@ public final class UsLiveCoverage {
         return null;
     }
 
-    private static void attachSubmissions(java.util.zip.ZipFile archive, int cik,
+    private static void attachSubmissions(java.util.zip.ZipFile archive, int cik, java.time.LocalDate day,
                                           JSONObject row) {
         if (archive == null) return;
         var entry = archive.getEntry(String.format(Locale.ROOT, "CIK%010d.json", cik));
@@ -282,6 +282,7 @@ public final class UsLiveCoverage {
             var payload = new JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
             String sic = UsDisclosureEvidence.industryCode(payload, cik);
             if (!sic.isEmpty()) row.put("sec_sic", sic);
+            row.put("disclosure_events", UsDisclosureEvidence.read(payload, cik, day));
         } catch (IOException | JSONException ignored) {
             // Industry metadata is optional when the issuer or archive cannot be verified.
         }
