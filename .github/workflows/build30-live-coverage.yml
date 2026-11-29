@@ -12,6 +12,7 @@ on:
       - 'android-private/tools/jpx_edinet_crosscheck.py'
       - 'android-private/tools/UsLiveCoverage.java'
       - 'android-private/tools/market_activity_history.py'
+      - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/ParallelValuation.java'
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/MarketActivityAssessment.java'
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/UsDisclosureEvidence.java'
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/UsSecFinanceWorker.java'

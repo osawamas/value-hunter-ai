@@ -244,7 +244,7 @@ final class UsDeviceFinancials {
         return counts;
     }
 
-    static final int ASSESSMENT_COUNT_VERSION = 9;
+    static final int ASSESSMENT_COUNT_VERSION = 10;
 
     static boolean currentScreenVersion(JSONObject ledger) {
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");
@@ -286,6 +286,8 @@ final class UsDeviceFinancials {
         int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0;
         int compositeAdded = 0, compositeNonValue = 0, bookHistoryAdded = 0;
         var compositeAudit = new JSONObject();
+        var fusion = new ParallelValuation.Audit();
+        int fused = 0;
         int activityAdded = 0, activityNonMatch = 0;
         var marketExploration = new HashSet<String>();
         var marketOnlyCandidates = new HashSet<String>();
@@ -317,33 +319,44 @@ final class UsDeviceFinancials {
             if (close == null) { missingClose++; continue; }
             if (row.optBoolean("market_only")) {
                 var path = marketPrices.get(symbol);
-                var activity = MarketActivityAssessment.assess(path,
-                        MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol)),
-                        UsDisclosureEvidence.activity(row, day),
-                        UsDisclosureEvidence.marketAdverse(row, day));
+                var comparisons = MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol));
+                var issuerActivity = UsDisclosureEvidence.activity(row, day);
+                boolean adverse = UsDisclosureEvidence.marketAdverse(row, day);
+                var activity = MarketActivityAssessment.assess(path, comparisons, issuerActivity, adverse);
                 boolean value = activity.status() == MarketActivityAssessment.Status.RELATIVE_VALUE;
-                if (!value && activity.status() != MarketActivityAssessment.Status.NON_MATCH) continue;
+                ValueAlertMeter.Score marketScore = new ValueAlertMeter.Score(activity.points(), value ? 1 : 0, 2);
+                boolean usedFusion = !value && activity.status() != MarketActivityAssessment.Status.NON_MATCH;
+                if (usedFusion) {
+                    var inputs = new ArrayList<ParallelValuation.Evidence>();
+                    ParallelValuation.market(inputs, path, comparisons);
+                    ParallelValuation.activity(inputs, issuerActivity);
+                    fusion.record(symbol, inputs, adverse);
+                    marketScore = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.WEIGHTED).score();
+                    if (marketScore == null) continue;
+                }
+                int level = marketScore.level(ValueAlertMeter.DEFAULT);
                 int cik = row.getInt("cik");
                 var yen = close.multiply(rate);
                 int quantity = yen.movePointRight(2).compareTo(BUDGET) <= 0 ? 100 : yen.compareTo(BUDGET) <= 0 ? 1 : 0;
                 if (auditActivity) activityAudit.put(symbol, new JSONObject().put("status", activity.status().name())
                         .put("reason", "assessed").put("confidence", activity.confidence()));
-                activityAdded++;
+                if (usedFusion) fused++;
+                else activityAdded++;
                 partialAssessed++;
                 if (quantity == 100) affordable100++;
                 else if (quantity == 1) singleShare++;
                 if (quantity == 0) outsideBudget++;
                 else partialWithinBudget++;
-                if (!value) activityNonMatch++;
-                if (value && quantity > 0) {
+                if (level == 0 && !usedFusion) activityNonMatch++;
+                if (level > 0 && quantity > 0) {
                     partialEligible++;
-                    flexibleTiers[1]++;
+                    flexibleTiers[level]++;
                 }
                 observedSymbols.add(symbol);
                 observations.put(new JSONObject().put("symbol", symbol).put("exchange", exchange)
                         .put("cik", cik).put("status", "partial_assessed").put("quantity", quantity == 0 ? 1 : quantity));
                 meter.put(UsReferenceAlerts.meterKey(exchange, cik, symbol),
-                        new JSONArray().put(activity.points()).put(value ? 1 : 0).put(2).put(quantity));
+                        new JSONArray().put(marketScore.points()).put(marketScore.ceiling()).put(marketScore.confirmed()).put(quantity));
                 continue;
             }
             if (!row.optBoolean("partial_value")) {
@@ -391,8 +404,26 @@ final class UsDeviceFinancials {
             if (bookAndHistory) composite = bookHistoryEvidence(row, close, day, history);
             boolean classifiedByActivity = activity != null && (activity.status() == MarketActivityAssessment.Status.RELATIVE_VALUE
                     || activity.status() == MarketActivityAssessment.Status.NON_MATCH);
+            var inputsForFusion = new ArrayList<ParallelValuation.Evidence>();
+            if (partial || needsAlternative) {
+                ParallelValuation.market(inputsForFusion, marketPrice, MarketActivityAssessment.comparables(
+                        marketPrices, marketSectors, symbol, marketSectors.get(symbol)));
+                ParallelValuation.activity(inputsForFusion, UsDisclosureEvidence.activity(row, day));
+                if (!partial) {
+                    var dated = row.optString("equity_date");
+                    if (!dated.isEmpty() && LocalDate.parse(dated).isBefore(day)
+                            && !LocalDate.parse(dated).isBefore(day.minusDays(150))) {
+                        ParallelValuation.book(inputsForFusion, close.multiply(new BigDecimal(row.getString("shares"))),
+                                new BigDecimal(row.getString("equity")), 89);
+                    }
+                }
+            }
+            boolean fusionAdverse = UsDisclosureEvidence.marketAdverse(row, day)
+                    || Integer.valueOf(0).equals(meterBalance(row))
+                    || !partial && new BigDecimal(row.getString("equity")).signum() <= 0;
+            var fusedResult = ParallelValuation.evaluate(inputsForFusion, fusionAdverse, ParallelValuation.Model.WEIGHTED);
             if (partial || recovery != null || operatingRecovery != null || peerScore != null || composite != null
-                    || needsAlternative && classifiedByActivity) {
+                    || needsAlternative && (classifiedByActivity || fusedResult.score() != null)) {
                 var score = operatingRecovery != null ? operatingRecovery : operatingOnly
                         ? new ValueAlertMeter.Score(0, 0, 0)
                         : partial ? flexibleUsScore(row, close, day) : recovery;
@@ -439,6 +470,13 @@ final class UsDeviceFinancials {
                     activityAdded++;
                     if (!relativeValue) activityNonMatch++;
                 }
+                if (score.confirmed() < 2) {
+                    fusion.record(symbol, inputsForFusion, fusionAdverse);
+                    if (fusedResult.score() != null) {
+                        score = fusedResult.score();
+                        fused++;
+                    }
+                }
                 var yen=close.multiply(rate);
                 int quantity=yen.movePointRight(2).compareTo(BUDGET)<=0?100:yen.compareTo(BUDGET)<=0?1:0;
                 if(quantity==100) affordable100++; else if(quantity==1) singleShare++;
@@ -468,6 +506,7 @@ final class UsDeviceFinancials {
                     new JSONArray().put(score.points()).put(score.ceiling()).put(score.confirmed()).put(quantity));
                 continue;
             }
+            if (needsAlternative) fusion.record(symbol, inputsForFusion, fusionAdverse);
             var cap = close.multiply(new BigDecimal(row.getString("shares")));
             var profit = new BigDecimal(row.getString("profit"));
             var equity = new BigDecimal(row.getString("equity"));
@@ -555,6 +594,7 @@ final class UsDeviceFinancials {
                 .put("us_market_relative_exploration_candidates", marketOnlyCandidates.size())
                 .put("us_market_exploration_sample", new JSONArray(sampledExploration))
                 .put("us_market_activity_by_symbol", activityAudit)
+                .put("us_parallel_added", fused).put("us_parallel_models", fusion.report(day.toEpochDay()))
                 .put("us_market_activity_added", activityAdded)
                 .put("us_market_activity_non_match", activityNonMatch)
                 .put("us_composite_added", compositeAdded)

@@ -284,9 +284,11 @@ final class JpxDailyCheck {
             var exploration = new HashSet<String>();
             int relativeExploration = 0, added = 0, nonMatch = 0, verifiedActivities = 0;
             var details = new JSONObject();
+            var fusion = new ParallelValuation.Audit();
+            int fused = 0;
             var headlineKinds = new java.util.TreeMap<String, Integer>();
-            for (var item : paths.entrySet()) {
-                String code = item.getKey();
+            for (String code : report.quotes().keySet()) {
+                var path = paths.get(code);
                 if (rows.has(code) || screen.assessedCodes().contains(code)) continue;
                 var close = report.close(code);
                 if (close == null) continue;
@@ -304,10 +306,31 @@ final class JpxDailyCheck {
                 if (events.stream().anyMatch(event -> event.originalVerified() && event.day().isBefore(day)
                         && !event.day().isBefore(day.minusDays(60)))) verifiedActivities++;
                 var peers = MarketActivityAssessment.comparables(paths, sectors, code, sectors.get(code));
-                boolean basis = activity.qualifying()
-                        && history.marketBasisVerified(code, day, close, rights, finance.updates());
-                var result = MarketActivityAssessment.assess(item.getValue(), peers,
+                boolean basis = path != null && history.marketBasisVerified(code, day, close, rights, finance.updates());
+                var result = MarketActivityAssessment.assess(path, peers,
                         basis ? activity : MarketActivityAssessment.Activity.EMPTY, adverse);
+                if (result.status() != MarketActivityAssessment.Status.RELATIVE_VALUE
+                        && result.status() != MarketActivityAssessment.Status.NON_MATCH) {
+                    var inputs = new java.util.ArrayList<ParallelValuation.Evidence>();
+                    if (basis) ParallelValuation.market(inputs, path, peers);
+                    ParallelValuation.activity(inputs, activity);
+                    if (annual != null && annual.bps() != null
+                            && entry.evidenceFailure(code, day, finance.updates()).isEmpty()
+                            && rights.adjustments().containsAll(annual.adjustments())
+                            && rights.firstUnadjustedChange(code, annual.end(), day, annual.adjustments()) == null) {
+                        ParallelValuation.book(inputs, close, bookPerTradingShare(annual, day), 89);
+                    }
+                    if (!apply) fusion.record(code, inputs, adverse);
+                    var combined = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.WEIGHTED);
+                    if (combined.score() != null) {
+                        fused++;
+                        if (apply) rows.put(code, ValueAlertPreview.encode(combined.score(), budgetQuantity(close)));
+                        if (!apply) details.put(code, new JSONObject().put("status", "PARALLEL_ASSESSED")
+                                .put("confidence", combined.confidence()).put("sources", combined.sources())
+                                .put("tier", combined.score().level(ValueAlertMeter.DEFAULT)));
+                        continue;
+                    }
+                }
                 if (!apply) details.put(code, new JSONObject().put("status", result.status().name())
                         .put("reason", MarketActivityAssessment.barrier(result, activity, peers.size(), adverse, basis))
                         .put("activity_strength", activity.strength()).put("activity_families", activity.families())
@@ -328,6 +351,7 @@ final class JpxDailyCheck {
             return new JSONObject().put("paths", paths.size()).put("exploration_candidates", exploration.size())
                     .put("relative_exploration_candidates", relativeExploration)
                     .put("sample", new org.json.JSONArray(MarketActivityAssessment.explore(exploration, day.toEpochDay())))
+                    .put("parallel_added", fused).put("parallel_models", fusion.report(day.toEpochDay()))
                     .put("by_symbol", details).put("headline_categories", new JSONObject(headlineKinds)).put("verified_activity", verifiedActivities).put("added", added).put("non_match", nonMatch);
         }
 
