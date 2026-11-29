@@ -286,6 +286,7 @@ final class UsDeviceFinancials {
         int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0;
         int compositeAdded = 0, compositeNonValue = 0, bookHistoryAdded = 0;
         var compositeAudit = new JSONObject();
+        var discoveryBySymbol = new HashMap<String, PriceFirstDiscovery.Status>();
         var fusion = new ParallelValuation.Audit(history.optBoolean("activity_audit"));
         int fused = 0;
         var contractScales = new JSONObject();
@@ -439,6 +440,11 @@ final class UsDeviceFinancials {
             boolean fusionAdverse = UsDisclosureEvidence.marketAdverse(row, day)
                     || Integer.valueOf(0).equals(meterBalance(row))
                     || !partial && new BigDecimal(row.getString("equity")).signum() <= 0;
+            var verifiedShock = verifiedPriceShock(day, symbol, close, history);
+            if (verifiedShock != null && verifiedShock.optBoolean("shock")) {
+                discoveryBySymbol.put(symbol, PriceFirstDiscovery.classify(true, inputsForFusion,
+                        UsDisclosureEvidence.activity(row, day), fusionAdverse));
+            }
             var fusedResult = ParallelValuation.evaluate(inputsForFusion, fusionAdverse, ParallelValuation.Model.HYBRID);
             if (partial || recovery != null || operatingRecovery != null || peerScore != null || composite != null
                     || needsAlternative && (classifiedByActivity || fusedResult.score() != null)) {
@@ -591,6 +597,8 @@ final class UsDeviceFinancials {
         }
         int shockAssessable = 0, shockCandidates = 0, shockAlreadyAssessed = 0;
         var shockSymbols = new JSONArray();
+        var discoveryCounts = new java.util.TreeMap<String, Integer>();
+        var discoveryDetails = new JSONObject();
         for (var symbol : new java.util.TreeSet<>(prices.keySet())) {
             var shock = verifiedPriceShock(day, symbol, prices.get(symbol), history);
             if (shock == null) continue;
@@ -598,7 +606,12 @@ final class UsDeviceFinancials {
             if (!shock.optBoolean("shock")) continue;
             shockCandidates++;
             if (observedSymbols.contains(symbol)) shockAlreadyAssessed++;
-            if (auditActivity) shockSymbols.put(symbol);
+            var discovery = discoveryBySymbol.getOrDefault(symbol, PriceFirstDiscovery.Status.PRICE_ONLY);
+            discoveryCounts.merge(discovery.name(), 1, Integer::sum);
+            if (auditActivity) {
+                shockSymbols.put(symbol);
+                discoveryDetails.put(symbol, discovery.name());
+            }
         }
         var sampledExploration = MarketActivityAssessment.explore(marketExploration, day.toEpochDay());
         var diagnostics = new JSONObject()
@@ -623,6 +636,8 @@ final class UsDeviceFinancials {
                 .put("us_price_shock_candidates", shockCandidates)
                 .put("us_price_shock_already_assessed", shockAlreadyAssessed)
                 .put("us_price_shock_symbols", shockSymbols)
+                .put("us_price_first_discovery_counts", new JSONObject(discoveryCounts))
+                .put("us_price_first_discovery_by_symbol", discoveryDetails)
                 .put("us_market_exploration_candidates", marketExploration.size())
                 .put("us_market_relative_exploration_candidates", marketOnlyCandidates.size())
                 .put("us_market_exploration_sample", new JSONArray(sampledExploration))
