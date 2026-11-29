@@ -16,7 +16,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 final class UsDeviceFinancials {
-    static final int HISTORY_MAX_BYTES = 1_048_576;
+    // Bounded whole-market history now includes short-window shock metadata.
+    static final int HISTORY_MAX_BYTES = 4_194_304;
     static final String SEC_DIRECTORY = "https://www.sec.gov/files/company_tickers_exchange.json";
     private static final BigDecimal BUDGET = new BigDecimal("100000");
 
