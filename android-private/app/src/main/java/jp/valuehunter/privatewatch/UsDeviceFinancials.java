@@ -282,6 +282,7 @@ final class UsDeviceFinancials {
         int partialInsufficient = 0, partialWithinBudget = 0;
         int partialAssessed = 0, partialEligible = 0, strictAssessed = 0, strictEligible = 0;
         int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0;
+        int peerPromotions = 0;
         int industryRows = 0, sectorCandidates = 0, sparseCandidates = 0;
         var peers = peerGroups(records, prices, splits, day, history);
         int historyAssessed = 0, operatingHistoryAssessed = 0;
@@ -327,12 +328,13 @@ final class UsDeviceFinancials {
                 if (industry == null || !industry.containsKey(inputs.cik()) || industry.size() < 6)
                     sparseCandidates++;
             }
-            var peerScore = needsAlternative && recovery == null && operatingRecovery == null
+            var peerScore = needsAlternative
                     ? independentOperatingScore(inputs, peers, verifiedHistory) : null;
             if (partial || recovery != null || operatingRecovery != null || peerScore != null) {
-                var score = peerScore != null ? peerScore.score() : operatingRecovery != null ? operatingRecovery : operatingOnly
+                var score = operatingRecovery != null ? operatingRecovery : operatingOnly
                         ? new ValueAlertMeter.Score(0, 0, 0)
                         : partial ? flexibleUsScore(row, close, day) : recovery;
+                if (score == null) score = new ValueAlertMeter.Score(0, 0, 0);
                 if (partial && !operatingOnly && score.confirmed() == 1
                         && verifiedHistory) {
                     var earnings = meterEps(row);
@@ -341,7 +343,16 @@ final class UsDeviceFinancials {
                         historyAssessed++;
                     }
                 }
-                score=UsDisclosureEvidence.adjust(score,row,day);
+                score = UsDisclosureEvidence.adjust(score, row, day);
+                if (peerScore != null) {
+                    var combined = UsDisclosureEvidence.adjust(peerScore.score(), row, day);
+                    if (score.confirmed() < 2) {
+                        score = combined;
+                    } else if (combined.level(ValueAlertMeter.DEFAULT) > score.level(ValueAlertMeter.DEFAULT)) {
+                        score = combined;
+                        peerPromotions++;
+                    }
+                }
                 var yen=close.multiply(rate);
                 int quantity=yen.movePointRight(2).compareTo(BUDGET)<=0?100:yen.compareTo(BUDGET)<=0?1:0;
                 if(quantity==100) affordable100++; else if(quantity==1) singleShare++;
@@ -350,7 +361,7 @@ final class UsDeviceFinancials {
                     continue;
                 }
                 partialAssessed++;
-                if (peerScore != null) {
+                if (peerScore != null && recovery == null && operatingRecovery == null) {
                     if (peerScore.cycleOnly()) cycleAssessed++;
                     else peerAssessed++;
                     if (score.level(ValueAlertMeter.DEFAULT) == 0) peerNonValue++;
@@ -427,6 +438,7 @@ final class UsDeviceFinancials {
                 .put("us_alternative_sparse_peers", sparseCandidates)
                 .put("us_alternative_operating_inputs", sectorCandidates)
                 .put("us_operating_peer_added", peerAssessed)
+                .put("us_operating_peer_promotions", peerPromotions)
                 .put("us_sparse_peer_cycle_added", cycleAssessed)
                 .put("us_peer_or_cycle_non_value", peerNonValue)
                 .put("operating_history_recovery_assessed", operatingHistoryAssessed)

@@ -20,13 +20,19 @@ public class UsDeviceFinancialBreakdownTest {
         }
         rows.put(peerRow("EXPENSIVE", 6, -10, "3571", 100, 85));
         rows.put(peerRow("UNKNOWN", 7, -10, "3572", 100, 85));
+        rows.put(peerRow("RECOVERY", 8, -10, "3571", 100, 160));
+        prices.put("RECOVERY", BigDecimal.valueOf(4));
         prices.put("EXPENSIVE", BigDecimal.valueOf(20));
         prices.put("UNKNOWN", BigDecimal.valueOf(20));
+        var history = new JSONObject().put("date", day.toString()).put("benchmark", "IWV")
+                .put("confirmed", new JSONObject().put("RECOVERY", "4"));
         var ledger = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64), rows,
-                prices, new UsScreen.Fx(day, 150), Map.of());
+                prices, new UsScreen.Fx(day, 150), Map.of(), history);
         var diagnostics = ledger.getJSONObject("reference_screen").getJSONObject("diagnostics");
         assertEquals(1, diagnostics.getInt("us_operating_peer_added"));
         assertEquals(1, diagnostics.getInt("us_peer_or_cycle_non_value"));
+        assertEquals(1, diagnostics.getInt("us_operating_peer_promotions"));
+        assertEquals(1, diagnostics.getJSONArray("flexible_tiers").getInt(2));
         assertEquals(1, diagnostics.getInt("unusable_financials"));
     }
 
