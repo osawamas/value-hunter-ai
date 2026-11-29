@@ -624,7 +624,7 @@ public final class JpxWatchWorker extends Worker {
                     "予算入りの無音通知を送信できなかった", alertGeneration, financialGeneration);
         }
         if (!rapid.isEmpty()) {
-            var detail = new StringBuilder(day + "の東証終値 · 分割・併合・配当落ち等を除外");
+            var detail = new StringBuilder(day + "の東証終値 · 分割・併合・配当落ち等を除外\n株価異変の探索情報（割安確定ではない）");
             for (var entry : rapid) {
                 detail.append("\n").append(entry.code()).append(" · ")
                         .append(entry.percent().stripTrailingZeros().toPlainString()).append("%");
@@ -753,8 +753,15 @@ public final class JpxWatchWorker extends Worker {
     static List<PriceOnlyScreen.RapidMove> rapidCandidates(JpxDailyCheck.Comparison comparison,
             JpxDailyCheck.Screening screen, JpxAutomaticFinance.Batch finance, Set<String> exclusions) {
         if (exclusions == null) return List.of();
-        return comparison.verifiedRapidMoves(screen, finance,
-                code -> !exclusions.contains(code), code -> !exclusions.contains(code), RAPID_THRESHOLD);
+        // Preserve the existing reference rapid-move channel and include declines
+        // from financially assessed issuers; same-day keys deduplicate the union.
+        var combined = new java.util.TreeMap<String, PriceOnlyScreen.RapidMove>();
+        for (var move : comparison.verifiedRapidMoves(screen, finance,
+                code -> !exclusions.contains(code), code -> !exclusions.contains(code), RAPID_THRESHOLD))
+            combined.put(move.code(), move);
+        for (var move : comparison.verifiedPriceFirstDeclines(exclusions, RAPID_THRESHOLD))
+            combined.put(move.code(), move);
+        return List.copyOf(combined.values());
     }
 
     static List<PriceOnlyScreen.RapidMove> pendingRapid(LocalDate baseline, LocalDate last,
