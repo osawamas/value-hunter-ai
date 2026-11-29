@@ -154,9 +154,20 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         var comparison = new JpxDailyCheck.Comparison(report, null);
         var rights = liveCoverage ? JpxShareRights.refresh(context).rights() : JpxShareRights.cached(context);
         var trace = new java.util.TreeMap<String, org.json.JSONArray>();
-        JpxAutomaticFinance.AcquisitionAudit auditTransport = (code, stage, source, outcome) ->
-                trace.computeIfAbsent(code, unused -> new org.json.JSONArray())
-                        .put(new JSONObject(Map.of("stage", stage, "source", source, "outcome", outcome)));
+        var explored = new HashSet<String>();
+        var explorationEvidence = new HashSet<String>();
+        JpxAutomaticFinance.AcquisitionAudit auditTransport = (code, stage, source, outcome) -> {
+            trace.computeIfAbsent(code, unused -> new org.json.JSONArray())
+                    .put(new JSONObject(Map.of("stage", stage, "source", source, "outcome", outcome)));
+            if ("exploration".equals(stage)) {
+                if ("attempted".equals(outcome)) explored.add(code);
+                if ("new_evidence".equals(outcome)) explorationEvidence.add(code);
+            }
+        };
+        var history = JpxHistoryReference.load(context);
+        var beforeAcquisition = JpxAutomaticFinance.cached(context, report);
+        var beforeScreening = comparison.screen(rights, beforeAcquisition);
+        var beforeRows = comparison.meterRows(beforeScreening, beforeAcquisition, rights, history);
         long deadline = android.os.SystemClock.elapsedRealtime() + 600_000;
         java.util.function.BooleanSupplier expired = () -> android.os.SystemClock.elapsedRealtime() >= deadline;
         var finance = liveCoverage ? JpxAutomaticFinance.refresh(context, comparison, rights, expired, auditTransport)
@@ -169,7 +180,6 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         }
         var screening = comparison.screen(rights, finance);
         var baseline = comparison.meterRows(screening, finance, rights);
-        var history = JpxHistoryReference.load(context);
         var historyRows = comparison.meterRows(screening, finance, rights, history.pricesOnly());
         var earningsPeers = comparison.meterRows(screening, finance, rights, history.withoutOperatingPeers());
         var rows = comparison.meterRows(screening, finance, rights, history);
@@ -226,7 +236,13 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
                 audit.toString(2).getBytes(StandardCharsets.UTF_8));
         int crosschecked = liveCoverage ? applyCrosscheckedFinancials(
                 new File(directory, "jpx-alternative-valuation.json"), day, report, screening, finance, rows) : 0;
+        long exploredNewlyAssessed = explorationEvidence.stream().filter(code -> !beforeRows.has(code)
+                && !beforeScreening.assessedCodes().contains(code)
+                && (rows.has(code) || screening.assessedCodes().contains(code))).count();
         return JpxWatchWorker.assessmentCounts(report, screening, rows)
+                .put("exploration_attempted", explored.size())
+                .put("exploration_new_evidence", explorationEvidence.size())
+                .put("exploration_newly_assessed", exploredNewlyAssessed)
                 .put("edinet_crosschecked_added", crosschecked)
                 .put("history_recovery_assessed", historyAdded)
                 .put("independent_share_basis_assessed", independentShareBasisAdded)

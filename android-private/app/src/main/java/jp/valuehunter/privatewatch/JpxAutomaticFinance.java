@@ -136,6 +136,10 @@ final class JpxAutomaticFinance {
         LocalDate through = LocalDate.now(TOKYO).minusDays(2);
         var history = JpxHistoryReference.load(context);
         return refresh(state, report, through, new Sources() {
+            @Override public void exploration(String code, String outcome) {
+                if (audit != null) audit.record(code, "exploration", JpxIssuerArchive.archiveEndpoint(), outcome);
+            }
+
             @Override public LocalDate historyCheckpoint(String code) {
                 return history.recoveryCheckpoint(code, report.date());
             }
@@ -233,6 +237,7 @@ final class JpxAutomaticFinance {
     interface Sources {
         JpxIssuerArchive.Page archive(String code) throws IOException;
         String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException;
+        default void exploration(String code, String outcome) {}
         default LocalDate historyCheckpoint(String code) { return null; }
         default boolean hasShareAdjustments(String code) { return false; }
         default LocalDate effective(JpxIssuerArchive.Disclosure disclosure) throws IOException { return null; }
@@ -299,11 +304,12 @@ final class JpxAutomaticFinance {
                         .thenComparing(Comparator.naturalOrder()))
                 .collect(Collectors.toUnmodifiableList());
 
+        var exploration = new java.util.HashSet<String>();
         var pending = explorationOrder(ordered, report.date(), code -> {
             var entry = entries.get(code);
             return !urgent(entry, code, report.date(), updates)
                     && (entry == null || entry.annual() == null || needsOperatingUpgrade(entry));
-        });
+        }, exploration);
 
         int checked = 0;
         int attempted = 0;
@@ -333,8 +339,11 @@ final class JpxAutomaticFinance {
                 }
             }
             attempted++;
+            boolean explored = exploration.contains(code);
+            if (explored) sources.exploration(code, "attempted");
             try {
-                var entry = acquire(code, through, entries.get(code), sources);
+                var previous = entries.get(code);
+                var entry = acquire(code, through, previous, sources);
                 if (stopped.getAsBoolean()) break;
                 var edit = state.edit().putString(PREFIX + code, encode(entry).toString()).remove(RETRY_PREFIX + code);
                 if (entry.annual() == null || !entry.hold().isEmpty()) {
@@ -344,6 +353,7 @@ final class JpxAutomaticFinance {
                 }
                 edit.apply();
                 entries.put(code, entry);
+                if (explored && newEvidence(previous, entry)) sources.exploration(code, "new_evidence");
                 checked++;
                 consecutiveFailures = 0;
             } catch (IOException unavailable) {
@@ -380,6 +390,14 @@ final class JpxAutomaticFinance {
         return new Batch(Map.copyOf(entries), updates, eligible.size(), checked, continueInitial, archiveResumeAt);
     }
 
+    private static boolean newEvidence(Entry old, Entry entry) {
+        var annual = entry.annual();
+        var previous = old == null ? null : old.annual();
+        return annual != null && (previous == null || !annual.source().equals(previous.source())
+                    || previous.operating() == null && annual.operating() != null)
+                || entry.events().stream().anyMatch(event -> old == null || !old.events().contains(event));
+    }
+
     static long archiveRetryAt(long now, String retryAfter) {
         long fallback = now + TimeUnit.HOURS.toMillis(1);
         if (retryAfter == null || retryAfter.isBlank()) return fallback;
@@ -399,6 +417,11 @@ final class JpxAutomaticFinance {
     // existing exploration slots in larger batches. The request count is unchanged.
     static List<String> explorationOrder(List<String> ordered, LocalDate day,
                                          java.util.function.Predicate<String> mayExplore) {
+        return explorationOrder(ordered, day, mayExplore, new java.util.HashSet<>());
+    }
+
+    static List<String> explorationOrder(List<String> ordered, LocalDate day,
+                                        java.util.function.Predicate<String> mayExplore, Set<String> selectedCodes) {
         if (ordered.size() <= 16) return ordered;
         var result = new ArrayList<>(ordered);
         var random = new java.util.Random(day.toEpochDay());
@@ -409,7 +432,10 @@ final class JpxAutomaticFinance {
             for (int index = slot + 1; index < result.size(); index++) {
                 if (mayExplore.test(result.get(index)) && random.nextInt(++candidates) == 0) selected = index;
             }
-            if (selected >= 0) java.util.Collections.swap(result, slot, selected);
+            if (selected >= 0) {
+                selectedCodes.add(result.get(selected));
+                java.util.Collections.swap(result, slot, selected);
+            }
         }
         return List.copyOf(result);
     }

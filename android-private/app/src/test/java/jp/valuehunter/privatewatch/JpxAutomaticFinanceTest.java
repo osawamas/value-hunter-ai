@@ -1068,7 +1068,9 @@ public class JpxAutomaticFinanceTest {
     @Test public void explorationKeepsTheRequestSetAndProtectsPriorityEntries() {
         var ordinary = java.util.stream.IntStream.range(0, 101).mapToObj(Integer::toString).toList();
         var day = java.time.LocalDate.of(2026, 11, 26);
-        var ordered = JpxAutomaticFinance.explorationOrder(ordinary, day, code -> !code.equals("99"));
+        var selected = new java.util.HashSet<String>();
+        var ordered = JpxAutomaticFinance.explorationOrder(ordinary, day, code -> !code.equals("99"), selected);
+        assertEquals(Set.of(ordered.get(15), ordered.get(49)), selected);
         org.junit.Assert.assertEquals(ordinary.subList(0, 15), ordered.subList(0, 15));
         org.junit.Assert.assertNotEquals("15", ordered.get(15));
         org.junit.Assert.assertNotEquals("49", ordered.get(49));
