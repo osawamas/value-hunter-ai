@@ -823,8 +823,18 @@ public final class UsSecFinanceWorker extends Worker {
                                                 boolean marketActivityCandidate) throws IOException, JSONException {
         try {
             int cik = target.getInt("cik");
-            var payload = new JSONObject(download.get(String.format(Locale.ROOT, SEC_FACTS, cik)));
-            var assessed = UsDeviceFinancials.assessFetch(target, payload, day);
+            UsDeviceFinancials.FetchAssessment assessed;
+            try {
+                var payload = new JSONObject(download.get(String.format(Locale.ROOT, SEC_FACTS, cik)));
+                assessed = UsDeviceFinancials.assessFetch(target, payload, day);
+            } catch (UsDailyWorker.HttpStatus error) {
+                if (error.code != 404) throw error;
+                assessed = new UsDeviceFinancials.FetchAssessment(null, "sec_not_found");
+            } catch (JSONException invalidIssuer) {
+                assessed = new UsDeviceFinancials.FetchAssessment(null, "invalid_sec_payload");
+            }
+            // Companyfacts absence must not prevent a separately identity-checked
+            // submissions lookup. Keep transport throttles and cancellation intact.
             if (assessed.row() != null && disclosureSuspended) {
                 assessed.row().put("disclosure_unavailable", true);
             } else if (!disclosureSuspended && !networkStopped()
