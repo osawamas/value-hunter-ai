@@ -282,7 +282,7 @@ final class UsDeviceFinancials {
         int partialInsufficient = 0, partialWithinBudget = 0;
         int partialAssessed = 0, partialEligible = 0, strictAssessed = 0, strictEligible = 0;
         int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0;
-        int peerPromotions = 0;
+        int peerPromotions = 0, peerWithOriginalDisclosure = 0;
         int industryRows = 0, sectorCandidates = 0, sparseCandidates = 0;
         var peers = peerGroups(records, prices, splits, day, history);
         int historyAssessed = 0, operatingHistoryAssessed = 0;
@@ -345,7 +345,14 @@ final class UsDeviceFinancials {
                 }
                 score = UsDisclosureEvidence.adjust(score, row, day);
                 if (peerScore != null) {
-                    var combined = UsDisclosureEvidence.adjust(peerScore.score(), row, day);
+                    boolean verifiedAgreement = UsDisclosureEvidence.hasCommercialAgreement(row, day);
+                    var originalScore = peerScore.score();
+                    if (verifiedAgreement && originalScore.ceiling() > 0) {
+                        originalScore = new ValueAlertMeter.Score(Math.min(100, originalScore.points() + 2),
+                                originalScore.ceiling(), originalScore.confirmed());
+                        peerWithOriginalDisclosure++;
+                    }
+                    var combined = UsDisclosureEvidence.adjust(originalScore, row, day);
                     if (score.confirmed() < 2) {
                         score = combined;
                     } else if (combined.level(ValueAlertMeter.DEFAULT) > score.level(ValueAlertMeter.DEFAULT)) {
@@ -438,6 +445,7 @@ final class UsDeviceFinancials {
                 .put("us_alternative_sparse_peers", sparseCandidates)
                 .put("us_alternative_operating_inputs", sectorCandidates)
                 .put("us_operating_peer_added", peerAssessed)
+                .put("us_peer_with_original_disclosure", peerWithOriginalDisclosure)
                 .put("us_operating_peer_promotions", peerPromotions)
                 .put("us_sparse_peer_cycle_added", cycleAssessed)
                 .put("us_peer_or_cycle_non_value", peerNonValue)
@@ -802,6 +810,7 @@ final class UsDeviceFinancials {
                     .put("cash_evidence_score", row.opt("meter_cash")).put("balance_evidence_score", row.opt("meter_balance"))
                     .put("sec_sic", row.opt("sec_sic"))
                     .put("operating_facts", row.optJSONObject("operating_recovery"))
+                    .put("verified_disclosure", row.optJSONObject("verified_disclosure"))
                     .put("notification_delivery_tested", false);
             var eps = meterEps(row);
             if (!eps.isEmpty() && eps.get(0).signum() > 0) {

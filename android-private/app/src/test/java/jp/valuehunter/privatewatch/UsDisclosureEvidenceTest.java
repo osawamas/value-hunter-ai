@@ -4,6 +4,22 @@ import org.junit.Test;
 import java.time.LocalDate;
 import static org.junit.Assert.*;
 public class UsDisclosureEvidenceTest {
+ @Test public void commercialAgreementRequiresOriginalTermsAndRejectsNonBindingAnnouncements() throws Exception {
+   var filed = LocalDate.parse("2026-11-25");
+   var original = new UsDisclosureEvidence.Original(filed, 1234, "0000001234-26-000001",
+           "https://www.sec.gov/Archives/edgar/data/1234/000000123426000001/report.htm");
+   assertNull(UsDisclosureEvidence.confirmedCommercialAgreement(original,
+           "<h2>Item 1.01</h2> The company signed a non-binding letter of intent for a supply agreement with a customer."));
+   assertNull(UsDisclosureEvidence.confirmedCommercialAgreement(original,
+           "<h2>Item 1.01</h2> The company signed a securities purchase agreement with a customer."));
+   var verified = UsDisclosureEvidence.confirmedCommercialAgreement(original,
+           "<h2>Item 1.01</h2> The company entered into a supply agreement with a customer.");
+   assertNotNull(verified);
+   var row = new JSONObject().put("cik", 1234).put("verified_disclosure", verified);
+   assertTrue(UsDisclosureEvidence.hasCommercialAgreement(row, filed.plusDays(1)));
+   assertFalse(UsDisclosureEvidence.hasCommercialAgreement(row, filed));
+ }
+
  @Test public void asOfIdentityAndNoContractBonus() throws Exception {
    var day=LocalDate.parse("2026-11-26");
    var recent=new JSONObject().put("form",new JSONArray().put("8-K").put("8-K").put("8-K"))

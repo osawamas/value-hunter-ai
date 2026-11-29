@@ -163,6 +163,7 @@ public final class UsLiveCoverage {
         var retriedIssuers = new java.util.HashSet<Integer>();
         var identityOutcomes = new JSONObject();
         var factsByIssuer = new java.util.HashMap<Integer, JSONObject>();
+        var originals = new DisclosureBudget(contact);
         try (var archive = companyFactsArchive(report); var submissions = submissionsArchive(report)) {
             for (; processed < targets.length() && Instant.now().isBefore(deadline); processed++) {
                 var target = targets.getJSONObject(processed);
@@ -234,7 +235,9 @@ public final class UsLiveCoverage {
                     result = new UsDeviceFinancials.FetchAssessment(null, "sec_unusable_financial_row");
                 }
                 if (result.row() != null) {
-                    attachSubmissions(submissions, cik, day, result.row());
+                    var original = attachSubmissions(submissions, cik, day, result.row());
+                    if (original != null && Duration.between(Instant.now(), deadline).toSeconds() > 30)
+                        originals.check(original, result.row());
                     rows.put(result.row());
                 }
                 UsDeviceFinancials.recordFetchOutcome(checkpoint, target.getString("symbol"), result);
@@ -245,6 +248,8 @@ public final class UsLiveCoverage {
         report.put("stage", "valuation_join").put("sec_evidence_rows", rows.length())
                 .put("sec_identity_retries", identityRetries).put("sec_identity_recovered", identityRecovered)
                 .put("sec_identity_retry_outcomes", identityOutcomes);
+        report.put("sec_original_disclosure_attempts", originals.attempted)
+                .put("sec_original_disclosure_confirmed", originals.confirmed);
         var measured = UsDeviceFinancials.scopedAssessment(day, closeSource, hash, checkpoint, prices, fx, splits, priceHistory);
         String status = processed != targets.length() ? "partial_financial_pass"
                 : report.optBoolean("quote_pass_timed_out") ? "partial_quote_pass" : "completed_scope";
@@ -270,21 +275,52 @@ public final class UsLiveCoverage {
         return null;
     }
 
-    private static void attachSubmissions(java.util.zip.ZipFile archive, int cik, java.time.LocalDate day,
+    private static UsDisclosureEvidence.Original attachSubmissions(java.util.zip.ZipFile archive, int cik, java.time.LocalDate day,
                                           JSONObject row) {
-        if (archive == null) return;
+        if (archive == null) return null;
         var entry = archive.getEntry(String.format(Locale.ROOT, "CIK%010d.json", cik));
         int sizeLimit = 4 * 1024 * 1024;
-        if (entry == null || entry.getSize() > sizeLimit) return;
+        if (entry == null || entry.getSize() > sizeLimit) return null;
         try (var stream = archive.getInputStream(entry)) {
             var bytes = stream.readNBytes(sizeLimit + 1);
-            if (bytes.length > sizeLimit) return;
+            if (bytes.length > sizeLimit) return null;
             var payload = new JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
             String sic = UsDisclosureEvidence.industryCode(payload, cik);
             if (!sic.isEmpty()) row.put("sec_sic", sic);
             row.put("disclosure_events", UsDisclosureEvidence.read(payload, cik, day));
+            return row.has("operating_recovery") && UsDeviceFinancials.nonPositiveFinancials(row)
+                    ? UsDisclosureEvidence.recentAgreement(payload, cik, day) : null;
         } catch (IOException | JSONException ignored) {
             // Industry metadata is optional when the issuer or archive cannot be verified.
+            return null;
+        }
+    }
+
+    private static final class DisclosureBudget {
+        final String contact;
+        int attempted;
+        int confirmed;
+        boolean stopped;
+
+        DisclosureBudget(String contact) { this.contact = contact; }
+
+        void check(UsDisclosureEvidence.Original original, JSONObject row) throws InterruptedException, JSONException {
+            if (stopped || attempted >= 8 || contact.isBlank()) return;
+            attempted++;
+            try {
+                var text = read(original.url(), contact, Duration.ofSeconds(4));
+                var verified = UsDisclosureEvidence.confirmedCommercialAgreement(original, text);
+                if (verified != null) {
+                    row.put("verified_disclosure", verified);
+                    confirmed++;
+                }
+            } catch (HttpFailure denied) {
+                stopped = denied.status == 403 || denied.status == 429 || denied.status == 503;
+            } catch (IOException unavailable) {
+                stopped = true;
+            } finally {
+                Thread.sleep(350);
+            }
         }
     }
 

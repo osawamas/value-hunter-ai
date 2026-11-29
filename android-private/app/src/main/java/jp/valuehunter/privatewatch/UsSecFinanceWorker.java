@@ -815,6 +815,7 @@ public final class UsSecFinanceWorker extends Worker {
     }
 
     private UsDailyWorker.HttpStatus disclosureThrottle;
+    private int originalDisclosuresRemaining = 3;
 
     private UsDeviceFinancials.FetchAssessment facts(JSONObject target, LocalDate day, boolean disclosureSuspended)
             throws IOException, JSONException {
@@ -830,6 +831,14 @@ public final class UsSecFinanceWorker extends Worker {
                     String sic = UsDisclosureEvidence.industryCode(filings, cik);
                     if (!sic.isEmpty()) assessed.row().put("sec_sic", sic);
                     assessed.row().put("disclosure_events", UsDisclosureEvidence.read(filings, cik, day));
+                    var original = originalDisclosuresRemaining > 0 && assessed.row().has("operating_recovery")
+                            && UsDeviceFinancials.nonPositiveFinancials(assessed.row())
+                            ? UsDisclosureEvidence.recentAgreement(filings, cik, day) : null;
+                    if (original != null) {
+                        originalDisclosuresRemaining--;
+                        var verified = UsDisclosureEvidence.confirmedCommercialAgreement(original, download.get(original.url()));
+                        if (verified != null) assessed.row().put("verified_disclosure", verified);
+                    }
                 } catch (UsDailyWorker.HttpStatus unavailable) {
                     if (unavailable.code == 403 || unavailable.code == 429) disclosureThrottle = unavailable;
                     assessed.row().put("disclosure_unavailable", true);
