@@ -21,6 +21,23 @@ public class JpxAutomaticFinanceTest {
     private static final LocalDate RELEASED = LocalDate.of(2026, 5, 11);
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
 
+    @Test public void supplementalJpxRatiosPreserveCoverageAndRejectConflictingRatios() {
+        var exDay = LocalDate.of(2026, 5, 27);
+        var recordDay = exDay.plusDays(2);
+        var announced = new JpxIssuerArchive.Disclosure(RELEASED, "株式分割のお知らせ", null, null, false);
+        var original = new JpxShareRights(Set.of(), Set.of(), List.of());
+        var ratio = new JpxShareRights.Adjustment(CODE, exDay, recordDay, BigDecimal.ONE, BigDecimal.valueOf(2));
+        var archive = new JpxShareRights(Set.of(CODE), Set.of(java.time.YearMonth.from(exDay)),
+                List.of(), Map.of(), List.of(ratio));
+        var merged = original.withHistoricalAdjustments(archive);
+        assertEquals(ratio, merged.adjustment(CODE, announced, recordDay));
+        assertFalse(merged.splitMonthsCovered(RELEASED, exDay));
+        assertNotNull(merged.firstUnadjustedChange(CODE, RELEASED, exDay, List.of()));
+        var differing = new JpxShareRights.Adjustment(CODE, exDay, recordDay, BigDecimal.ONE, BigDecimal.TEN);
+        var conflict = new JpxShareRights(Set.of(), Set.of(), List.of(), Map.of(), List.of(differing));
+        assertNull(merged.withHistoricalAdjustments(conflict).adjustment(CODE, announced, recordDay));
+    }
+
     @Test public void nonPerPeerGradeNeedsSeparateHistoryAndOperatingImprovementForUltra() {
         var facts = new JpxAnnualSummary.OperatingFacts(BigDecimal.valueOf(30), BigDecimal.valueOf(200),
                 BigDecimal.valueOf(100), BigDecimal.valueOf(70), BigDecimal.TEN,

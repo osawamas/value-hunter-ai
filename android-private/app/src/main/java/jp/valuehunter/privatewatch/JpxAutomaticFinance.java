@@ -34,7 +34,7 @@ final class JpxAutomaticFinance {
     private static final long MAX_INITIAL_NANOS = TimeUnit.SECONDS.toNanos(165);
     private static final int RECHECK_DAYS = 21;
     private static final int RETRY_MISSING_DAYS = 7;
-    private static final int ANNUAL_PARSER_VERSION = 3;
+    private static final int ANNUAL_PARSER_VERSION = 4;
     static final String SHARE_BASIS_HOLD = "株式分割・併合等の開示を確認中";
     private static final String ANNUAL_PARSE_HOLD = "通期EPS・BPSを照合できなかった";
     private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
@@ -148,6 +148,10 @@ final class JpxAutomaticFinance {
                 }
             }
 
+            @Override public boolean hasShareAdjustments(String code) {
+                return rights.adjustments().stream().anyMatch(action -> action.code().equals(code));
+            }
+
             @Override public String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException {
                 var link = disclosure.annualLink();
                 if (audit == null) return session.annual(link);
@@ -224,6 +228,7 @@ final class JpxAutomaticFinance {
     interface Sources {
         JpxIssuerArchive.Page archive(String code) throws IOException;
         String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException;
+        default boolean hasShareAdjustments(String code) { return false; }
         default LocalDate effective(JpxIssuerArchive.Disclosure disclosure) throws IOException { return null; }
         default JpxShareRights.Adjustment adjustment(String code, JpxIssuerArchive.Disclosure disclosure)
                 throws IOException { return null; }
@@ -269,13 +274,13 @@ final class JpxAutomaticFinance {
         var ordered = eligible.stream()
                 .filter(code -> state.getLong(RETRY_PREFIX + code, 0L) <= now)
                 .filter(code -> state.getLong(MISSING_RETRY_PREFIX + code, 0L) <= now
-                        || staleParserHold(entries.get(code)) || needsOperatingUpgrade(entries.get(code)))
+                        || needsPriorityReview(entries.get(code), code, sources))
                 .filter(code -> due(entries.get(code), code, through, report.date(), updates)
-                        || staleParserHold(entries.get(code)) || needsOperatingUpgrade(entries.get(code))
+                        || needsPriorityReview(entries.get(code), code, sources)
                         || state.getLong(RETRY_PREFIX + code, Long.MAX_VALUE) <= now
                         || state.getLong(MISSING_RETRY_PREFIX + code, Long.MAX_VALUE) <= now)
                 .sorted(Comparator.<String>comparingInt(code -> urgent(entries.get(code), code, report.date(), updates) ? 0 : 1)
-                        .thenComparingInt(code -> staleParserHold(entries.get(code)) || needsOperatingUpgrade(entries.get(code)) ? 0 : 1)
+                        .thenComparingInt(code -> needsPriorityReview(entries.get(code), code, sources) ? 0 : 1)
                         // Finish first-time coverage before routine rechecks so the one-share queue can advance.
                         .thenComparingInt(code -> entries.containsKey(code) ? 1 : 0)
                         .thenComparingInt(code -> -JpxDailyCheck.budgetQuantity(report.close(code)))
@@ -398,13 +403,19 @@ final class JpxAutomaticFinance {
         return List.copyOf(result);
     }
 
+    private static boolean needsPriorityReview(Entry entry, String code, Sources sources) {
+        return staleParserHold(entry) || needsOperatingUpgrade(entry)
+                || entry != null && entry.parserVersion() < 4 && SHARE_BASIS_HOLD.equals(entry.hold())
+                    && sources.hasShareAdjustments(code);
+    }
+
     private static boolean staleParserHold(Entry entry) {
         return entry != null && entry.parserVersion() < 1
                 && ANNUAL_PARSE_HOLD.equals(entry.hold());
     }
 
     private static boolean needsOperatingUpgrade(Entry entry) {
-        if (entry == null || entry.parserVersion() >= ANNUAL_PARSER_VERSION || !entry.hold().isEmpty()) return false;
+        if (entry == null || entry.parserVersion() >= 3 || !entry.hold().isEmpty()) return false;
         var annual = entry.annual();
         return annual != null && annual.operating() == null && annual.reportingBasis().endsWith("/NetIncomePerShare")
                 && (annual.eps().signum() <= 0 || annual.bps() == null || annual.bps().signum() <= 0);

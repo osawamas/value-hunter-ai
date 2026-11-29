@@ -4,6 +4,7 @@ plugins {
 
 def privateAssets = layout.buildDirectory.dir('generated/privateAssets')
 def historyPath = providers.gradleProperty('jpxHistoryFile').orNull
+def rightsPath = providers.gradleProperty('jpxHistoricalRightsFile').orNull
 def usHistoryPath = providers.gradleProperty('usHistoryFile').orNull
 def usMonitorPath = providers.gradleProperty('usMonitorFile').orNull
 def massiveKeyPath = providers.gradleProperty('massiveKeyFile').orNull
@@ -16,6 +17,15 @@ def syncPrivateAssets = tasks.register('syncPrivateAssets', Sync) {
         }
         from(historyFile) {
             rename { 'jpx-history.json' }
+        }
+    }
+    if (rightsPath != null) {
+        def rightsFile = rootProject.file(rightsPath)
+        if (!rightsFile.isFile()) {
+            throw new GradleException('jpxHistoricalRightsFile must point to a verified rights JSON file')
+        }
+        from(rightsFile) {
+            rename { 'jpx-historical-rights.json' }
         }
     }
     if (usHistoryPath != null) {

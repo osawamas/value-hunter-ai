@@ -172,7 +172,8 @@ jobs:
           if timeout 390 python android-private/tools/jpx_monthly_close_history.py "$month" \
               --universe-xlsx coverage-results/jpx-list.xlsx --sector-output "$sectors" --cache-dir "$RUNNER_TEMP/jpx-monthly" --include-prices > "$prices" &&
             timeout 160 python android-private/tools/jpx_adjust_monthly_history.py "$prices" \
-              --rights-cache "$RUNNER_TEMP/jpx-history-rights" --include-range > "$history"; then
+              --rights-cache "$RUNNER_TEMP/jpx-history-rights" \
+              --android-rights-output "$RUNNER_TEMP/jpx-historical-rights.json" --include-range > "$history"; then
             python -c 'import collections,json,sys; a=json.load(open(sys.argv[1])); b=json.load(open(sys.argv[2])); print(json.dumps({"scope":len(b["by_code"]), "months_read":a["months_read"], "rights_months_verified":b["rights_months_verified"], "by_status":collections.Counter(v["status"] for v in b["by_code"].values()), "full_history":sum(v["status"]=="split_adjusted" and v["months_with_close"]==60 for v in b["by_code"].values())}))' "$prices" "$history" > coverage-results/jpx-five-year-coverage.json
           else
             rm -f "$history"
@@ -201,6 +202,9 @@ jobs:
           history=()
           if [ -s "$RUNNER_TEMP/jpx-history.json" ]; then
             history+=("-PjpxHistoryFile=$RUNNER_TEMP/jpx-history.json")
+          fi
+          if [ -s "$RUNNER_TEMP/jpx-historical-rights.json" ]; then
+            history+=("-PjpxHistoricalRightsFile=$RUNNER_TEMP/jpx-historical-rights.json")
           fi
           (cd android-private && gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g "${history[@]}" :app:assembleDebug :app:assembleDebugAndroidTest) 2>&1 | tee coverage-results/jpx-build.log
       - name: Enable JPX emulator KVM
