@@ -335,7 +335,10 @@ public final class UsLiveCoverage {
                 if (!sic.isEmpty()) row.put("sec_sic", sic);
                 missing(sic.isEmpty() ? "industry_missing" : "industry_verified");
                 row.put("disclosure_events", UsDisclosureEvidence.read(payload, cik, day));
-                return UsDisclosureEvidence.recentActivity(payload, cik, day);
+                var documents = new java.util.ArrayList<>(UsDisclosureEvidence.recentActivity(payload, cik, day));
+                var insider = UsDisclosureEvidence.recentInsiderPurchaseFiling(payload,cik,day);
+                if (insider != null) documents.add(0,insider);
+                return java.util.List.copyOf(documents);
             } catch (IOException | JSONException rejected) {
                 return missing("entry_unreadable");
             }
@@ -376,7 +379,9 @@ public final class UsLiveCoverage {
             String outcome = "contents_did_not_confirm_activity";
             try {
                 var text = read(original.url(), contact, Duration.ofSeconds(4));
-                var verified = UsDisclosureEvidence.confirmedActivity(original, text);
+                var verified = original.url().endsWith(".xml")
+                        ? UsDisclosureEvidence.confirmedInsiderPurchase(original,text)
+                        : UsDisclosureEvidence.confirmedActivity(original,text);
                 if (verified != null) {
                     UsDisclosureEvidence.recordActivity(row, verified);
                     confirmed++;
