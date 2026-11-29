@@ -15,6 +15,24 @@ from market_activity_history import dimensions, encode, recovery, resilient, wor
 from us_alpaca_close_probe import read_bars, request_bars, valuation_history
 
 
+def price_shock(series, benchmark_sessions, day):
+    """Price-first exploration only; no financial prerequisites or valuation claims."""
+    if len(series) < 6 or series[-1][0] != day:
+        return None
+    recent = series[-21:]
+    sessions = [session for session, _ in recent]
+    expected = sorted(session for session in benchmark_sessions if sessions[0] <= session <= day)
+    if sessions != expected or any(not price.is_finite() or price <= 0 for _, price in recent):
+        return None
+    close = recent[-1][1]
+    one = close / recent[-2][1] - 1
+    five = close / recent[-6][1] - 1
+    # Fixed starting thresholds; calibrate on separate historical periods.
+    shock = one <= Decimal("-0.08") or five <= Decimal("-0.15")
+    return {"close": str(close), "one_day": str(one), "five_day": str(five),
+            "sessions": len(recent), "shock": shock}
+
+
 def five_year_start(day):
     try:
         return day.replace(year=day.year - 5)
@@ -136,6 +154,8 @@ def collect(db, symbols, day, fetch):
     market = {("IWV", date.fromisoformat(session)): Decimal(value) for session, value in benchmark}
     confirmed, legacy, horizons, one_year = {}, {}, {}, {}
     market_paths = {}
+    price_shocks = {}
+    benchmark_sessions = {session for _, session in market}
     replay = Counter()
     eligible = Counter()
     full = final_close = returned = 0
@@ -149,6 +169,9 @@ def collect(db, symbols, day, fetch):
             series.append((parsed_day, Decimal(value)))
             if volume is not None:
                 volumes[parsed_day] = volume
+        shock = price_shock(series, benchmark_sessions, day)
+        if shock is not None:
+            price_shocks[code] = shock
         data = {(code, session): value for session, value in series}
         returned += bool(data)
         final_close += (code, day) in data
@@ -211,10 +234,12 @@ def collect(db, symbols, day, fetch):
              "symbols_with_session_close": final_close, "five_year_span": full,
              "valuation_history_confirmed": len(confirmed), "legacy_history_confirmed": len(legacy),
              "eligible_by_years": eligible, "confirmed_by_years": Counter(horizons.values()), "stop": stop,
-             "market_price_replay_21_sessions": replay, "market_paths": len(market_paths)},
+             "market_price_replay_21_sessions": replay, "market_paths": len(market_paths),
+             "price_shock_assessable": len(price_shocks),
+             "price_shock_candidates": sum(row["shock"] for row in price_shocks.values())},
             {"date": day.isoformat(), "benchmark": "IWV", "confirmed": confirmed,
              "horizons": horizons, "legacy_confirmed": legacy, "one_year_price_ratio": one_year,
-             "market_paths": market_paths})
+             "market_paths": market_paths, "price_shocks": price_shocks})
 
 
 def main():
