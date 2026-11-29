@@ -71,3 +71,67 @@ class RuleSearch:
                               "test": self.summary(self.test[i])} for i in selected],
                 "limitations": ["current listing universe", "split-adjusted price returns only",
                                 "no costs or liquidity execution model", "no automatic adoption"]}
+
+
+class BroadRuleSearch(RuleSearch):
+    """Independent non-acute price-pattern research, with unchanged time split."""
+    def __init__(self, day, seed=20261130):
+        super().__init__(day, seed)
+        pool = list(product(("stagnation", "recovery", "relative_lag", "steady_strength"),
+                            (10, 20, 30, 40), (5, 10, 15, 20), (5, 10, 15, 20)))
+        self.rules = Random(seed + 1).sample(pool, 100)
+        self.train = [Counter() for _ in self.rules]
+        self.test = [Counter() for _ in self.rules]
+
+    def observe_pattern(self, signal_day, entry_day, exit_day, features, excess, loss):
+        if not signal_day < entry_day < exit_day:
+            return
+        if exit_day < self.cutoff:
+            rows, label = self.train, "train"
+        elif signal_day >= self.cutoff:
+            rows, label = self.test, "test"
+        else:
+            return
+        self.record(self.baseline[label], excess, loss)
+        annual, drawdown, rebound, recent, lag = features
+        for i, (family, a, b, c) in enumerate(self.rules):
+            if family == "stagnation":
+                matched = drawdown >= a and abs(recent) <= b and rebound <= c
+            elif family == "recovery":
+                matched = drawdown >= a and rebound >= b and 0 < recent <= c
+            elif family == "relative_lag":
+                matched = lag <= -a and annual >= -b and abs(recent) <= c
+            else:
+                matched = annual >= a and drawdown <= b and 0 <= recent <= c
+            if matched:
+                self.record(rows[i], excess, loss)
+
+    def report(self):
+        result = super().report()
+        result.pop("fixed")
+        result["families"] = {}
+        for family in ("stagnation", "recovery", "relative_lag", "steady_strength"):
+            indices = [i for i, rule in enumerate(self.rules) if rule[0] == family]
+            eligible = [i for i in indices if self.train[i]["n"] >= 100]
+            best = sorted(eligible, key=lambda i: (self.train[i]["excess_sum"]/self.train[i]["n"], -i),
+                          reverse=True)[:1]
+            result["families"][family] = {"trials": len(indices), "selected": [
+                {"rule": self.rules[i], "train": self.summary(self.train[i]),
+                 "test": self.summary(self.test[i])} for i in best]}
+        return result
+
+
+def broad_features(prices, benchmark):
+    """252 matched pre-signal sessions; no future observations or finance assumptions."""
+    from math import isfinite
+    if len(prices) != 252 or len(benchmark) != 252:
+        return None
+    if any(not isfinite(float(p)) or p <= 0 for p in (*prices, *benchmark)):
+        return None
+    close = prices[-1]
+    annual = float(close / prices[0] - 1) * 100
+    drawdown = float(1 - close / max(prices)) * 100
+    rebound = float(close / min(prices[-63:]) - 1) * 100
+    recent = float(close / prices[-21] - 1) * 100
+    lag = annual - float(benchmark[-1] / benchmark[0] - 1) * 100
+    return annual, drawdown, rebound, recent, lag
