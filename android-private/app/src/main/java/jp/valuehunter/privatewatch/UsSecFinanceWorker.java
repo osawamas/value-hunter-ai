@@ -838,6 +838,14 @@ public final class UsSecFinanceWorker extends Worker {
                     var originals = originalDisclosuresRemaining > 0 && (marketActivityCandidate
                             || row.has("operating_recovery") && UsDeviceFinancials.nonPositiveFinancials(row))
                             ? UsDisclosureEvidence.recentActivity(filings, cik, day) : java.util.List.<UsDisclosureEvidence.Original>of();
+                    if (originalDisclosuresRemaining > 0 && marketActivityCandidate && !networkStopped()) {
+                        var insider = UsDisclosureEvidence.recentInsiderPurchaseFiling(filings,cik,day);
+                        if (insider != null) {
+                            originalDisclosuresRemaining--;
+                            var verified = UsDisclosureEvidence.confirmedInsiderPurchase(insider,download.get(insider.url()));
+                            if (verified != null) UsDisclosureEvidence.recordActivity(row,verified);
+                        }
+                    }
                     for (var original : originals) {
                         if (originalDisclosuresRemaining == 0 || networkStopped()) break;
                         originalDisclosuresRemaining--;
