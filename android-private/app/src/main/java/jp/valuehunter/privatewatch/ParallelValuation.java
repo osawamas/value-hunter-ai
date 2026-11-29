@@ -87,6 +87,17 @@ final class ParallelValuation {
                 Math.min(activity.originals() > 0 ? 85 : 64, 46 + activity.strength() * 5), false));
     }
 
+    // Directly reported annual EPS can be a price anchor without book value,
+    // sales or a complete operating cash-flow pair. It remains one financial origin.
+    static void earnings(List<Evidence> inputs, java.math.BigDecimal price,
+            java.math.BigDecimal eps, int quality) {
+        if (price == null || eps == null || price.signum() <= 0 || eps.signum() <= 0) return;
+        double multiple = price.divide(eps, java.math.MathContext.DECIMAL64).doubleValue();
+        int value = multiple <= 7 ? 92 : multiple <= 10 ? 82 : multiple <= 15 ? 66
+                : multiple >= 35 ? 30 : 54;
+        inputs.add(new Evidence(Origin.FINANCIAL_STATEMENTS, value, quality, value >= 65 || value <= 40));
+    }
+
     static void book(List<Evidence> inputs, java.math.BigDecimal price, java.math.BigDecimal book, int quality) {
         if (price == null || book == null || price.signum() <= 0 || book.signum() <= 0) return;
         double multiple = price.divide(book, java.math.MathContext.DECIMAL64).doubleValue();
