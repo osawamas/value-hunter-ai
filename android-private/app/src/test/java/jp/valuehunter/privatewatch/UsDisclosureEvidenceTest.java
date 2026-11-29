@@ -4,6 +4,19 @@ import org.junit.Test;
 import java.time.LocalDate;
 import static org.junit.Assert.*;
 public class UsDisclosureEvidenceTest {
+ @Test public void foreignActivityDiscoveryDoesNotRequireDomesticItemCodes() throws Exception {
+   var day=LocalDate.parse("2026-11-26");
+   var recent=new JSONObject().put("form",new JSONArray().put("6-K").put("6-K").put("6-K"))
+       .put("filingDate",new JSONArray().put("2026-11-25").put("2026-11-26").put("2026-09-01"))
+       .put("items",new JSONArray().put("").put("").put(""))
+       .put("accessionNumber",new JSONArray().put("0000001234-26-000001").put("0000001234-26-000002").put("0000001234-26-000003"))
+       .put("primaryDocument",new JSONArray().put("report.htm").put("future.htm").put("old.htm"));
+   var payload=new JSONObject().put("cik","0000001234").put("filings",new JSONObject().put("recent",recent));
+   var originals=UsDisclosureEvidence.recentActivity(payload,1234,day);
+   assertEquals(1, originals.size());
+   assertTrue(originals.get(0).url().endsWith("/report.htm"));
+   assertTrue(UsDisclosureEvidence.recentActivity(payload,999,day).isEmpty());
+ }
  @Test public void fixedContractValueRequiresAnExplicitCurrencyAndRejectsEstimates() {
    assertEquals("12500000", UsDisclosureEvidence.disclosedContractValue(
            "the total contract value is usd 12.5 million").toPlainString());
