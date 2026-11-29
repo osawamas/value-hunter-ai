@@ -295,12 +295,76 @@ final class JpxDailyCheck {
                     if (peer != null && score == null) score = peer;
                     else if (peer != null) score = new ValueAlertMeter.Score(78, 2, 3);
                 }
+                if (score == null && operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())) {
+                    score = peerOperatingScore(code, annual, report, finance, rights, history, close);
+                }
                 if (score != null) {
                     score = JpxDisclosureEvidence.adjust(score, entry.events(), day);
                     rows.put(code, ValueAlertPreview.encode(score, budgetQuantity(close)));
                 }
             }
             return rows;
+        }
+
+        private record OperatingMultiples(BigDecimal priceToSales, BigDecimal cashYield) {}
+
+        private static OperatingMultiples operatingMultiples(JpxAnnualSummary.Annual annual, LocalDate day,
+                                                             BigDecimal close) {
+            var facts = annual.operating();
+            if (facts == null || facts.cashFlow() == null || close.signum() <= 0
+                    || facts.revenue().signum() <= 0 || facts.issuedShares().signum() <= 0) return null;
+            var cap = annual.onShareBasis(day, close, true).multiply(facts.issuedShares());
+            var sales = annual.onShareBasis(day, facts.revenue(), false);
+            var cash = annual.onShareBasis(day, facts.cashFlow(), false);
+            var precision = java.math.MathContext.DECIMAL64;
+            return new OperatingMultiples(cap.divide(sales, precision), cash.divide(cap, precision));
+        }
+
+        private static ValueAlertMeter.Score peerOperatingScore(String code, JpxAnnualSummary.Annual annual,
+                Report report, JpxAutomaticFinance.Batch finance, JpxShareRights rights,
+                JpxHistoryReference history, BigDecimal close) {
+            var day = report.date();
+            var sector = history.sector(code, day);
+            var current = operatingMultiples(annual, day, close);
+            if (sector == null || annual.reportingBasis().isEmpty() || current == null) return null;
+            var sales = new java.util.ArrayList<BigDecimal>();
+            var cash = new java.util.ArrayList<BigDecimal>();
+            for (var item : finance.entries().entrySet()) {
+                var peer = item.getKey();
+                if (code.equals(peer) || !sector.equals(history.sector(peer, day))) continue;
+                var entry = item.getValue();
+                var facts = entry.annualFor(day);
+                var price = report.close(peer);
+                if (facts == null || price == null || !annual.reportingBasis().equals(facts.reportingBasis())
+                        || Math.abs(java.time.temporal.ChronoUnit.DAYS.between(annual.end(), facts.end())) > 92
+                        || !entry.evidenceFailure(peer, day, finance.updates()).isEmpty()
+                        || !operatingShareCountVerified(peer, entry.checkedThrough(), day, finance.updates())
+                        || !rights.adjustments().containsAll(facts.adjustments())
+                        || rights.firstUnadjustedChange(peer, facts.end(), day, facts.adjustments()) != null) continue;
+                var multiples = operatingMultiples(facts, day, price);
+                if (multiples == null) continue;
+                sales.add(multiples.priceToSales());
+                cash.add(multiples.cashYield());
+            }
+            if (sales.size() < 8) return null;
+            var facts = annual.operating();
+            boolean cheap = current.priceToSales().compareTo(peerMedian(sales).multiply(new BigDecimal("0.70"))) <= 0
+                    && current.cashYield().compareTo(peerMedian(cash)) > 0
+                    && current.cashYield().compareTo(new BigDecimal("0.10")) >= 0;
+            boolean sound = annual.bps() != null && annual.bps().signum() > 0
+                    && facts.operatingProfit() != null && facts.operatingProfit().signum() > 0
+                    && facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.40"))) >= 0;
+            if (cheap && sound) return new ValueAlertMeter.Score(65, 1, 3);
+            if (!cheap || (annual.bps() != null && annual.bps().signum() <= 0))
+                return new ValueAlertMeter.Score(0, 0, 2);
+            return null;
+        }
+
+        private static BigDecimal peerMedian(java.util.ArrayList<BigDecimal> values) {
+            values.sort(BigDecimal::compareTo);
+            int mid = values.size() / 2;
+            return values.size() % 2 == 0 ? values.get(mid).add(values.get(mid - 1)).divide(BigDecimal.valueOf(2))
+                    : values.get(mid);
         }
 
         private static ValueAlertMeter.Score peerEarningsScore(String code, JpxAnnualSummary.Annual annual,
