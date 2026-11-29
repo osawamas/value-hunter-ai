@@ -1083,7 +1083,7 @@ public class JpxAutomaticFinanceTest {
         var day = java.time.LocalDate.of(2026, 11, 26);
         var selected = new java.util.HashSet<String>();
         var ordered = JpxAutomaticFinance.explorationOrder(ordinary, day, code -> !Set.of("3", "99").contains(code), selected);
-        assertEquals(Set.of(ordered.get(3), ordered.get(49)), selected);
+        assertEquals(Set.of(ordered.get(3), ordered.get(8), ordered.get(15), ordered.get(49)), selected);
         org.junit.Assert.assertEquals(ordinary.subList(0, 3), ordered.subList(0, 3));
         org.junit.Assert.assertNotEquals("3", ordered.get(3));
         org.junit.Assert.assertNotEquals("49", ordered.get(49));

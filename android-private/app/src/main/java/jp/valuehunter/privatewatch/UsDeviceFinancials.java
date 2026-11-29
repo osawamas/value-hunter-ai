@@ -244,7 +244,7 @@ final class UsDeviceFinancials {
         return counts;
     }
 
-    static final int ASSESSMENT_COUNT_VERSION = 6;
+    static final int ASSESSMENT_COUNT_VERSION = 7;
 
     static boolean currentScreenVersion(JSONObject ledger) {
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");
@@ -283,6 +283,8 @@ final class UsDeviceFinancials {
         int partialInsufficient = 0, partialWithinBudget = 0;
         int partialAssessed = 0, partialEligible = 0, strictAssessed = 0, strictEligible = 0;
         int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0;
+        int compositeAdded = 0, compositeNonValue = 0;
+        var compositeAudit = new JSONObject();
         int peerPromotions = 0, peerWithOriginalDisclosure = 0;
         int industryRows = 0, sectorCandidates = 0, sparseCandidates = 0;
         var peers = peerGroups(records, prices, splits, day, history);
@@ -331,7 +333,9 @@ final class UsDeviceFinancials {
             }
             var peerScore = needsAlternative
                     ? independentOperatingScore(inputs, peers, verifiedHistory) : null;
-            if (partial || recovery != null || operatingRecovery != null || peerScore != null) {
+            var composite = needsAlternative && recovery == null && operatingRecovery == null && peerScore == null
+                    ? compositeEvidence(row, close, day, history, CompositePolicy.STANDARD) : null;
+            if (partial || recovery != null || operatingRecovery != null || peerScore != null || composite != null) {
                 var score = operatingRecovery != null ? operatingRecovery : operatingOnly
                         ? new ValueAlertMeter.Score(0, 0, 0)
                         : partial ? flexibleUsScore(row, close, day) : recovery;
@@ -345,6 +349,14 @@ final class UsDeviceFinancials {
                     }
                 }
                 score = UsDisclosureEvidence.adjust(score, row, day);
+                if (score.confirmed() < 2 && composite != null) {
+                    score = UsDisclosureEvidence.adjust(composite.score(), row, day);
+                    compositeAdded++;
+                    if (score.level(ValueAlertMeter.DEFAULT) == 0) compositeNonValue++;
+                    compositeAudit.put(symbol, new JSONObject().put("confidence", composite.confidence())
+                            .put("families", composite.families()).put("score", score.points())
+                            .put("tier", score.level(ValueAlertMeter.DEFAULT)));
+                }
                 if (peerScore != null) {
                     boolean verifiedAgreement = UsDisclosureEvidence.hasCommercialAgreement(row, day);
                     var originalScore = peerScore.score();
@@ -446,6 +458,9 @@ final class UsDeviceFinancials {
                 .put("us_alternative_sparse_peers", sparseCandidates)
                 .put("us_alternative_operating_inputs", sectorCandidates)
                 .put("us_operating_peer_added", peerAssessed)
+                .put("us_composite_added", compositeAdded)
+                .put("us_composite_non_value", compositeNonValue)
+                .put("us_composite_evidence", compositeAudit)
                 .put("us_peer_with_original_disclosure", peerWithOriginalDisclosure)
                 .put("us_operating_peer_promotions", peerPromotions)
                 .put("us_sparse_peer_cycle_added", cycleAssessed)
@@ -520,6 +535,11 @@ final class UsDeviceFinancials {
         var baseline = datedHistory ? UsReferenceAlerts.read(
                 screen(day, source, hash, records, prices, fx, splits), Set.of(source)).rows() : assessed;
         var holds = checkpoint.optJSONObject("fetch_holds");
+        var compoundBarriers = new java.util.TreeMap<String, Integer>();
+        var conditionTrials = new java.util.TreeMap<String, Integer>();
+        var conditionTrialRisk = new java.util.TreeMap<String, Integer>();
+        var symbolBarriers = new JSONObject();
+        boolean auditConditions = checkpoint.optBoolean("replay_condition_audit");
         var splitHolds = new java.util.HashSet<String>();
         var heldSplits = ledger.getJSONArray("split_holds");
         for (int i = 0; i < heldSplits.length(); i++) splitHolds.add(heldSplits.getString(i));
@@ -537,7 +557,38 @@ final class UsDeviceFinancials {
             else if (financial != null) reason = "insufficient_valuation_evidence";
             else reason = holds == null ? "financial_or_identity_unavailable"
                     : holds.optString(symbol, "financial_or_identity_unavailable");
-            if (!assessed.containsKey(symbol)) reasonCounts.merge(reason, 1, Integer::sum);
+            if (!assessed.containsKey(symbol)) {
+                reasonCounts.merge(reason, 1, Integer::sum);
+                if (auditConditions) {
+                    var barriers = new JSONArray().put(reason);
+                    if (financial != null && price != null && !splitHolds.contains(symbol)) {
+                        var facts = financial.optJSONObject("operating_recovery");
+                        if (facts == null) barriers.put("missing_operating_cash_sales_pair");
+                        Integer balance = meterBalance(financial);
+                        if (balance == null) barriers.put("missing_balance_quality");
+                        else if (balance == 0) barriers.put("adverse_balance");
+                        else if (balance < 70) barriers.put("weak_balance");
+                        if (!historySupports(history, symbol, day, price)) barriers.put("no_verified_price_recovery");
+                        if (!Double.isFinite(historicPriceRatio(history, symbol, day, price)))
+                            barriers.put("missing_annual_price_path");
+                        if (financial.optString("sec_sic").isEmpty()) barriers.put("missing_industry_code");
+                        if (!UsDisclosureEvidence.hasCommercialAgreement(financial, day))
+                            barriers.put("no_confirmed_original_agreement");
+                        for (var policy : List.of(CompositePolicy.SHADOW_ONE_CORROBORATOR,
+                                CompositePolicy.SHADOW_MISSING_BALANCE_CONTINUITY,
+                                CompositePolicy.SHADOW_LOWER_CASH_YIELD, CompositePolicy.SHADOW_HIGHER_SALES_MULTIPLE)) {
+                            var trial = compositeEvidence(financial, price, day, history, policy);
+                            if (trial == null) continue;
+                            conditionTrials.merge(policy.name(), 1, Integer::sum);
+                            if (trial.confidence() < 60)
+                                conditionTrialRisk.merge(policy.name(), 1, Integer::sum);
+                        }
+                    }
+                    for (int index = 0; index < barriers.length(); index++)
+                        compoundBarriers.merge(barriers.getString(index), 1, Integer::sum);
+                    symbolBarriers.put(symbol, barriers);
+                }
+            }
             if (datedHistory) {
                 if (legacyConfirmed != null && legacyConfirmed.has(symbol)) {
                     recordHistoryOutcome(legacyHistoryOutcomes, legacyConfirmed, assessed, baseline, symbol, price, reason);
@@ -546,6 +597,12 @@ final class UsDeviceFinancials {
                     recordHistoryOutcome(adaptiveHistoryOutcomes, adaptiveConfirmed, assessed, baseline, symbol, price, reason);
                 }
             }
+        }
+        if (auditConditions) {
+            diagnostics.put("condition_barriers", new JSONObject(compoundBarriers))
+                    .put("condition_barriers_by_symbol", symbolBarriers)
+                    .put("shadow_extra_assessed", new JSONObject(conditionTrials))
+                    .put("shadow_extra_assessed_confidence_under_60", new JSONObject(conditionTrialRisk));
         }
         return diagnostics.put("trading_date", day.toString()).put("listing_date", listingDay.toString())
                 .put("close_provider", source).put("close_sha256", hash)
@@ -573,6 +630,97 @@ final class UsDeviceFinancials {
             }
         }
         counts.merge(outcome, 1, Integer::sum);
+    }
+
+    private enum CompositePolicy { STANDARD, SHADOW_ONE_CORROBORATOR,
+        SHADOW_MISSING_BALANCE_CONTINUITY, SHADOW_LOWER_CASH_YIELD, SHADOW_HIGHER_SALES_MULTIPLE }
+    private record CompositeEvidence(ValueAlertMeter.Score score, int confidence, JSONArray families) {}
+
+    /**
+     * Absolute cash-flow and sales multiples share a market-cap denominator and
+     * count as one valuation family. Price history, balance and trends are corroborators.
+     */
+    private static CompositeEvidence compositeEvidence(JSONObject row, BigDecimal close, LocalDate day,
+            JSONObject history, CompositePolicy policy) {
+        var facts = row.optJSONObject("operating_recovery");
+        if (facts == null || close == null || close.signum() <= 0) return null;
+        try {
+            var end = LocalDate.parse(facts.getString("end"));
+            var filed = LocalDate.parse(row.getString("filed"));
+            var shares = LocalDate.parse(row.getString("share_date"));
+            if (!filed.isBefore(day) || !shares.isBefore(day) || !end.isBefore(day)
+                    || end.isBefore(day.minusMonths(13)) || shares.isBefore(day.minusMonths(13))) return null;
+            String sic = row.optString("sec_sic");
+            if (sic.startsWith("6") || sic.startsWith("49")) return null;
+            Integer balance = meterBalance(row);
+            if (Integer.valueOf(0).equals(balance) || !row.optBoolean("operating_only")
+                    && new BigDecimal(row.getString("equity")).signum() <= 0) return null;
+            double cap = close.multiply(new BigDecimal(row.getString("shares"))).doubleValue();
+            double sales = new BigDecimal(facts.getString("sales")).doubleValue();
+            double priorSales = new BigDecimal(facts.getString("prior_sales")).doubleValue();
+            double cash = new BigDecimal(facts.getString("cash")).doubleValue();
+            double priorCash = new BigDecimal(facts.getString("prior_cash")).doubleValue();
+            if (!Double.isFinite(cap) || !Double.isFinite(sales) || !Double.isFinite(priorSales)
+                    || !Double.isFinite(cash) || !Double.isFinite(priorCash)
+                    || !(cap > 0 && sales > 0 && priorSales > 0 && cash > 0 && priorCash > 0)) return null;
+            double multiple = cap / sales;
+            double cashYield = cash / cap;
+            double salesTrend = sales / priorSales;
+            double cashTrend = cash / priorCash;
+            boolean priceRecovery = historySupports(history, row.getString("symbol"), day, close);
+            double priceRatio = historicPriceRatio(history, row.getString("symbol"), day, close);
+            boolean historyPresent = Double.isFinite(priceRatio);
+            if (sic.isEmpty() && (!priceRecovery || !Integer.valueOf(100).equals(balance))) return null;
+            boolean sufficientHistory = priceRecovery || historyPresent && priceRatio >= 0.80;
+            boolean healthyBalance = balance != null && balance >= 70;
+            boolean stableActivity = salesTrend >= 0.85 && cashTrend >= 0.80;
+            boolean severeDeterioration = salesTrend < 0.70 || cashTrend < 0.60;
+            boolean earningsDeterioration = facts.has("operating_profit") && facts.has("prior_operating_profit")
+                    && new BigDecimal(facts.getString("operating_profit")).compareTo(
+                            new BigDecimal(facts.getString("prior_operating_profit"))) < 0;
+            boolean cheap = cashYield >= (policy == CompositePolicy.SHADOW_LOWER_CASH_YIELD ? 0.06 : 0.075)
+                    && multiple <= (policy == CompositePolicy.SHADOW_HIGHER_SALES_MULTIPLE ? 1.75 : 1.50);
+            boolean expensive = cashYield <= 0.035 && multiple >= 2.50;
+            if ((!cheap && !expensive) || severeDeterioration
+                    || healthyBalance && balance < 100 && earningsDeterioration && !priceRecovery) return null;
+
+            int corroborators = (sufficientHistory ? 1 : 0)
+                    + (healthyBalance ? 1 : 0) + (stableActivity ? 1 : 0);
+            boolean oneCorroborator = policy == CompositePolicy.SHADOW_ONE_CORROBORATOR
+                    && (sufficientHistory || healthyBalance);
+            if (corroborators < (oneCorroborator ? 1 : 2)) return null;
+            // A missing balance sheet requires actual recovery, not price continuity alone.
+            if (balance == null && !priceRecovery
+                    && policy != CompositePolicy.SHADOW_MISSING_BALANCE_CONTINUITY) return null;
+            var families = new JSONArray().put("absolute_cash_sales");
+            if (sufficientHistory) families.put("price_history");
+            if (healthyBalance) families.put("balance_sheet");
+            // Trend shares sales and cash inputs with the value anchor. Count it in
+            // confidence at lower weight and require an independent balance or price family.
+            if (stableActivity) families.put("operating_trend");
+            int confidence = 33 + (sufficientHistory ? priceRecovery ? 20 : 12 : 0)
+                    + (healthyBalance ? balance == 100 ? 19 : 14 : 0)
+                    + (stableActivity ? 10 : 0);
+            long age = java.time.temporal.ChronoUnit.DAYS.between(end, day);
+            confidence -= (int) Math.max(0, age - 180) / 30;
+            if (earningsDeterioration) confidence -= 8;
+            if (confidence < 50) return null;
+            if (expensive) return new CompositeEvidence(new ValueAlertMeter.Score(0, 0, corroborators + 1),
+                    confidence, families);
+            int points = cashYield >= 0.15 && multiple <= 0.75 ? 83 : cashYield >= 0.10 && multiple <= 1.0 ? 73 : 64;
+            if (priceRecovery) points += 7;
+            if (salesTrend >= 1.02 && cashTrend >= 1.02) points += 5;
+            if (earningsDeterioration) points -= 8;
+            if (UsDisclosureEvidence.hasCommercialAgreement(row, day)
+                    || facts.optBoolean("repurchases_within_operating_cash")) points += 2;
+            int ceiling = confidence >= 78 && priceRecovery && points >= 85
+                    && healthyBalance && !earningsDeterioration ? 3
+                    : confidence >= 63 && !earningsDeterioration ? 2 : 1;
+            return new CompositeEvidence(new ValueAlertMeter.Score(Math.min(100, points), ceiling, corroborators + 1),
+                    confidence, families);
+        } catch (JSONException | DateTimeParseException | NumberFormatException invalid) {
+            return null;
+        }
     }
 
     private record OperatingPeer(int cik, String sic, double priceSales, double cashYield,

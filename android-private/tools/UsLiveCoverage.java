@@ -163,6 +163,7 @@ public final class UsLiveCoverage {
         report.put("financial_targets", targets.length()).put("financial_processed", 0);
         var rows = new JSONArray();
         var checkpoint = new JSONObject().put("coverage_listing_date", day.toString())
+                .put("replay_condition_audit", true)
                 .put("coverage_symbols", new JSONArray(scope)).put("results", rows);
         var deadline = Instant.now().plus(Duration.ofMinutes(useAlpaca ? 5 : 7));
         int processed = 0;

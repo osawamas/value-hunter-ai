@@ -418,7 +418,7 @@ final class JpxAutomaticFinance {
         }
     }
 
-    // Put one eligible unverified name in the normal-sized batch, then keep
+    // Reserve three slots for unverified names in the normal-sized batch, then keep
     // existing exploration slots in larger batches. The request count is unchanged.
     static List<String> explorationOrder(List<String> ordered, LocalDate day,
                                          java.util.function.Predicate<String> mayExplore) {
@@ -427,12 +427,11 @@ final class JpxAutomaticFinance {
 
     static List<String> explorationOrder(List<String> ordered, LocalDate day,
                                         java.util.function.Predicate<String> mayExplore, Set<String> selectedCodes) {
-        final int reservedSlot = 3;
-        if (ordered.size() <= reservedSlot + 1) return ordered;
+        if (ordered.size() <= 4) return ordered;
         var result = new ArrayList<>(ordered);
         var random = new java.util.Random(day.toEpochDay());
-        for (int slot = reservedSlot; slot < result.size(); slot = slot == reservedSlot ? 49 : slot + 50) {
-            if (slot != reservedSlot && !mayExplore.test(result.get(slot))) continue;
+        for (int slot = 3; slot < result.size(); slot = slot < 8 ? 8 : slot < 15 ? 15 : slot < 49 ? 49 : slot + 50) {
+            if (slot >= 49 && !mayExplore.test(result.get(slot))) continue;
             int selected = -1;
             int candidates = 0;
             for (int index = slot + 1; index < result.size(); index++) {
