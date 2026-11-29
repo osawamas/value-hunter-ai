@@ -20,6 +20,20 @@ class HistoryCollectionTest(unittest.TestCase):
         self.assertIsNone(price_shock(series[:2] + series[3:], set(days), day))
         self.assertFalse(price_shock([(session, Decimal("100")) for session in days], set(days), day)["shock"])
 
+    def test_relative_decline_uses_only_pre_event_volatility(self):
+        day = date(2026, 11, 27)
+        days = sorted(day - timedelta(days=n) for n in range(40)
+                      if (day - timedelta(days=n)).weekday() < 5)[-21:]
+        quiet = [(session, Decimal("100") + Decimal(i % 2)) for i, session in enumerate(days)]
+        quiet[-1] = (day, Decimal("95"))
+        result = price_shock(quiet, set(days), day)
+        self.assertTrue(result["relative_shock"])
+        self.assertTrue(result["shock"])
+        noisy = [(session, Decimal("100") + Decimal(10 * (i % 2))) for i, session in enumerate(days)]
+        noisy[-1] = (day, Decimal("104"))
+        self.assertFalse(price_shock(noisy, set(days), day)["shock"])
+        self.assertNotIn("relative_shock", price_shock(quiet[-6:], set(days), day))
+
     def test_resumes_at_the_first_uncommitted_batch(self):
         day = date(2026, 11, 27)
         with sqlite3.connect(":memory:") as db:
