@@ -454,3 +454,15 @@ PBR0.3/0.5/0.7/1.0以下は65/137/217/341、PER5/8/10/12以下は28/37/44/58、�
 UI制作への引き継ぎ箇所は `MainActivity.showEstimatedValue`（一覧・詳細）、`UsEstimatedValue.detail`（通知／詳細の文言）、既存の `assets/brand_*.webp` と `res/layout/brand_widget.xml`。正式3段階と推定を別表示し、評価日・単独指標・信頼度・情報不足・予算条件を維持すること。 `UsSecFinanceWorker.publishEstimated` と `notifyEstimated` が保存と通知の接続、`ScanWorker` と `NotificationHistory` が通知・無音・画面点灯・重複抑止を担う。
 
 通知CI 47355926255でAPI28・34・35すべて成功、3件すべてで `US_ESTIMATED_DELIVERY_AND_LIMIT_OK` を確認。単独PBRの模擬候補を実ワーカーの保存と投稿の接続に渡し、端末ファイルと通知履歴を確認した。実市場データからの定期実行・端末固有の点灯・旧版上書きは未確認。市場基準は12月3日・米国正式2,241/5,075（44.16%）、一次4,795/5,075（94.48%）、日本正式2,894/3,689（78.45%）。旧市場成果物の推定140件の予算による一次除外は0件だったが、19件の端末ごとの履歴・当日上限を含む実配信適格数は未測定。これ以上全市場を取り直さず、このBuild 30を機能検証版として確保した。
+
+### 第一弾機能完成候補と対象限定の米国株検証
+
+3a234fbcから継続。既存の保存済み診断から回復候補165と単独指標の参考通知候補19を再現。cb847a58と0604769dで照合済み取引日の上場一覧、保存済みのリスク・保留状態、対象のみのSIP終値・株式異動とSECを使う限定再生を追加。12月4日朝の上場一覧が保存された成果物と、12月3日の評価本体が混在していたため、一覧を別の同日成果物の照合済みペアから取得する。最初の対象限定ジョブは日付不一致で保留し、APKは生成成功。2回目は評価のみで再ビルドを省略。全市場の価格・株価履歴は取得しない。端末ごとの通知履歴は測定対象外。
+
+第一弾機能完成候補はcb847a58の署名付きBuild30 `0.6.24-test-separate19`（minSDK26）。取得先 https://github.com/osawamas/value-hunter-ai/actions/runs/47358371163/artifacts/15853498864 （12月11日23:52 JSTまで）。APK SHA-256 `211d873a881d7bf364c4e9aaa4726f44fe1cd721ce386277fb1c99fa597a6858`、証明書 `ead397bb6cc2d69c1b2c50bd2113db2bb6865466e30ccfdea9f8f46e6915b7f6`。Androidソースは前回検証済み6bac25ddと同じ。単体285件とAPI28/34/35の保存・無音通知・履歴検証の成功結果を再利用。実機の定期実行・画面点灯・旧版上書きは未確認。旧ダウンロードAPKとは別の証明書。旧署名鍵を保持している場合は `android-private/tools/sign_compatible_apk.sh` で参照APKのパッケージ・バージョン・証明書を照合してから同じ鍵で署名する。今後は同じ鍵をローカルで保管して署名を継続する。旧鍵がない場合、同じパッケージの旧データを維持した上書きは不可。別端末など既存版のない環境で新規インストールできるが、旧版のデータ移行は未検証。
+
+評価方式の確認。矛盾発見型は `PriceFirstDiscovery` の財務・価格・相反シグナルの分類としてAndroidで動作し、探索分類自体から正式判定へ加算しない。企業変貌型は `UsSecFinanceWorker` が開示原文を確認し、`UsDisclosureEvidence`・`MarketActivityAssessment` が評価に使う。反常識型は営業CF、純現金、非正値企業の回復等の代替評価としてAndroidに接続。進化型・神頼みは `MarketActivityAssessment.explore` の再現可能な探索抽出までAndroidに接続し、ルール200本の探索・学習・評価は `price_first_rule_search.py` の研究側。4方式を一つの新エンジンとして再構築していない。
+
+デザイン引継ぎは `android-private/app/src/main/java/jp/valuehunter/privatewatch` の `MainActivity.java`・`SplashActivity.java`・`BrandNav.java`・`BrandHeader.java`・`BrandLaunchWidget.java`、`assets/brand_{header,splash,widget}.webp` と `assets/launcher_original.png`、`res/layout/brand_widget.xml`・`res/xml/brand_widget_info.xml`・`res/values*/brand_theme.xml`・`res/drawable/launcher_emblem.xml`・`res/mipmap-anydpi-v26/ic_launcher.xml`。推定一覧は `MainActivity.showEstimatedValue`、明細は `UsEstimatedValue.detail`。判定種別、評価日、予算、根拠と推定表示は維持。現存の日米実測は米国正式44.16%、一次94.48%、日本正式78.45%。main未統合、追加費用0円。
+
+対象限定CI 47358638611成功。12月3日の回復165・参考通知19（重複15、合計169）で日次終値169件・同日為替・株式異動を確認。回復165件は主体・財務行を全件照合（SEC取得330件）。赤字縮小/FCF方式0、正常化EPS/FCF方式0。既存の財務リスク等で84件、回復条件が成立しない81件。新方式は第一段階のみのためこの二方式による非該当への昇格は0。市場全体での新規推定候補は再計測していない。参考19件の予算確認は100株17件・1株2件・予算外0件。端末履歴・クールダウンを含む最終通知件数は未確認。保存・無音・履歴・停止・重複・上限は同じAndroidソースの通知CI 47355926255でAPI28/34/35を確認済み。実データで定期実行から正式昇格の通知まで通しの実機確認は未実施。限定結果 https://github.com/osawamas/value-hunter-ai/actions/runs/47358638611/artifacts/15853417107 。より緩い条件の反復や新評価エンジン追加には進まず、APK候補を確保して機能面を引き継ぐ。
