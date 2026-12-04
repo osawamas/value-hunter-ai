@@ -111,8 +111,13 @@ def summarize(out):
     jpx_source = load("jpx-public-coverage.json")
     us = load("us-public-coverage.json")
     jpx = load("jpx-valuation.json")
+    replay = load("us-archived-coverage.json")
+    measurements = [("JPX", jpx_source, jpx), ("US", us, us.get("valuation") or {})]
+    if replay:
+        origin = replay.get("listing_source", "unavailable")
+        measurements.append((f"US replay {origin}", replay, replay.get("valuation") or {}))
     labels = []
-    for market, detail, result in (("JPX", jpx_source, jpx), ("US", us, us.get("valuation", {}))):
+    for market, detail, result in measurements:
         state = result.get("status", detail.get("status", "unavailable"))
         day = result.get("trading_date", detail.get("trade_date", "undated"))
         if "total_assessed" not in result:

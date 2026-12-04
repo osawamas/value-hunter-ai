@@ -1,7 +1,7 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import unittest
 
-from us_alpaca_close_probe import audit, collect, replay_history, split_audit
+from us_alpaca_close_probe import audit, collect, replay_history, request_bars, split_audit
 from unittest.mock import patch
 
 
@@ -13,6 +13,24 @@ class AlpacaCloseProbeTest(unittest.TestCase):
 
         self.assertEqual(audit(date(2026, 11, 27), "key", "secret", fetch)["verified"], 2)
         self.assertEqual(audit(date(2026, 11, 26), "key", "secret", fetch)["status"], "response_unverified")
+
+    def test_same_day_sip_uses_delayed_window_and_waits_for_session_close(self):
+        class FixedClock(datetime):
+            current_utc = datetime(2026, 12, 4, 4, 53, tzinfo=timezone.utc)
+
+            @classmethod
+            def now(cls, tz=None):
+                return cls.current_utc.astimezone(tz)
+
+        day = date(2026, 12, 3)
+        with patch("us_alpaca_close_probe.datetime", FixedClock), patch("us_alpaca_close_probe.alpaca_json") as fetch:
+            request_bars(day, day, ["AAPL"], "raw", 10, "key", "secret")
+            self.assertEqual(fetch.call_args.args[1]["end"], "2026-12-03T23:37:00-05:00")
+            FixedClock.current_utc = datetime(2026, 12, 3, 21, 5, tzinfo=timezone.utc)
+            fetch.reset_mock()
+            with self.assertRaises(ValueError):
+                request_bars(day, day, ["AAPL"], "raw", 10, "key", "secret")
+            fetch.assert_not_called()
 
     def test_skips_without_both_keys(self):
         self.assertEqual(audit(date(2026, 11, 27), "key", "")["status"], "key_unconfigured")

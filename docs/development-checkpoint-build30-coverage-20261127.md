@@ -342,3 +342,11 @@ Study immediate event reaction separately from executable entry at next full tra
 PR #162の90a21c97から再開。前回の最新市場ジョブ46360898960は11月27日の日本株2,927／3,688（79.37%、割安881・かなり割安5・超割安0）を出力。米国の当日一覧は日時照合不成立。指定された旧実行の成果物は取得一覧に残っていない。
 
 SEC四半期FSDSのSUB、PRE、NUMを照合して同一提出書類・決算期末の連結貸借対照表から標準タグを補完する。Company Factsに提出書類が存在し、対象期末・単位の既存値がない場合に限り適用する。米国会計基準の純資産、資産、負債、現金、普通株式数が対象で、財務値の競合、非連結、同日以降の提出は除外。公開市場再生に接続し、財務行の改善件数を計測する。四半期資料は当日データやAndroid端末への直接配信の代替ではない。米国上場一覧の却下理由を記録し、日付・営業日・時刻の照合は維持する。直接報告された年度EPSを既存の探索判定にも渡すが、正式な通知条件は変更しない。
+
+Build 30（0.6.24-test-separate19、jp.valuehunter.privatewatch.diagnostic19）は2026年12月4日13:55 JSTに生成。ソースはPR #162の9d9fe666、CIのテストマージSHAは95bf70cf903793658a5d59810712969881e6700e。配布アーカイブは https://github.com/osawamas/value-hunter-ai/actions/runs/47269896037/artifacts/15810162636 （保存期限12月11日13:55 JST）。APKのSHA-256は `ad69afb72e014df5faf2db33615d5b86837f3553c7caf93f870019a40103bb5a`。署名・表示名・パッケージ・SDKを生成物から照合した。前回CI成果物とは証明書が異なり、同一パッケージへの更新インストールには既存アプリと同一の秘密鍵が必要。端末での起動、画面点灯、省電力時の更新は実機未確認。
+
+Android単体テスト275件、APKおよび計装APKの生成、SEC補完の合成データ試験、米国再生のコンパイルがローカルで成功。既存UIのエミュレータ検証はAPI 28・35、通知はAPI 28・34・35、米国日次プローブの回帰テストも成功。配布用APKの後に行った変更は米国市場計測用のCI処理に限る。再生処理では取得時に同日照合できた一覧を優先し、手動実行で過去のワークフロー実行IDを指定できる。結果には一覧の由来と対象取引日を出力する。11月27日の実データ一覧5,080件で抽出を確認し、時刻情報を欠く一覧の拒否も確認。四半期SEC資料の補完項目数は正式判定への追加数とは別に扱う。
+
+デザイン引継ぎでは `android-private/app/src/main` を起点とする。画面構成は `MainActivity.java`、起動演出は `SplashActivity.java`、ウィジェットは `BrandLaunchWidget.java`、`res/layout/brand_widget.xml`、`res/xml/brand_widget_info.xml`。既存ブランド画像は `assets/brand_header.webp`、`assets/brand_splash.webp`、`assets/brand_widget.webp`、`assets/launcher_original.png`。テーマとアイコンは `res/values*/brand_theme.xml`、`res/drawable/launcher_emblem.xml`、`res/mipmap-anydpi-v26/ic_launcher.xml`。APKとソースの対応は上記PRとコミットで照合できる。
+
+12月4日の市場CI 47269894636（取引日12月3日）では、日本株の終値3,662／3,689（99.27%）、正式判定2,894／3,689（78.45%）、厳格2,710、柔軟追加184、割安821・かなり割安4・超割安0。未判定795件の内訳は財務根拠不足439、株式異動未確認329、終値欠落27件。90%まで追加427件。探索・EDINET照合からの追加は各0件。米国株は同日18:01（米東部時間）の上場一覧5,075件を検証できたが、DoltHubの全対象取得がタイムアウトし、Alpacaの試験がHTTP 403。正式判定率は未測定。Alpacaへの当日照会終了時刻を無料SIPの遅延時間内に収めるよう修正し、終値確定後のみ当日分を照会する。403の解消とSEC補完による救済件数は次の実測で確認する。

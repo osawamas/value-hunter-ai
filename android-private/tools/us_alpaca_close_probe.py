@@ -1,6 +1,6 @@
 """Verify dated raw SIP daily bars through Alpaca's historical endpoint."""
 import argparse
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time as wall_time, timedelta, timezone
 from decimal import Decimal
 import json
 import os
@@ -23,9 +23,13 @@ def fetch(day, key, secret):
 
 
 def request_bars(start, end, symbols, adjustment, limit, key, secret, token=None):
+    session_end = datetime.combine(end, wall_time(23, 59, 59), NEW_YORK)
+    delayed_cutoff = (datetime.now(timezone.utc) - timedelta(minutes=16)).astimezone(NEW_YORK)
+    if delayed_cutoff < datetime.combine(end, wall_time(16), NEW_YORK):
+        raise ValueError("Requested session is outside the completed delayed SIP window")
     params = {"symbols": ",".join(symbols), "timeframe": "1Day", "limit": limit,
               "start": datetime.combine(start, datetime.min.time(), NEW_YORK).isoformat(),
-              "end": datetime.combine(end, datetime.max.time().replace(microsecond=0), NEW_YORK).isoformat(),
+              "end": min(session_end, delayed_cutoff).replace(microsecond=0).isoformat(),
               "adjustment": adjustment,
               "feed": "sip", "asof": end.isoformat()}
     if token:
