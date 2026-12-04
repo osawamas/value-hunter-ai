@@ -448,3 +448,7 @@ PBR0.3/0.5/0.7/1.0以下は65/137/217/341、PER5/8/10/12以下は28/37/44/58、�
 保存済み成果物15851286310を再利用。赤字又は純資産負値の暫定銘柄872件に対して、過去利益倍率3、資産割引71、事業価値割引65、CF倍率41、計165銘柄（15銘柄が複数方式）。事業価値上限より割高方向22銘柄。いずれも調査候補。赤字縮小・財務改善・株価との乖離は元の時系列なし、正式・推定・非該当の新規件数は未測定。参考通知19件の銘柄別価格・為替・端末通知履歴は成果物にないため実市場の最終適格数を確定できない。全市場再取得を省略。比較手順は `android-private/tools/compare_us_recovery_snapshot.py`。
 
 候補の保存から通知判定に至る処理を実ワーカーと計装で共用。単独PBR推定候補を使い、候補ファイル、初期OFF、上限、停止時の抑止、当日・翌日重複、および履歴の「推定割安・単独指標」表示を検査する。Android単体285件・純Java・計装コンパイル成功。既存三段階通知、見た目、追加費用0円、main未統合。UI引き継ぎは既存の画面・ブランドパス一覧を参照し、推定通知の状態・履歴は評価文言と分けて扱う。
+
+6bac25ddの単独根拠参考通知・赤字回復評価入り署名済みBuild 30を確保。https://github.com/osawamas/value-hunter-ai/actions/runs/47355919381/artifacts/15851682678 （12月11日23:38 JSTまで）。APK SHA-256 `2b9064cceabde66ac33bf72a4af6f82f70a9959df6b3767fc406e0d4633460e4`、署名証明書 `5fd4a74b9e9dc3722adf250a3caade6a9ed6b34b2a014fe4aef137180be6e8a5`、minSDK26。旧版とは別証明書。旧版署名鍵と端末の更新・データ保持は未確認。市場ワークフローを起動せず、APK生成と通知計装だけを個別起動した。
+
+UI制作への引き継ぎ箇所は `MainActivity.showEstimatedValue`（一覧・詳細）、`UsEstimatedValue.detail`（通知／詳細の文言）、既存の `assets/brand_*.webp` と `res/layout/brand_widget.xml`。正式3段階と推定を別表示し、評価日・単独指標・信頼度・情報不足・予算条件を維持すること。 `UsSecFinanceWorker.publishEstimated` と `notifyEstimated` が保存と通知の接続、`ScanWorker` と `NotificationHistory` が通知・無音・画面点灯・重複抑止を担う。
