@@ -50,6 +50,74 @@ final class UsFinancialFacts {
         return foreign.facts() == null ? domestic : foreign;
     }
 
+    // Each metric has its own filing anchor. A missing sales or equity tag cannot
+    // remove independently reported cash flow or earnings.
+    static JSONObject independentFacts(JSONObject payload, LocalDate day) throws JSONException {
+        var document = payload.getJSONObject("facts");
+        var gaap = document.optJSONObject("us-gaap");
+        var result = new JSONObject();
+        var eps = annualEpsFacts(gaap, day, false, false);
+        var anchor = latest(eps, true);
+        if (anchor != null && !anchor.end.isBefore(day.minusMonths(13))) {
+            var values = new JSONArray();
+            for (var value : annualSeries(eps, anchor)) values.put(value.toPlainString());
+            result.put("eps", metric(anchor).put("series", values));
+        }
+        for (String[] route : List.of(
+                new String[]{"cash_flow", "NetCashProvidedByUsedInOperatingActivities"},
+                new String[]{"sales", "RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"},
+                new String[]{"book", "StockholdersEquity"},
+                new String[]{"cash", "CashAndCashEquivalentsAtCarryingValue"})) {
+            boolean instant = route[0].equals("book") || route[0].equals("cash");
+            for (int index = 1; index < route.length; index++) {
+                var series = facts(gaap, route[index], "USD", day, false).stream()
+                        .filter(f -> instant ? f.start == null : annualForm(f.form) && fullYear(f))
+                        .collect(Collectors.toList());
+                if (series.isEmpty()) continue;
+                var current = latest(series, !instant);
+                if (current == null || current.end.isBefore(instant ? day.minusDays(150) : day.minusMonths(13))) break;
+                var item = metric(current);
+                var cover = facts(document.optJSONObject("dei"), "EntityCommonStockSharesOutstanding",
+                        "shares", day, false).stream().filter(f -> sameFiling(f, current)
+                                && f.start == null && !f.end.isBefore(current.end)).collect(Collectors.toList());
+                var shares = latest(cover, false);
+                if (shares != null && shares.value.signum() > 0 && shares.value.stripTrailingZeros().scale() <= 0)
+                    item.put("shares", shares.value.toPlainString());
+                var preference = facts(gaap, "PreferredStockValue", "USD", day, false).stream()
+                        .anyMatch(f -> sameFiling(f, current) && f.value.signum() != 0);
+                var assets = sameInstant(gaap, "Assets", current, day);
+                var liabilities = sameInstant(gaap, "Liabilities", current, day);
+                if (assets != null && liabilities != null && assets.value.signum() > 0 && liabilities.value.signum() >= 0)
+                    item.put("sound_balance", liabilities.value.compareTo(assets.value.multiply(new BigDecimal("0.65"))) <= 0);
+                if (preference) item.put("preferred", true);
+                if (route[0].equals("cash") && liabilities != null && liabilities.value.signum() >= 0)
+                    item.put("net_cash_floor", current.value.subtract(liabilities.value).toPlainString());
+                if (route[0].equals("cash_flow")) {
+                    var prior = precedingAnnual(series, current, current.end);
+                    if (prior != null) item.put("prior", prior.value.toPlainString());
+                    var capex = one(facts(gaap, "PaymentsToAcquirePropertyPlantAndEquipment", "USD", day, false)
+                            .stream().filter(f -> samePeriod(f, current)).collect(Collectors.toList()));
+                    if (capex != null && capex.value.signum() >= 0)
+                        item.put("fcf", current.value.subtract(capex.value).toPlainString());
+                }
+                result.put(route[0], item);
+                break;
+            }
+        }
+        return result;
+    }
+
+    private static JSONObject metric(Fact fact) throws JSONException {
+        return new JSONObject().put("end", fact.end.toString()).put("filed", fact.filed.toString())
+                .put("accession", fact.accession).put("value", fact.value.toPlainString());
+    }
+
+    private static Fact sameInstant(JSONObject gaap, String tag, Fact anchor, LocalDate day) {
+        return one(facts(gaap, tag, "USD", day, false).stream()
+                .filter(f -> sameFiling(f, anchor) && f.start == null && f.end.equals(anchor.end))
+                .collect(Collectors.toList()));
+    }
+
     record PartialValue(LocalDate end, LocalDate filed, String accession, List<BigDecimal> eps,
                         Integer cash, Integer balance) {}
 

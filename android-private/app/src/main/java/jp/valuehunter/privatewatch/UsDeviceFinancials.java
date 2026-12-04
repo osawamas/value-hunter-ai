@@ -90,7 +90,7 @@ final class UsDeviceFinancials {
     }
 
     static final int FULL_REFRESH_DAYS = 7;
-    static final int METER_EVIDENCE_VERSION = 9;
+    static final int METER_EVIDENCE_VERSION = 10;
 
     static JSONObject startScan(String hash, LocalDate day, JSONArray targets, JSONObject previous,
                                 Set<Integer> changed) throws JSONException {
@@ -163,6 +163,7 @@ final class UsDeviceFinancials {
     static FetchAssessment assessFetch(JSONObject target, JSONObject payload, LocalDate day) throws JSONException {
         int cik = target.getInt("cik");
         var assessed = UsFinancialFacts.assess(payload, cik, day);
+        var independent = UsFinancialFacts.independentFacts(payload, day);
         var figures = assessed.facts();
         if (figures == null) {
             // Preserve a separate alternative evidence row; never invent missing aggregate figures.
@@ -179,13 +180,15 @@ final class UsDeviceFinancials {
                             .put("filed", operating.filed().toString()).put("accession", operating.accession())
                             .put("shares", operating.shares().toPlainString()).put("meter_balance", operating.balance())
                             .put("operating_recovery", operatingJson(evidence)).put("strict_hold", assessed.hold());
-                    return new FetchAssessment(alternative, assessed.hold());
+                    return new FetchAssessment(alternative.put("independent_facts", independent), assessed.hold());
                 }
             }
             if (partial == null || !List.of("parent_equity_missing","shares_for_filing_missing",
                     "annual_profit_unconfirmed","previous_annual_profit_unconfirmed","parent_equity_stale",
                     "current_ytd_profit_unconfirmed","prior_ytd_profit_unconfirmed").contains(assessed.hold()))
-                return new FetchAssessment(null,assessed.hold());
+                return new FetchAssessment(independent.length() == 0 ? null :
+                        activityRow(target).put("independent_only", true)
+                                .put("strict_hold", assessed.hold()).put("independent_facts", independent), assessed.hold());
             var eps = new JSONArray();
             for (var value : partial.eps()) eps.put(value.toPlainString());
             var row = new JSONObject().put("partial_value",true)
@@ -196,7 +199,7 @@ final class UsDeviceFinancials {
                 .put("meter_eps",eps).put("meter_cash",partial.cash()==null?JSONObject.NULL:partial.cash())
                 .put("meter_balance",partial.balance()==null?JSONObject.NULL:partial.balance())
                 .put("strict_hold",assessed.hold());
-            return new FetchAssessment(row,assessed.hold());
+            return new FetchAssessment(row.put("independent_facts", independent),assessed.hold());
         }
         var history = UsFinancialFacts.meterHistory(payload, day);
         var eps = new JSONArray();
@@ -214,7 +217,7 @@ final class UsDeviceFinancials {
         if (operating != null) {
             row.put("operating_recovery", operatingJson(operating));
         }
-        return new FetchAssessment(row, "");
+        return new FetchAssessment(row.put("independent_facts", independent), "");
     }
 
     private static JSONObject operatingJson(UsFinancialFacts.OperatingEvidence operating) throws JSONException {
@@ -231,7 +234,8 @@ final class UsDeviceFinancials {
     static void recordFetchOutcome(JSONObject scan, String symbol, FetchAssessment result) throws JSONException {
         var holds = scan.optJSONObject("fetch_holds");
         if (holds == null) { holds = new JSONObject(); scan.put("fetch_holds", holds); }
-        if (result.row() != null && !result.row().optBoolean("partial_value")) holds.remove(symbol);
+        if (result.row() != null && !result.row().optBoolean("partial_value")
+                && !result.row().optBoolean("market_only")) holds.remove(symbol);
         else holds.put(symbol, result.hold() == null || result.hold().isEmpty() ? "unknown" : result.hold());
     }
 
@@ -323,6 +327,7 @@ final class UsDeviceFinancials {
             var close = prices.get(symbol);
             if (close == null) { missingClose++; continue; }
             if (row.optBoolean("market_only")) {
+                if (row.optBoolean("independent_only")) continue;
                 var path = marketPrices.get(symbol);
                 var comparisons = MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol));
                 var issuerActivity = UsDisclosureEvidence.activity(row, day);
@@ -633,6 +638,34 @@ final class UsDeviceFinancials {
                 if (marketOnly.points() >= 70) marketOnlyCandidates.add(symbol);
             }
         }
+        var independentAudit = new UsIndependentValuation.Audit();
+        for (int index = 0; !history.optBoolean("disable_independent_valuation") && index < records.length(); index++) {
+            var row = records.getJSONObject(index);
+            String symbol = row.getString("symbol");
+            if (observedSymbols.contains(symbol) || !prices.containsKey(symbol)) continue;
+            var close = prices.get(symbol);
+            var assessment = UsIndependentValuation.assess(row, close, day, splits.get(symbol));
+            var score = independentAudit.record(symbol, assessment);
+            if (score == null) continue;
+            var yen = close.multiply(rate);
+            int quantity = yen.movePointRight(2).compareTo(BUDGET) <= 0 ? 100 : yen.compareTo(BUDGET) <= 0 ? 1 : 0;
+            partialAssessed++;
+            if (quantity == 100) affordable100++;
+            else if (quantity == 1) singleShare++;
+            if (quantity == 0) outsideBudget++;
+            else partialWithinBudget++;
+            if (quantity > 0 && score.level(ValueAlertMeter.DEFAULT) > 0) {
+                partialEligible++;
+                flexibleTiers[1]++;
+            }
+            int cik = row.getInt("cik");
+            String exchange = row.getString("exchange");
+            observedSymbols.add(symbol);
+            observations.put(new JSONObject().put("symbol", symbol).put("exchange", exchange).put("cik", cik)
+                    .put("status", "partial_assessed").put("quantity", quantity == 0 ? 1 : quantity));
+            meter.put(UsReferenceAlerts.meterKey(exchange, cik, symbol),
+                    new JSONArray().put(score.points()).put(score.ceiling()).put(score.confirmed()).put(quantity));
+        }
         int shockAssessable = 0, shockCandidates = 0, shockAlreadyAssessed = 0;
         var shockSymbols = new JSONArray();
         var discoveryCounts = new java.util.TreeMap<String, Integer>();
@@ -669,6 +702,7 @@ final class UsDeviceFinancials {
         }
         var sampledExploration = MarketActivityAssessment.explore(marketExploration, day.toEpochDay());
         var diagnostics = new JSONObject()
+                .put("us_independent_valuation", independentAudit.summary())
                 .put("financial_records", records.length())
                 .put("missing_close", missingClose)
                 .put("split_hold", splitHoldCount)

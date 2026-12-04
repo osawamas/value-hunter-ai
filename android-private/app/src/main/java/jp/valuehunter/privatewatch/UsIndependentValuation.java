@@ -1,0 +1,161 @@
+package jp.valuehunter.privatewatch;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+final class UsIndependentValuation {
+    private enum Signal { ESTIMATE, CHEAP, NON_MATCH }
+    private record Result(String route, Signal signal, String multiple) {}
+
+    private static BigDecimal number(JSONObject row, String field) {
+        return decimal(row.optString(field, "0"));
+    }
+
+    private static BigDecimal decimal(String raw) {
+        try {
+            return new BigDecimal(raw);
+        } catch (NumberFormatException invalid) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    static List<Result> assess(JSONObject row, BigDecimal price, LocalDate day, LocalDate split) {
+        var evidence = row.optJSONObject("independent_facts");
+        var results = new ArrayList<Result>();
+        if (evidence == null || price.signum() <= 0) return results;
+        String sic = row.optString("sec_sic");
+        boolean operatingCompany = sic.matches("[0-9]{4}") && !sic.startsWith("6")
+                && !sic.startsWith("49") && !sic.startsWith("13") && !sic.startsWith("10");
+        boolean clean = operatingCompany && !UsDisclosureEvidence.marketAdverse(row, day)
+                && !"preferred_equity_present".equals(row.optString("strict_hold"))
+                && number(row, "equity").signum() >= 0 && row.optInt("meter_balance", -1) != 0;
+        var cashFlow = evidence.optJSONObject("cash_flow");
+        for (String route : List.of("eps", "book", "sales", "cash_flow", "cash")) {
+            var metric = evidence.optJSONObject(route);
+            if (metric == null || !usable(metric, day, split)) continue;
+            var value = number(metric, "value");
+            // No comparison for a non-positive denominator.
+            if (value.signum() <= 0) continue;
+            boolean safe = clean && !metric.optBoolean("preferred");
+            if (route.equals("eps")) {
+                var series = metric.optJSONArray("series");
+                if (series == null || series.length() == 0) continue;
+                boolean stable = true;
+                for (int i = 1; i < series.length(); i++) {
+                    var previous = decimal(series.optString(i));
+                    stable &= previous.signum() > 0 && value.compareTo(previous.multiply(new BigDecimal("0.8"))) >= 0;
+                }
+                boolean steadyCash = cashFlow != null && usable(cashFlow, day, split)
+                        && cashFlow.optString("accession").equals(metric.optString("accession"))
+                        && number(cashFlow, "value").signum() > 0 && number(cashFlow, "prior").signum() > 0;
+                boolean cheap = safe && stable && series.length() >= 2 && steadyCash
+                        && number(row, "profit").signum() >= 0
+                        && price.compareTo(value.multiply(BigDecimal.valueOf(8))) <= 0;
+                boolean expensive = safe && stable && series.length() >= 2 && number(row, "profit").signum() >= 0;
+                for (int i = 0; i < series.length() && expensive; i++) {
+                    expensive = price.compareTo(decimal(series.optString(i)).multiply(BigDecimal.valueOf(35))) >= 0;
+                }
+                add(results, "reported_eps", cheap ? Signal.CHEAP : expensive ? Signal.NON_MATCH : Signal.ESTIMATE, price, value);
+                if (series.length() >= 3) {
+                    var annual = new ArrayList<BigDecimal>();
+                    for (int i = 0; i < series.length(); i++) annual.add(decimal(series.optString(i)));
+                    annual.sort(BigDecimal::compareTo);
+                    add(results, "normalized_eps", Signal.ESTIMATE, price, annual.get(annual.size() / 2));
+                }
+                continue;
+            }
+            var cap = price.multiply(number(metric, "shares"));
+            if (cap.signum() <= 0) continue;
+            switch (route) {
+                case "book" -> add(results, "book_value", Signal.ESTIMATE, cap, value);
+                case "sales" -> add(results, "price_sales", Signal.ESTIMATE, cap, value);
+                case "cash" -> {
+                    if (metric.has("net_cash_floor")) {
+                        boolean cheap = safe && metric.optBoolean("sound_balance")
+                                && number(metric, "net_cash_floor").compareTo(cap.multiply(BigDecimal.valueOf(2))) >= 0;
+                        add(results, "net_cash_floor", cheap ? Signal.CHEAP : Signal.ESTIMATE, cap, number(metric, "net_cash_floor"));
+                    }
+                }
+                case "cash_flow" -> {
+                    add(results, "operating_cash_flow", Signal.ESTIMATE, cap, value);
+                    if (metric.has("fcf")) {
+                        boolean cheap = safe && metric.optBoolean("sound_balance")
+                                && number(metric, "prior").signum() > 0
+                                && value.compareTo(number(metric, "prior").multiply(new BigDecimal("0.8"))) >= 0
+                                && number(metric, "fcf").multiply(BigDecimal.valueOf(5)).compareTo(cap) >= 0;
+                        add(results, "free_cash_flow", cheap ? Signal.CHEAP : Signal.ESTIMATE, cap, number(metric, "fcf"));
+                    }
+                }
+                default -> throw new IllegalStateException(route);
+            }
+        }
+        return results;
+    }
+
+    private static void add(List<Result> results, String route, Signal signal, BigDecimal price, BigDecimal denominator) {
+        if (denominator.signum() > 0) results.add(new Result(route, signal,
+                price.divide(denominator, 2, java.math.RoundingMode.HALF_UP).toPlainString()));
+    }
+
+    private static boolean usable(JSONObject metric, LocalDate day, LocalDate split) {
+        try {
+            var end = LocalDate.parse(metric.getString("end"));
+            var filed = LocalDate.parse(metric.getString("filed"));
+            return !end.isAfter(filed) && filed.isBefore(day) && !end.isBefore(day.minusMonths(13))
+                    && (split == null || split.isBefore(end));
+        } catch (java.time.DateTimeException | JSONException invalid) {
+            return false;
+        }
+    }
+
+    static final class Audit {
+        private final Map<String, Integer> available = new TreeMap<>(), selected = new TreeMap<>(),
+                provisional = new TreeMap<>(), overlap = new TreeMap<>();
+        private final Map<String, Map<String, String>> provisionalSample = new TreeMap<>();
+        private final Map<String, Integer> formalCheap = new TreeMap<>(), formalNonMatch = new TreeMap<>();
+        private int provisionalSymbols, conflicts;
+
+        ValueAlertMeter.Score record(String symbol, List<Result> results) {
+            if (results.isEmpty()) return null;
+            boolean cheap = false, nonMatch = false;
+            String chosen = null;
+            var names = new ArrayList<String>();
+            for (var result : results) {
+                available.merge(result.route(), 1, Integer::sum);
+                names.add(result.route());
+                if (result.signal() == Signal.CHEAP) cheap = true;
+                if (result.signal() == Signal.NON_MATCH) nonMatch = true;
+                if (chosen == null && result.signal() != Signal.ESTIMATE) chosen = result.route();
+            }
+            if (names.size() > 1) overlap.merge(String.join("+", names), 1, Integer::sum);
+            if (chosen == null || cheap && nonMatch) {
+                if (cheap && nonMatch) conflicts++;
+                provisionalSymbols++;
+                for (var name : names) provisional.merge(name, 1, Integer::sum);
+                if (provisionalSample.size() < 24) {
+                    var multiples = new TreeMap<String, String>();
+                    for (var result : results) multiples.put(result.route(), result.multiple());
+                    provisionalSample.put(symbol, multiples);
+                }
+                return null;
+            }
+            selected.merge(chosen, 1, Integer::sum);
+            (cheap ? formalCheap : formalNonMatch).merge(chosen, 1, Integer::sum);
+            return new ValueAlertMeter.Score(cheap ? 64 : 0, cheap ? 1 : 0, 2);
+        }
+
+        JSONObject summary() throws JSONException {
+            return new JSONObject().put("available", new JSONObject(available)).put("formal_added", new JSONObject(selected))
+                    .put("provisional", new JSONObject(provisional)).put("provisional_symbols", provisionalSymbols)
+                    .put("formal_cheap", new JSONObject(formalCheap)).put("formal_non_match", new JSONObject(formalNonMatch))
+                    .put("provisional_sample_multiples", new JSONObject(provisionalSample))
+                    .put("conflicts", conflicts).put("overlap", new JSONObject(overlap));
+        }
+    }
+}

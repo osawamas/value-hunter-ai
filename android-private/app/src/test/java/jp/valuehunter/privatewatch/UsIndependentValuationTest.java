@@ -1,0 +1,55 @@
+package jp.valuehunter.privatewatch;
+
+import static org.junit.Assert.*;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+
+public class UsIndependentValuationTest {
+    @Test public void missingParentEquityAndSalesDoNotDiscardCashFlow() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var filing = "0000000001-26-000001";
+        var current = new JSONObject().put("start", "2025-10-01").put("end", "2026-09-30")
+                .put("filed", "2026-11-11").put("accn", filing).put("form", "10-K").put("val", 120);
+        var prior = new JSONObject(current.toString()).put("start", "2024-10-01").put("end", "2025-09-30");
+        var instant = new JSONObject(current.toString());
+        instant.remove("start");
+        var assets = new JSONObject(instant.toString()).put("val", 200);
+        var liabilities = new JSONObject(instant.toString()).put("val", 50);
+        var capex = new JSONObject(current.toString()).put("val", 20);
+        var gaap = new JSONObject().put("NetCashProvidedByUsedInOperatingActivities", units("USD", current, prior))
+                .put("PaymentsToAcquirePropertyPlantAndEquipment", units("USD", capex))
+                .put("Assets", units("USD", assets)).put("Liabilities", units("USD", liabilities));
+        var dei = new JSONObject().put("EntityCommonStockSharesOutstanding",
+                units("shares", new JSONObject(instant.toString()).put("val", 100)));
+        var payload = new JSONObject().put("cik", 1).put("facts", new JSONObject().put("us-gaap", gaap).put("dei", dei));
+        var target = new JSONObject().put("symbol", "TEST").put("exchange", "NYSE").put("cik", 1);
+        var fetched = UsDeviceFinancials.assessFetch(target, payload, day);
+        assertEquals("parent_equity_missing", fetched.hold());
+        var row = fetched.row().put("sec_sic", "3571");
+        assertTrue(row.optBoolean("independent_only"));
+        assertEquals("100", row.getJSONObject("independent_facts").getJSONObject("cash_flow").getString("fcf"));
+        var prices = Map.of("TEST", BigDecimal.valueOf(4));
+        var rows = new JSONArray().put(row);
+        var fx = new UsScreen.Fx(day, 150);
+        var assessed = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64), rows, prices, fx, Map.of())
+                .getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(1, assessed.getInt("total_assessed"));
+        assertEquals(1, assessed.getJSONObject("us_independent_valuation").getJSONObject("formal_added").getInt("free_cash_flow"));
+        var splitHeld = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64), rows, prices, fx,
+                Map.of("TEST", day.minusDays(1))).getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(0, splitHeld.getInt("total_assessed"));
+        var financial = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                new JSONArray().put(row.put("sec_sic", "6021")), prices, fx, Map.of())
+                .getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(0, financial.getInt("total_assessed"));
+        assertEquals(1, financial.getJSONObject("us_independent_valuation").getInt("provisional_symbols"));
+    }
+
+    private static JSONObject units(String unit, JSONObject... rows) throws Exception {
+        return new JSONObject().put("units", new JSONObject().put(unit, new JSONArray(java.util.List.of(rows))));
+    }
+}

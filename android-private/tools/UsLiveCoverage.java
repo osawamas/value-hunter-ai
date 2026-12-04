@@ -348,6 +348,13 @@ public final class UsLiveCoverage {
                     .put("supplemented_unassessed", beforeFsds.keySet().stream()
                             .filter(symbol -> !after.contains(symbol)).count()));
         }
+        var withoutIndependent = new JSONObject(priceHistory.toString()).put("disable_independent_valuation", true);
+        var beforeIndependent = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, closeSource, hash, rows,
+                prices, fx, splits, withoutIndependent), java.util.Set.of(closeSource)).rows().keySet();
+        int afterIndependent = measured.getInt("total_assessed");
+        report.put("independent_valuation_comparison", new JSONObject()
+                .put("before", beforeIndependent.size()).put("after", afterIndependent)
+                .put("net_added", afterIndependent - beforeIndependent.size()));
         String status = processed != targets.length() ? "partial_financial_pass"
                 : report.optBoolean("quote_pass_timed_out") ? "partial_quote_pass" : "completed_scope";
         report.put("ultra_value_audit", UsDeviceFinancials.ultraAudit(day, closeSource, hash, rows, prices, fx, splits, priceHistory));
