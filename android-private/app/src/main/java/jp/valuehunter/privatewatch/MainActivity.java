@@ -202,6 +202,13 @@ public final class MainActivity extends Activity {
         button(notifications, "現在の米国株・割安候補一覧（通知なしでも確認）", PAGE, 5)
                 .setOnClickListener(view -> startActivity(new Intent(this, CurrentCandidatesActivity.class)));
 
+        var estimatedAlerts = optionSwitch(notifications, "米国株の推定割安通知",
+                state.getBoolean(UsEstimatedValue.NOTIFY, false));
+        estimatedAlerts.setOnCheckedChangeListener((view, checked) ->
+                state.edit().putBoolean(UsEstimatedValue.NOTIFY, checked).apply());
+        button(notifications, "米国株の推定割安候補一覧", PAGE, 5)
+                .setOnClickListener(view -> showEstimatedValue());
+
         var japan = section(content, SURFACE, true);
         label(japan, "日本株  ·  東証日報", 19, INK, true, 0);
         label(japan, "普通株の終値を一括取得 · 通期決算を順次自動取得", 13, MUTED, false, 5);
@@ -330,6 +337,37 @@ public final class MainActivity extends Activity {
                 })
                 .create();
         dialog.show();
+    }
+
+    private void showEstimatedValue() {
+        var dialog = new AlertDialog.Builder(this).setTitle("米国株の推定割安 · 参考評価")
+                .setNegativeButton("閉じる", null);
+        var file = new android.util.AtomicFile(new java.io.File(getNoBackupFilesDir(), UsEstimatedValue.SNAPSHOT));
+        try {
+            var snapshot = new org.json.JSONObject(new String(UsDailyWorker.readQuote(file),
+                    java.nio.charset.StandardCharsets.UTF_8));
+            var rows = snapshot.getJSONArray("candidates");
+            if (rows.length() == 0) {
+                dialog.setMessage(snapshot.getString("trade_date") + " · 推定割安候補なし").show();
+                return;
+            }
+            var names = UsCompanyNames.read(this);
+            var lines = new String[rows.length()];
+            for (int i = 0; i < rows.length(); i++) {
+                var row = rows.getJSONObject(i);
+                String symbol = row.getString("symbol");
+                String name = names.getOrDefault(symbol, symbol);
+                lines[i] = name + (name.equals(symbol) ? "" : " (" + symbol + ")")
+                        + " · " + row.getInt("quantity") + "株 · 信頼度 " + row.getInt("confidence");
+            }
+            dialog.setItems(lines, (ignored, position) -> new AlertDialog.Builder(this).setTitle(lines[position])
+                    .setMessage(UsEstimatedValue.detail(rows.optJSONObject(position)))
+                    .setPositiveButton("閉じる", null).show()).show();
+        } catch (java.io.FileNotFoundException absent) {
+            dialog.setMessage("次回の米国株更新で一次評価が保存されます。").show();
+        } catch (java.io.IOException | org.json.JSONException invalid) {
+            dialog.setMessage("保存した一次評価を読み込めませんでした。").show();
+        }
     }
 
     private void showCommunicationNotice(boolean firstLaunch) {

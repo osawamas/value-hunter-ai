@@ -1,6 +1,7 @@
 package jp.valuehunter.privatewatch;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.AtomicFile;
 import android.os.SystemClock;
 
@@ -270,6 +271,7 @@ public final class UsSecFinanceWorker extends Worker {
             if (networkStopped()) return paused();
             var ledger = scan.optJSONObject("ledger");
             if (!UsReferenceAlerts.hasTradeDateFx(ledger, day)
+                    || ledger == null || !ledger.has("estimated_value")
                     || !UsDeviceFinancials.currentScreenVersion(ledger)
                     || scan.optJSONObject("valuation_evidence") == null
                     || scan.optJSONObject("valuation_evidence").optInt("split_window_version",0)!=2) {
@@ -335,6 +337,11 @@ public final class UsSecFinanceWorker extends Worker {
                 publishCoverage(preferences, closeFile, scan, prices.keySet(), verifiedListings);
                 if (!UsDailyWorker.applyFinancialScreen(context, preferences, ledger, day, provider, hash, this::networkStopped)) {
                     return networkStopped() ? paused() : Result.retry();
+                }
+                var estimated = ledger.optJSONObject("estimated_value");
+                if (estimated != null) {
+                    UsDailyWorker.writeSnapshot(new AtomicFile(new File(directory, UsEstimatedValue.SNAPSHOT)), estimated);
+                    if (latestSession && !networkStopped()) notifyEstimated(context, preferences, estimated, day);
                 }
                 if (!networkStopped()) {
                     UsDailyWorker.screenRepairProgress(preferences, quote, ledger, day);
@@ -453,6 +460,33 @@ public final class UsSecFinanceWorker extends Worker {
                 .put("repair_round", scan.optInt("repair_round") + 1).remove("repair_after");
         scan.put("retained_ledger", scan.getJSONObject("ledger")).remove("ledger");
         return true;
+    }
+
+    private void notifyEstimated(Context context, SharedPreferences state, JSONObject snapshot, LocalDate day)
+            throws JSONException {
+        if (!state.getBoolean(UsEstimatedValue.NOTIFY, false) || !ScanWorker.alertBlockReason(context).isEmpty()
+                || day.toString().equals(state.getString("us_estimated_last_day", ""))) return;
+        var candidates = snapshot.getJSONArray("candidates");
+        var recentSymbols = new java.util.HashSet<String>();
+        for (int i = 1; i <= 3; i++) {
+            String ticker = state.getString("us_estimated_symbol_" + day.minusDays(i), "");
+            if (!ticker.isEmpty()) recentSymbols.add(ticker);
+        }
+        for (int i = 0; i < candidates.length(); i++) {
+            var item = candidates.getJSONObject(i);
+            String symbol = item.getString("symbol");
+            if (!item.optBoolean("alert") || recentSymbols.contains(symbol)) continue;
+            String name = UsCompanyNames.read(context).getOrDefault(symbol, symbol);
+            String title = "推定割安 · " + (name.equals(symbol) ? symbol : name + " (" + symbol + ")");
+            String receipt = ScanWorker.notificationReceipt("US estimated value", day.toString());
+            if (ScanWorker.postNotification(context, 0x55534556, title, UsEstimatedValue.detail(item), receipt,
+                    () -> !networkStopped() && state.getBoolean(UsEstimatedValue.NOTIFY, false))) {
+                state.edit().putString("us_estimated_last_day", day.toString())
+                        .putString("us_estimated_symbol_" + day, symbol)
+                        .remove("us_estimated_symbol_" + day.minusDays(4)).apply();
+            }
+            return;
+        }
     }
 
     private static UsListingHistory.DatedScope coverageScope(File directory, LocalDate day,
