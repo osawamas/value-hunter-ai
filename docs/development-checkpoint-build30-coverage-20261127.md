@@ -452,3 +452,5 @@ PBR0.3/0.5/0.7/1.0以下は65/137/217/341、PER5/8/10/12以下は28/37/44/58、�
 6bac25ddの単独根拠参考通知・赤字回復評価入り署名済みBuild 30を確保。https://github.com/osawamas/value-hunter-ai/actions/runs/47355919381/artifacts/15851682678 （12月11日23:38 JSTまで）。APK SHA-256 `2b9064cceabde66ac33bf72a4af6f82f70a9959df6b3767fc406e0d4633460e4`、署名証明書 `5fd4a74b9e9dc3722adf250a3caade6a9ed6b34b2a014fe4aef137180be6e8a5`、minSDK26。旧版とは別証明書。旧版署名鍵と端末の更新・データ保持は未確認。市場ワークフローを起動せず、APK生成と通知計装だけを個別起動した。
 
 UI制作への引き継ぎ箇所は `MainActivity.showEstimatedValue`（一覧・詳細）、`UsEstimatedValue.detail`（通知／詳細の文言）、既存の `assets/brand_*.webp` と `res/layout/brand_widget.xml`。正式3段階と推定を別表示し、評価日・単独指標・信頼度・情報不足・予算条件を維持すること。 `UsSecFinanceWorker.publishEstimated` と `notifyEstimated` が保存と通知の接続、`ScanWorker` と `NotificationHistory` が通知・無音・画面点灯・重複抑止を担う。
+
+通知CI 47355926255でAPI28・34・35すべて成功、3件すべてで `US_ESTIMATED_DELIVERY_AND_LIMIT_OK` を確認。単独PBRの模擬候補を実ワーカーの保存と投稿の接続に渡し、端末ファイルと通知履歴を確認した。実市場データからの定期実行・端末固有の点灯・旧版上書きは未確認。市場基準は12月3日・米国正式2,241/5,075（44.16%）、一次4,795/5,075（94.48%）、日本正式2,894/3,689（78.45%）。旧市場成果物の推定140件の予算による一次除外は0件だったが、19件の端末ごとの履歴・当日上限を含む実配信適格数は未測定。これ以上全市場を取り直さず、このBuild 30を機能検証版として確保した。
