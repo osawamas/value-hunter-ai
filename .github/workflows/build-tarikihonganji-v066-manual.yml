@@ -6,6 +6,13 @@ on:
       recovery_run:
         description: Optional previous Build30 market run to replay with bounded US symbols
         type: string
+      listing_run:
+        description: Optional archived same-session listing source
+        type: string
+      audit_only:
+        description: Run the targeted audit without rebuilding the APK
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths:
@@ -27,6 +34,7 @@ concurrency:
 
 jobs:
   android-build12:
+    if: github.event_name != 'workflow_dispatch' || !inputs.audit_only
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -152,6 +160,13 @@ jobs:
           path: recovery-audit
           run-id: ${{ inputs.recovery_run }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: inputs.listing_run != ''
+        with:
+          name: build30-coverage
+          path: recovery-listings
+          run-id: ${{ inputs.listing_run }}
+          github-token: ${{ github.token }}
       - name: Re-evaluate the verified subset
         env:
           ALPACA_PAPER_KEY_ID: ${{ secrets.ALPACA_PAPER_KEY_ID }}
@@ -161,6 +176,9 @@ jobs:
           src="$(mktemp -d)"
           curl -fsSL --max-time 20 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$src/json.jar"
           bash android-private/tools/compile_us_replay.sh "$src"
+          if [ -d recovery-listings ]; then
+            cp recovery-listings/{nasdaqlisted,otherlisted}.txt recovery-audit/
+          fi
           java -cp "$src/classes:$src/json.jar" jp.valuehunter.privatewatch.UsLiveCoverage recovery-audit --export-scope
           timeout 330 python android-private/tools/us_targeted_recovery.py recovery-audit
           java -cp "$src/classes:$src/json.jar" jp.valuehunter.privatewatch.UsTargetedRecovery recovery-audit
