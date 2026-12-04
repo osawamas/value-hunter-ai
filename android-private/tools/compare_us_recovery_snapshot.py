@@ -36,6 +36,7 @@ def compare(valuation):
             "research_leads": {name: len(symbols) for name, symbols in leads.items()},
             "business_value_premium_leads": len(business_premiums),
             "union": len(combined),
+            "symbols": sorted(combined),
             "appearing_in_multiple_routes": sum(sum(symbol in s for s in leads.values()) > 1 for symbol in combined),
             "unavailable_comparisons": ["loss trend", "financial improvement over time",
                                         "historical price and financial divergence"],
