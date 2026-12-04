@@ -9,6 +9,25 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class UsDeviceFinancialBreakdownTest {
+    @Test public void deepAssetDiscountAddsOnlyVerifiedFirstTierWithoutPriceHistory() throws Exception {
+        var day = LocalDate.parse("2026-11-23");
+        var row = financial("BOOK", 15, 100, -10, 1000).put("meter_cash", 100).put("meter_balance", 100)
+                .put("filed", "2026-10-20").put("equity_date", "2026-09-30").put("sec_sic", "3571")
+                .put("share_date", "2026-09-30");
+        var prices = Map.of("BOOK", BigDecimal.valueOf(4));
+        var result = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "b".repeat(64),
+                new JSONArray().put(row), prices, new UsScreen.Fx(day, 150), Map.of());
+        var d = result.getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(1, d.getInt("us_simple_asset_added"));
+        assertEquals(1, d.getJSONArray("flexible_tiers").getInt(0));
+        var held = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "b".repeat(64),
+                new JSONArray().put(row), prices, new UsScreen.Fx(day, 150),
+                Map.of("BOOK", LocalDate.parse("2026-11-01")));
+        assertEquals(0, held.getJSONObject("reference_screen").getJSONObject("diagnostics")
+                .getInt("us_simple_asset_added"));
+        assertNull(UsDeviceFinancials.simpleAssetScore(row.put("sec_sic", "6021"), BigDecimal.valueOf(4), day));
+    }
+
     @Test public void recentBookDiscountAndCashContinuityCanReplacePositiveEarnings() throws Exception {
         var day = LocalDate.parse("2026-11-23");
         var row = financial("BOOK", 15, 100, -10, 1000).put("meter_cash", 100).put("meter_balance", 100)

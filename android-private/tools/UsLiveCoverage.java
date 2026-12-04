@@ -178,7 +178,7 @@ public final class UsLiveCoverage {
         var retriedIssuers = new java.util.HashSet<Integer>();
         var identityOutcomes = new JSONObject();
         var fsds = readFsds(directory, report);
-        int fsdsImproved = 0;
+        var beforeFsds = new java.util.HashMap<String, JSONObject>();
         var factsByIssuer = new java.util.HashMap<Integer, JSONObject>();
         var originals = new DisclosureBudget(contact);
         try (var archive = companyFactsArchive(report); var submissions = submissionsArchive(report)) {
@@ -282,9 +282,10 @@ public final class UsLiveCoverage {
                             var alternate = UsDeviceFinancials.assessFetch(target, merged, day);
                             if (alternate.row() != null && (result.row() == null
                                     || !alternate.row().optBoolean("partial_value"))) {
+                                beforeFsds.put(target.getString("symbol"),
+                                        result.row() == null ? UsDeviceFinancials.activityRow(target) : result.row());
                                 result = alternate;
                                 result.row().put("financial_supplement", "sec_fsds");
-                                fsdsImproved++;
                             }
                         }
                     }
@@ -314,7 +315,7 @@ public final class UsLiveCoverage {
         }
         originals.resolve(day, deadline, rows);
         var hash = UsReferenceAlerts.sha256(closes.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        report.put("fsds_improved_financial_rows", fsdsImproved);
+        report.put("fsds_improved_financial_rows", beforeFsds.size());
         report.put("stage", "valuation_join").put("sec_evidence_rows", rows.length())
                 .put("sec_identity_retries", identityRetries).put("sec_identity_recovered", identityRecovered)
                 .put("sec_identity_retry_outcomes", identityOutcomes);
@@ -324,6 +325,29 @@ public final class UsLiveCoverage {
                 .put("sec_original_disclosure_attempts_by_group", new JSONArray(originals.attemptsByGroup))
                 .put("sec_original_disclosure_by_symbol", originals.outcomes);
         var measured = UsDeviceFinancials.scopedAssessment(day, closeSource, hash, checkpoint, prices, fx, splits, priceHistory);
+        if (!fsds.isEmpty()) {
+            var baseline = new JSONArray();
+            for (int i = 0; i < rows.length(); i++) {
+                var row = rows.getJSONObject(i);
+                var original = beforeFsds.get(row.getString("symbol"));
+                if (original != null) {
+                    for (String field : java.util.List.of("sec_sic", "disclosure_events", "verified_disclosure", "verified_activities")) {
+                        if (row.has(field)) original.put(field, row.get(field));
+                    }
+                }
+                baseline.put(original == null ? row : original);
+            }
+            var before = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, closeSource, hash, baseline,
+                    prices, fx, splits, priceHistory), java.util.Set.of(closeSource)).rows().keySet();
+            var after = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, closeSource, hash, rows,
+                    prices, fx, splits, priceHistory), java.util.Set.of(closeSource)).rows().keySet();
+            report.put("fsds_valuation_comparison", new JSONObject()
+                    .put("before", before.size()).put("after", after.size())
+                    .put("added", after.stream().filter(symbol -> !before.contains(symbol)).count())
+                    .put("lost", before.stream().filter(symbol -> !after.contains(symbol)).count())
+                    .put("supplemented_unassessed", beforeFsds.keySet().stream()
+                            .filter(symbol -> !after.contains(symbol)).count()));
+        }
         String status = processed != targets.length() ? "partial_financial_pass"
                 : report.optBoolean("quote_pass_timed_out") ? "partial_quote_pass" : "completed_scope";
         report.put("ultra_value_audit", UsDeviceFinancials.ultraAudit(day, closeSource, hash, rows, prices, fx, splits, priceHistory));

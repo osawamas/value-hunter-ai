@@ -286,6 +286,7 @@ final class UsDeviceFinancials {
         int partialAssessed = 0, partialEligible = 0, strictAssessed = 0, strictEligible = 0;
         int peerAssessed = 0, peerNonValue = 0, cycleAssessed = 0;
         int compositeAdded = 0, compositeNonValue = 0, bookHistoryAdded = 0;
+        int simpleAdded = 0;
         var compositeAudit = new JSONObject();
         var discoveryBySymbol = new HashMap<String, PriceFirstDiscovery.Status>();
         var opportunities = new HashMap<String, PriceFirstDiscovery.Opportunity>();
@@ -478,7 +479,8 @@ final class UsDeviceFinancials {
                     verifiedShock != null && verifiedShock.optBoolean("shock"), explorationInputs,
                     UsDisclosureEvidence.activity(row, day), fusionAdverse));
             var fusedResult = ParallelValuation.evaluate(inputsForFusion, fusionAdverse, ParallelValuation.Model.HYBRID);
-            if (partial || recovery != null || operatingRecovery != null || peerScore != null || composite != null
+            var simple = needsAlternative ? simpleAssetScore(row, close, day) : null;
+            if (partial || recovery != null || operatingRecovery != null || peerScore != null || composite != null || simple != null
                     || needsAlternative && (classifiedByActivity || fusedResult.score() != null)) {
                 var score = operatingRecovery != null ? operatingRecovery : operatingOnly
                         ? new ValueAlertMeter.Score(0, 0, 0)
@@ -536,6 +538,10 @@ final class UsDeviceFinancials {
                 var yen=close.multiply(rate);
                 int quantity=yen.movePointRight(2).compareTo(BUDGET)<=0?100:yen.compareTo(BUDGET)<=0?1:0;
                 if(quantity==100) affordable100++; else if(quantity==1) singleShare++;
+                if (score.confirmed() < 2 && simple != null && !fusionAdverse) {
+                    score = simple;
+                    simpleAdded++;
+                }
                 if (score.confirmed() < 2) {
                     partialInsufficient++;
                     continue;
@@ -701,6 +707,7 @@ final class UsDeviceFinancials {
                 .put("us_market_activity_non_match", activityNonMatch)
                 .put("us_composite_added", compositeAdded)
                 .put("us_book_history_composite_added", bookHistoryAdded)
+                .put("us_simple_asset_added", simpleAdded)
                 .put("us_composite_non_value", compositeNonValue)
                 .put("us_composite_evidence", compositeAudit)
                 .put("us_peer_with_original_disclosure", peerWithOriginalDisclosure)
@@ -1251,6 +1258,32 @@ final class UsDeviceFinancials {
         int freshnessDiscount = (int) Math.min(6, Math.max(0, age - 120) / 35);
         return new ValueAlertMeter.Score(score.points() - valuationDiscount - freshnessDiscount,
                 score.ceiling(), score.confirmed());
+    }
+
+    static ValueAlertMeter.Score simpleAssetScore(JSONObject row, BigDecimal close, LocalDate day) {
+        // Reported positive book and recurring operating cash can support a very deep
+        // discount even when trailing earnings are negative. Keep this at tier one.
+        String sic = row.optString("sec_sic");
+        if (row.optBoolean("partial_value") || !sic.matches("[0-9]{4}")
+                || sic.startsWith("6") || sic.startsWith("49") || sic.startsWith("10")
+                || sic.startsWith("13") || sic.startsWith("67")
+                || !Integer.valueOf(100).equals(meterCash(row))
+                || !Integer.valueOf(100).equals(meterBalance(row))
+                || UsDisclosureEvidence.marketAdverse(row, day) || close.signum() <= 0) return null;
+        try {
+            var equityDay = LocalDate.parse(row.getString("equity_date"));
+            var shareDay = LocalDate.parse(row.getString("share_date"));
+            var filed = LocalDate.parse(row.getString("filed"));
+            if (equityDay.isBefore(day.minusDays(120)) || shareDay.isBefore(day.minusDays(120))
+                    || equityDay.isAfter(filed) || shareDay.isAfter(filed) || !filed.isBefore(day)) return null;
+            var cap = close.multiply(new BigDecimal(row.getString("shares")));
+            var equity = new BigDecimal(row.getString("equity"));
+            if (cap.signum() <= 0 || equity.signum() <= 0
+                    || cap.compareTo(equity.multiply(new BigDecimal("0.4"))) > 0) return null;
+            return new ValueAlertMeter.Score(65, 1, 2);
+        } catch (JSONException | DateTimeParseException | NumberFormatException invalid) {
+            return null;
+        }
     }
 
     private static ValueAlertMeter.Score recoverNonPositiveProfit(JSONObject row, BigDecimal close) throws JSONException {
