@@ -202,10 +202,20 @@ public final class MainActivity extends Activity {
         button(notifications, "現在の米国株・割安候補一覧（通知なしでも確認）", PAGE, 5)
                 .setOnClickListener(view -> startActivity(new Intent(this, CurrentCandidatesActivity.class)));
 
-        var estimatedAlerts = optionSwitch(notifications, "米国株の推定割安通知",
-                state.getBoolean(UsEstimatedValue.NOTIFY, false));
-        estimatedAlerts.setOnCheckedChangeListener((view, checked) ->
-                state.edit().putBoolean(UsEstimatedValue.NOTIFY, checked).apply());
+        button(notifications, "米国株の推定割安通知件数", PAGE, 5)
+                .setOnClickListener(view -> {
+                    int[] values = {0, 1, 3, 5, -1};
+                    int savedLimit = state.getInt(UsEstimatedValue.LIMIT,
+                            state.getBoolean(UsEstimatedValue.NOTIFY, false) ? 1 : 0);
+                    int checked = 0;
+                    for (int i = 0; i < values.length; i++) if (values[i] == savedLimit) checked = i;
+                    new AlertDialog.Builder(this).setTitle("米国株の推定割安通知")
+                            .setSingleChoiceItems(new String[]{"OFF", "1日最大1件", "1日最大3件", "1日最大5件",
+                                    "条件を満たした新規候補すべて"}, checked, (dialog, choice) -> {
+                                state.edit().putInt(UsEstimatedValue.LIMIT, values[choice]).apply();
+                                dialog.dismiss();
+                            }).setNegativeButton("閉じる", null).show();
+                });
         button(notifications, "米国株の推定割安候補一覧", PAGE, 5)
                 .setOnClickListener(view -> showEstimatedValue());
 

@@ -10,6 +10,7 @@ import org.json.JSONObject;
 
 final class UsEstimatedValue {
     static final String NOTIFY = "us_estimated_value_notifications";
+    static final String LIMIT = "us_estimated_value_daily_limit";
     static final String SNAPSHOT = "us-estimated-value.json";
     private static final BigDecimal BUDGET = BigDecimal.valueOf(100_000);
 
@@ -53,7 +54,8 @@ final class UsEstimatedValue {
                 + (issuer ? 12 : 0) - (loss ? 7 : 0);
         String route = financial ? (price || issuer ? "combined" : "financial")
                 : price ? "price" : "peer_activity";
-        boolean alert = financial && (price || issuer || discount) && confidence >= 59;
+        boolean corroborated = price || issuer || discount;
+        boolean alert = financial && corroborated && confidence >= 59;
         var yen = close.multiply(fx);
         int quantity = yen.movePointRight(2).compareTo(BUDGET) <= 0 ? 100 : yen.compareTo(BUDGET) <= 0 ? 1 : 0;
         return new JSONObject().put("symbol", symbol).put("trade_date", day.toString()).put("route", route)
@@ -63,7 +65,23 @@ final class UsEstimatedValue {
                 .put("yen", yen.setScale(0, java.math.RoundingMode.HALF_UP).toPlainString())
                 .put("quantity", quantity).put("purchase_yen",
                         yen.multiply(BigDecimal.valueOf(quantity)).setScale(0, java.math.RoundingMode.CEILING).toPlainString())
-                .put("alert", alert && quantity > 0);
+                .put("alert", alert && quantity > 0)
+                .put("alert_eligibility", quantity == 0 ? "outside_budget" : !financial ? "no_financial_discount"
+                        : !corroborated ? "missing_corroboration" : confidence < 59 ? "low_confidence" : "eligible");
+    }
+
+    static int dailyLimit(int configured) {
+        return switch (configured) {
+            case 1, 3, 5 -> configured;
+            case -1 -> Integer.MAX_VALUE;
+            default -> 0;
+        };
+    }
+
+    static boolean eligible(JSONObject item, java.util.Set<String> sent, java.util.Set<String> recent) {
+        String symbol = item.optString("symbol");
+        return item.optBoolean("alert") && symbol.matches("[A-Z0-9.$+^=/_-]{1,24}")
+                && !sent.contains(symbol) && !recent.contains(symbol);
     }
 
     static String detail(JSONObject item) {

@@ -341,7 +341,7 @@ public final class UsSecFinanceWorker extends Worker {
                 var estimated = ledger.optJSONObject("estimated_value");
                 if (estimated != null) {
                     UsDailyWorker.writeSnapshot(new AtomicFile(new File(directory, UsEstimatedValue.SNAPSHOT)), estimated);
-                    if (latestSession && !networkStopped()) notifyEstimated(context, preferences, estimated, day);
+                    if (latestSession && !networkStopped()) notifyEstimated(context, preferences, estimated, day, this::networkStopped);
                 }
                 if (!networkStopped()) {
                     UsDailyWorker.screenRepairProgress(preferences, quote, ledger, day);
@@ -462,30 +462,47 @@ public final class UsSecFinanceWorker extends Worker {
         return true;
     }
 
-    private void notifyEstimated(Context context, SharedPreferences state, JSONObject snapshot, LocalDate day)
-            throws JSONException {
-        if (!state.getBoolean(UsEstimatedValue.NOTIFY, false) || !ScanWorker.alertBlockReason(context).isEmpty()
-                || day.toString().equals(state.getString("us_estimated_last_day", ""))) return;
+    private static int estimatedLimit(SharedPreferences state) {
+        return UsEstimatedValue.dailyLimit(state.getInt(UsEstimatedValue.LIMIT,
+                state.getBoolean(UsEstimatedValue.NOTIFY, false) ? 1 : 0));
+    }
+
+    static void notifyEstimated(Context context, SharedPreferences state, JSONObject snapshot, LocalDate day,
+                                java.util.function.BooleanSupplier stopped) throws JSONException {
+        if (estimatedLimit(state) == 0 || !ScanWorker.alertBlockReason(context).isEmpty()) return;
         var candidates = snapshot.getJSONArray("candidates");
-        var recentSymbols = new java.util.HashSet<String>();
-        for (int i = 1; i <= 3; i++) {
-            String ticker = state.getString("us_estimated_symbol_" + day.minusDays(i), "");
-            if (!ticker.isEmpty()) recentSymbols.add(ticker);
-        }
-        for (int i = 0; i < candidates.length(); i++) {
-            var item = candidates.getJSONObject(i);
-            String symbol = item.getString("symbol");
-            if (!item.optBoolean("alert") || recentSymbols.contains(symbol)) continue;
-            String name = UsCompanyNames.read(context).getOrDefault(symbol, symbol);
-            String title = "推定割安 · " + (name.equals(symbol) ? symbol : name + " (" + symbol + ")");
-            String receipt = ScanWorker.notificationReceipt("US estimated value", day.toString());
-            if (ScanWorker.postNotification(context, 0x55534556, title, UsEstimatedValue.detail(item), receipt,
-                    () -> !networkStopped() && state.getBoolean(UsEstimatedValue.NOTIFY, false))) {
-                state.edit().putString("us_estimated_last_day", day.toString())
-                        .putString("us_estimated_symbol_" + day, symbol)
-                        .remove("us_estimated_symbol_" + day.minusDays(4)).apply();
+        String key = "us_estimated_sent_" + day;
+        var sent = new java.util.HashSet<>(state.getStringSet(key, java.util.Set.of()));
+        var recent = new java.util.HashSet<String>();
+        for (int i = 0; i <= 3; i++) {
+            LocalDate recentDay = day.minusDays(i);
+            String prior = state.getString("us_estimated_symbol_" + recentDay, "");
+            if (i == 0 && !prior.isEmpty()) sent.add(prior);
+            if (i > 0) {
+                if (!prior.isEmpty()) recent.add(prior);
+                recent.addAll(state.getStringSet("us_estimated_sent_" + recentDay, java.util.Set.of()));
             }
-            return;
+        }
+        if (sent.size() >= estimatedLimit(state)) return;
+        var names = UsCompanyNames.read(context);
+        for (int i = 0; i < candidates.length(); i++) {
+            if (stopped.getAsBoolean() || sent.size() >= estimatedLimit(state)) return;
+            var item = candidates.getJSONObject(i);
+            if (!UsEstimatedValue.eligible(item, sent, recent)) continue;
+            String symbol = item.getString("symbol");
+            String name = names.getOrDefault(symbol, symbol);
+            String title = "推定割安 · " + (name.equals(symbol) ? symbol : name + " (" + symbol + ")");
+            String receipt = ScanWorker.notificationReceipt("US estimated value", day + "/" + symbol);
+            int notificationId = 0x55000000 | (receipt.hashCode() & 0x00ffffff);
+            if (!ScanWorker.postNotification(context, notificationId, title, UsEstimatedValue.detail(item), receipt,
+                    () -> !stopped.getAsBoolean() && sent.size() < estimatedLimit(state))) return;
+            sent.add(symbol);
+            var edit = state.edit().putStringSet(key, new java.util.HashSet<>(sent));
+            for (String savedKey : state.getAll().keySet()) {
+                if (savedKey.startsWith("us_estimated_sent_") && savedKey.compareTo("us_estimated_sent_" + day.minusDays(3)) < 0)
+                    edit.remove(savedKey);
+            }
+            if (!edit.commit()) return;
         }
     }
 

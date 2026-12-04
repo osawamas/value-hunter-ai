@@ -65,3 +65,8 @@ tr -d '\r' < "$RUNNER_TEMP/archive-repair-resume.txt" | grep -x 'US_ARCHIVE_REPA
 
 run_phase interrupted_resume interrupted-resume.txt
 tr -d '\r' < "$RUNNER_TEMP/interrupted-resume.txt" | grep -x 'INTERRUPTED_NOTIFICATION_AFTER_REBOOT_OK'
+
+timeout 30 adb shell pm clear "$app"
+grant_notifications
+run_phase estimated estimated.txt
+tr -d '\r' < "$RUNNER_TEMP/estimated.txt" | grep -x 'US_ESTIMATED_DELIVERY_AND_LIMIT_OK'

@@ -21,12 +21,21 @@ final class JpxOperatingValuation {
             var prior = facts.priorProfit();
             // Both periods must show operating profitability. This first-tier route does not
             // infer cash generation and never substitutes for disclosed weak cash flow.
-            if (profit == null || prior == null || prior.signum() <= 0 || profit.compareTo(prior) <= 0
+            if (profit == null || prior == null || prior.signum() <= 0
                     || annual.bps() == null || weakParentEquity
                     || !atLeast(facts.netAssets(), facts.assets(), "0.50")
                     || !atLeast(facts.revenue(), marketCap, "2")
                     || !atLeast(annual.onShareBasis(day, profit, false), marketCap, "0.15")) return null;
             var bookPerShare = annual.onShareBasis(day, annual.bps(), false);
+            if (profit.compareTo(prior) <= 0) {
+                // Flat earnings may support tier one only with a deeper book discount
+                // and independently sufficient yields in both fiscal periods.
+                return atLeast(profit, prior, "0.95") && atLeast(bookPerShare, close, "2.5")
+                        && atLeast(facts.netAssets(), facts.assets(), "0.60")
+                        && atLeast(annual.onShareBasis(day, prior, false), marketCap, "0.20")
+                        && atLeast(annual.onShareBasis(day, profit, false), marketCap, "0.20")
+                        ? new ValueAlertMeter.Score(64, 1, 4) : null;
+            }
             // A deep discount to reported parent equity can corroborate two years of
             // operating earnings when no usable operating cash flow was disclosed.
             if (atLeast(bookPerShare, close, "2")

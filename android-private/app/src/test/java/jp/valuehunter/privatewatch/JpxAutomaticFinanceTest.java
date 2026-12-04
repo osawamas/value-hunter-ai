@@ -126,6 +126,17 @@ public class JpxAutomaticFinanceTest {
                 new JpxShareRights(Set.of(), Set.of(), List.of())));
     }
 
+    @Test public void flatOperatingProfitAndDeepBookDiscountCanReplaceMissingCashFlow() {
+        var operations = new JpxAnnualSummary.OperatingFacts(null, BigDecimal.valueOf(100),
+                BigDecimal.valueOf(100), BigDecimal.valueOf(70), BigDecimal.TEN,
+                BigDecimal.TEN, BigDecimal.TEN, null);
+        var annual = new JpxAnnualSummary.Annual(RELEASED.minusMonths(1), RELEASED, BigDecimal.ZERO,
+                BigDecimal.TEN, "JPX", List.of(), "JGAAP", operations);
+        assertEquals(1, JpxOperatingValuation.assess(annual, DAY, BigDecimal.valueOf(4))
+                .level(ValueAlertMeter.DEFAULT));
+        assertNull(JpxOperatingValuation.assess(annual, DAY, BigDecimal.valueOf(5)));
+    }
+
     @Test public void bookDiscountRequiresNarrowingLossAndPreservedEquity() {
         var close = new BigDecimal("400");
         var book = new BigDecimal("1000");

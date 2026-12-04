@@ -40,6 +40,7 @@ final class NotificationDeliveryProbe {
         var power = context.getSystemService(PowerManager.class);
         var history = NotificationHistory.file(context);
         var prefs = ScanWorker.prefs(context);
+        if ("estimated".equals(phase)) return estimatedDelivery(context, manager, history, prefs);
         if ("recovery".equals(phase)) return exerciseMarketRecovery(instrumentation);
         if ("archive_repair_prep".equals(phase)) return ArchivedRepairProbe.prepare(context);
         if ("archive_repair_resume".equals(phase)) return ArchivedRepairProbe.resume(context);
@@ -164,6 +165,37 @@ final class NotificationDeliveryProbe {
         exerciseWifiOnly(instrumentation, power);
         ListingArchiveProbe.prepare(context);
         return "ALERT_SILENT_WAKE_AND_HISTORY_OK\nMARKET_WIFI_SWITCH_OK";
+    }
+
+    private static String estimatedDelivery(android.content.Context context, NotificationManager manager, File history,
+                                            android.content.SharedPreferences prefs) throws Exception {
+        require(MarketNetwork.setAllowed(context, true) && MarketNetwork.setWifiOnly(context, false),
+                "Cannot enable market network for estimated delivery");
+        require(prefs.edit().putBoolean(ScanWorker.NOTIFICATIONS_ENABLED, true).commit(), "Cannot enable notifications");
+        var day = java.time.LocalDate.of(2026, 12, 3);
+        var rows = new org.json.JSONArray();
+        for (String symbol : java.util.List.of("SAMPLEA", "SAMPLEB", "SAMPLEC", "SAMPLED")) {
+            var assessment = new org.json.JSONObject().put("metrics", new org.json.JSONObject()
+                    .put("book_value", new org.json.JSONObject().put("direction", "cheap").put("multiple", .45)));
+            var recovery = new MarketActivityAssessment.Assessment(MarketActivityAssessment.Status.EXPLORATION, 72, 44, true);
+            rows.put(UsEstimatedValue.candidate(symbol, java.math.BigDecimal.ONE, java.math.BigDecimal.valueOf(150),
+                    day, assessment, recovery, MarketActivityAssessment.Activity.EMPTY, false));
+        }
+        var snapshot = new org.json.JSONObject().put("candidates", rows);
+        UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day, () -> false);
+        require(NotificationHistory.recent(history, System.currentTimeMillis()).isEmpty(), "Default setting posted an alert");
+        require(prefs.edit().putInt(UsEstimatedValue.LIMIT, 3).commit(), "Cannot set estimated limit");
+        UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day, () -> false);
+        require(NotificationHistory.recent(history, System.currentTimeMillis()).size() == 3, "Expected three saved estimated alerts");
+        require(prefs.edit().putInt(UsEstimatedValue.LIMIT, -1).commit(), "Cannot enable all eligible");
+        UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day, () -> true);
+        require(NotificationHistory.recent(history, System.currentTimeMillis()).size() == 3, "Paused worker posted an alert");
+        UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day, () -> false);
+        UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day.plusDays(1), () -> false);
+        var entries = NotificationHistory.recent(history, System.currentTimeMillis());
+        require(entries.size() == 4 && entries.stream().allMatch(item -> item.title().startsWith("推定割安")),
+                "Estimated duplicates or mislabelled history");
+        return "US_ESTIMATED_DELIVERY_AND_LIMIT_OK";
     }
 
     private static void progress(Instrumentation instrumentation, String phase) {

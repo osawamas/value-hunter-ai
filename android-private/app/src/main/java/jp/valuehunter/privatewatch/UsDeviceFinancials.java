@@ -733,13 +733,16 @@ final class UsDeviceFinancials {
         UsEstimatedValue.sort(review);
         var reviewRoutes = new java.util.TreeMap<String, Integer>();
         int alertEligible = 0;
+        var eligibility = new java.util.TreeMap<String, Integer>();
         for (var item : review) {
+            eligibility.merge(item.getString("alert_eligibility"), 1, Integer::sum);
             reviewRoutes.merge(item.getString("route"), 1, Integer::sum);
             if (item.optBoolean("alert")) alertEligible++;
         }
         var diagnostics = new JSONObject()
                 .put("estimated_candidates", review.size()).put("estimated_routes", new JSONObject(reviewRoutes))
                 .put("estimated_alert_eligible", alertEligible)
+                .put("estimated_alert_eligibility", new JSONObject(eligibility))
                 .put("primary_evaluated", new JSONArray(new java.util.TreeSet<>(primaryEvaluated)))
                 .put("us_independent_valuation", independentAudit.summary())
                 .put("financial_records", records.length())
@@ -864,6 +867,7 @@ final class UsDeviceFinancials {
         var conditionTrials = new java.util.TreeMap<String, Integer>();
         var conditionTrialRisk = new java.util.TreeMap<String, Integer>();
         var symbolBarriers = new JSONObject();
+        var symbolEvidence = new JSONObject();
         boolean auditConditions = checkpoint.optBoolean("replay_condition_audit");
         var splitHolds = new java.util.HashSet<String>();
         var heldSplits = ledger.getJSONArray("split_holds");
@@ -915,6 +919,23 @@ final class UsDeviceFinancials {
                     for (int index = 0; index < barriers.length(); index++)
                         compoundBarriers.merge(barriers.getString(index), 1, Integer::sum);
                     symbolBarriers.put(symbol, barriers);
+                    var available = new JSONArray();
+                    var independent = financial == null ? null : financial.optJSONObject("independent_facts");
+                    if (independent != null) {
+                        var names = new java.util.TreeSet<String>();
+                        independent.keys().forEachRemaining(names::add);
+                        for (var name : names) {
+                            available.put(name);
+                            var metric = independent.optJSONObject(name);
+                            if (metric != null && metric.has("shares")) available.put(name + "_share_basis");
+                            if (metric != null && metric.has("fcf")) available.put("fcf");
+                            if (metric != null && metric.has("profit")) available.put("annual_profit");
+                        }
+                    }
+                    symbolEvidence.put(symbol, new JSONObject().put("close_verified", price != null)
+                            .put("industry_available", financial != null && !financial.optString("sec_sic").isEmpty())
+                            .put("price_history_verified", price != null && Double.isFinite(historicPriceRatio(history, symbol, day, price)))
+                            .put("available_inputs", available));
                 }
             }
             if (datedHistory) {
@@ -928,7 +949,7 @@ final class UsDeviceFinancials {
         }
         if (auditConditions) {
             diagnostics.put("condition_barriers", new JSONObject(compoundBarriers))
-                    .put("condition_barriers_by_symbol", symbolBarriers)
+                    .put("condition_barriers_by_symbol", symbolBarriers).put("unassessed_evidence_by_symbol", symbolEvidence)
                     .put("shadow_extra_assessed", new JSONObject(conditionTrials))
                     .put("shadow_extra_assessed_confidence_under_60", new JSONObject(conditionTrialRisk));
         }

@@ -267,6 +267,16 @@ final class UsIndependentValuation {
             else if (quality && recentLoss && directHigh.isEmpty() && cash != null && cash.optBoolean("sound_balance")
                     && lossCashDiscount(metrics))
                 decision = new Decision("loss_with_cash_discount", true, 62);
+            else if (quality && !recentLoss && directHigh.isEmpty() && book != null && book.optBoolean("sound_balance")
+                    && !book.optBoolean("preferred") && below(metrics, "book_value", .30)
+                    && cash != null && cash.optBoolean("sound_balance") && below(metrics, "operating_cash_flow", 12.5))
+                decision = new Decision("book_cash_discount", true, 62);
+            else if (quality && !ownGrowth && directCheap.isEmpty() && sales != null
+                    && usable(sales, day, split) && number(sales, "prior").signum() > 0
+                    && number(sales, "value").compareTo(number(sales, "prior").multiply(new BigDecimal("1.10"))) <= 0
+                    && above(metrics, "price_sales", 5) && above(metrics, "operating_cash_flow", 35)
+                    && !sales.optBoolean("preferred") && cash != null && !cash.optBoolean("preferred"))
+                decision = new Decision("sales_cash_premium", false, 62);
             return new Assessment(direct, detail, decision);
         }
 
@@ -281,6 +291,11 @@ final class UsIndependentValuation {
             if (metric == null) return false;
             double multiple = metric.getDouble("multiple");
             return multiple > 0 && multiple <= limit;
+        }
+
+        private static boolean above(JSONObject metrics, String route, double limit) throws JSONException {
+            var metric = metrics.optJSONObject(route);
+            return metric != null && metric.getDouble("multiple") >= limit;
         }
 
         private int valuationRange(JSONObject out, JSONObject sales, BigDecimal price, String sic, int cik) throws JSONException {
