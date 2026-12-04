@@ -21,6 +21,23 @@ public class UsEstimatedValueTest {
         assertTrue(UsEstimatedValue.detail(item).contains("株価分析による推定"));
     }
 
+    @Test public void exceptionalBookDiscountCanNotifyWithoutMarketEvidence() throws Exception {
+        var metric = new JSONObject().put("direction", "cheap").put("multiple", .30);
+        var evidence = new JSONObject().put("metrics", new JSONObject().put("book_value", metric));
+        var reference = UsEstimatedValue.candidate("ONE", BigDecimal.ONE, FX, DAY, evidence, null,
+                MarketActivityAssessment.Activity.EMPTY, false);
+        assertTrue(reference.getBoolean("alert"));
+        assertEquals("book_value", reference.getString("standalone_basis"));
+        assertEquals(50, reference.getInt("confidence"));
+        metric.put("multiple", .31);
+        assertFalse(UsEstimatedValue.candidate("ONE", BigDecimal.ONE, FX, DAY, evidence, null,
+                MarketActivityAssessment.Activity.EMPTY, false).getBoolean("alert"));
+        metric.put("multiple", .30);
+        evidence.put("risk", new JSONObject().put("recent_loss", true));
+        assertFalse(UsEstimatedValue.candidate("ONE", BigDecimal.ONE, FX, DAY, evidence, null,
+                MarketActivityAssessment.Activity.EMPTY, false).getBoolean("alert"));
+    }
+
     @Test public void supportedFinancialDiscountRespectsBudgetAndRisk() throws Exception {
         var evidence = new JSONObject().put("metrics", new JSONObject()
                 .put("book_value", new JSONObject().put("direction", "cheap").put("multiple", .45)));

@@ -55,7 +55,10 @@ final class UsEstimatedValue {
         String route = financial ? (price || issuer ? "combined" : "financial")
                 : price ? "price" : "peer_activity";
         boolean corroborated = price || issuer || discount;
-        boolean alert = financial && corroborated && confidence >= 59;
+        String standalone = financial ? standaloneDiscount(metrics, loss) : "";
+        boolean alert = financial && (corroborated && confidence >= 59 || !standalone.isEmpty());
+        if (!standalone.isEmpty() && (!corroborated || confidence < 59))
+            reasons.put("単独指標による参考通知 · " + label(standalone) + " · 追加の裏づけは未確認");
         var yen = close.multiply(fx);
         int quantity = yen.movePointRight(2).compareTo(BUDGET) <= 0 ? 100 : yen.compareTo(BUDGET) <= 0 ? 1 : 0;
         return new JSONObject().put("symbol", symbol).put("trade_date", day.toString()).put("route", route)
@@ -67,7 +70,23 @@ final class UsEstimatedValue {
                         yen.multiply(BigDecimal.valueOf(quantity)).setScale(0, java.math.RoundingMode.CEILING).toPlainString())
                 .put("alert", alert && quantity > 0)
                 .put("alert_eligibility", quantity == 0 ? "outside_budget" : !financial ? "no_financial_discount"
-                        : !corroborated ? "missing_corroboration" : confidence < 59 ? "low_confidence" : "eligible");
+                        : alert ? "eligible" : !corroborated ? "missing_corroboration" : "low_confidence")
+                .put("standalone_basis", standalone);
+    }
+
+    private static String standaloneDiscount(JSONObject metrics, boolean loss) {
+        if (deepDiscount(metrics, "net_cash_floor", .75)) return "net_cash_floor";
+        if (deepDiscount(metrics, "free_cash_flow", loss ? 5 : 6.66)
+                && (!loss || deepDiscount(metrics, "operating_cash_flow", 8.33))) return "free_cash_flow";
+        if (!loss && deepDiscount(metrics, "book_value", .30)) return "book_value";
+        return "";
+    }
+
+    private static boolean deepDiscount(JSONObject metrics, String key, double limit) {
+        var metric = metrics.optJSONObject(key);
+        if (metric == null || !"cheap".equals(metric.optString("direction"))) return false;
+        double multiple = metric.optDouble("multiple", Double.NaN);
+        return multiple > 0 && multiple <= limit;
     }
 
     static int dailyLimit(int configured) {
