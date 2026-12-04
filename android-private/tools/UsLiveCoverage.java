@@ -355,6 +355,13 @@ public final class UsLiveCoverage {
         report.put("independent_valuation_comparison", new JSONObject()
                 .put("before", beforeIndependent.size()).put("after", afterIndependent)
                 .put("net_added", afterIndependent - beforeIndependent.size()));
+        var previousStage = new JSONObject(priceHistory.toString())
+                .put("disable_staged_valuation", true).put("activity_audit", false);
+        var beforeStaged = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, closeSource, hash, rows,
+                prices, fx, splits, previousStage), java.util.Set.of(closeSource)).rows().keySet();
+        report.put("staged_valuation_comparison", new JSONObject()
+                .put("before", beforeStaged.size()).put("after", afterIndependent)
+                .put("net_added", afterIndependent - beforeStaged.size()));
         String status = processed != targets.length() ? "partial_financial_pass"
                 : report.optBoolean("quote_pass_timed_out") ? "partial_quote_pass" : "completed_scope";
         report.put("ultra_value_audit", UsDeviceFinancials.ultraAudit(day, closeSource, hash, rows, prices, fx, splits, priceHistory));

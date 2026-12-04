@@ -90,7 +90,7 @@ final class UsDeviceFinancials {
     }
 
     static final int FULL_REFRESH_DAYS = 7;
-    static final int METER_EVIDENCE_VERSION = 10;
+    static final int METER_EVIDENCE_VERSION = 11;
 
     static JSONObject startScan(String hash, LocalDate day, JSONArray targets, JSONObject previous,
                                 Set<Integer> changed) throws JSONException {
@@ -639,13 +639,18 @@ final class UsDeviceFinancials {
             }
         }
         var independentAudit = new UsIndependentValuation.Audit();
+        boolean staged = !history.optBoolean("disable_staged_valuation");
+        var stage = staged && !history.optBoolean("disable_independent_valuation")
+                ? new UsIndependentValuation.Stage(records, prices, day, splits) : null;
         for (int index = 0; !history.optBoolean("disable_independent_valuation") && index < records.length(); index++) {
             var row = records.getJSONObject(index);
             String symbol = row.getString("symbol");
             if (observedSymbols.contains(symbol) || !prices.containsKey(symbol)) continue;
             var close = prices.get(symbol);
-            var assessment = UsIndependentValuation.assess(row, close, day, splits.get(symbol));
-            var score = independentAudit.record(symbol, assessment);
+            var assessment = stage == null
+                    ? new UsIndependentValuation.Assessment(UsIndependentValuation.assess(row, close, day, splits.get(symbol)), new JSONObject(), null)
+                    : stage.evaluate(row, close, day, splits.get(symbol));
+            var score = independentAudit.record(symbol, assessment, auditActivity);
             if (score == null) continue;
             var yen = close.multiply(rate);
             int quantity = yen.movePointRight(2).compareTo(BUDGET) <= 0 ? 100 : yen.compareTo(BUDGET) <= 0 ? 1 : 0;
@@ -701,7 +706,12 @@ final class UsDeviceFinancials {
             if (auditActivity) opportunityDetails.put(entry.getKey(), status);
         }
         var sampledExploration = MarketActivityAssessment.explore(marketExploration, day.toEpochDay());
+        var primaryEvaluated = new HashSet<>(observedSymbols);
+        primaryEvaluated.addAll(independentAudit.evaluated());
+        primaryEvaluated.addAll(marketPrices.keySet());
+        primaryEvaluated.addAll(discoveryBySymbol.keySet());
         var diagnostics = new JSONObject()
+                .put("primary_evaluated", new JSONArray(new java.util.TreeSet<>(primaryEvaluated)))
                 .put("us_independent_valuation", independentAudit.summary())
                 .put("financial_records", records.length())
                 .put("missing_close", missingClose)
@@ -890,7 +900,13 @@ final class UsDeviceFinancials {
                     .put("shadow_extra_assessed", new JSONObject(conditionTrials))
                     .put("shadow_extra_assessed_confidence_under_60", new JSONObject(conditionTrialRisk));
         }
-        return diagnostics.put("trading_date", day.toString()).put("listing_date", listingDay.toString())
+        var primary = diagnostics.getJSONArray("primary_evaluated");
+        diagnostics.remove("primary_evaluated");
+        int primaryCount = 0;
+        for (int i = 0; i < primary.length(); i++) if (scope.contains(primary.getString(i))) primaryCount++;
+        return diagnostics.put("primary_assessed", primaryCount)
+                .put("primary_assessed_percent", 100.0 * primaryCount / scope.size())
+                .put("trading_date", day.toString()).put("listing_date", listingDay.toString())
                 .put("close_provider", source).put("close_sha256", hash)
                 .put("scope", scope.size()).put("closes", prices.size())
                 .put("unassessed", scope.size() - assessed.size())

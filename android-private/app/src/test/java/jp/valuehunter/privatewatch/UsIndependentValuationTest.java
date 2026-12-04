@@ -49,6 +49,56 @@ public class UsIndependentValuationTest {
         assertEquals(1, financial.getJSONObject("us_independent_valuation").getInt("provisional_symbols"));
     }
 
+    @Test public void peerAgreementResolvesProvisionalMetricsOnSameSnapshot() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var rows = new JSONArray();
+        var prices = new java.util.HashMap<String, BigDecimal>();
+        for (int i = 1; i <= 7; i++) {
+            rows.put(issuer("PEER" + i, i));
+            prices.put("PEER" + i, BigDecimal.valueOf(20 + i));
+        }
+        var cheap = issuer("CHEAP", 20);
+        var expensive = issuer("HIGH", 21);
+        rows.put(cheap).put(expensive);
+        prices.put("CHEAP", BigDecimal.valueOf(3));
+        prices.put("HIGH", BigDecimal.valueOf(50));
+        var stage = new UsIndependentValuation.Stage(rows, prices, day, Map.of());
+        var low = stage.evaluate(cheap, prices.get("CHEAP"), day, null);
+        assertEquals("combined_metrics", low.decision().route());
+        assertTrue(low.decision().cheap());
+        assertTrue(low.detail().has("peer_value_range_usd"));
+        var high = stage.evaluate(expensive, prices.get("HIGH"), day, null);
+        assertEquals("peer_non_match", high.decision().route());
+        assertFalse(high.decision().cheap());
+        assertNull(stage.evaluate(cheap.put("sec_sic", "6021"), prices.get("CHEAP"), day, null).decision());
+        assertFalse(stage.evaluate(cheap, prices.get("CHEAP"), day, day.minusDays(1)).assessed());
+    }
+
+    @Test public void multipleShareClassesDoNotInflatePeerCounts() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var rows = new JSONArray();
+        var prices = new java.util.HashMap<String, BigDecimal>();
+        for (int i = 1; i <= 6; i++) {
+            rows.put(issuer("CLASS" + i, 1));
+            prices.put("CLASS" + i, BigDecimal.TEN);
+        }
+        var subject = issuer("SUBJECT", 2);
+        prices.put("SUBJECT", BigDecimal.valueOf(3));
+        var stage = new UsIndependentValuation.Stage(rows.put(subject), prices, day, Map.of());
+        assertNull(stage.evaluate(subject, prices.get("SUBJECT"), day, null).decision());
+    }
+
+    private static JSONObject issuer(String symbol, int cik) throws Exception {
+        var facts = new JSONObject();
+        for (String name : java.util.List.of("book", "sales", "cash_flow")) {
+            facts.put(name, new JSONObject().put("end", "2026-09-30").put("filed", "2026-11-01")
+                    .put("shares", "100").put("value", name.equals("cash_flow") ? "100" : "1000"));
+        }
+        facts.getJSONObject("sales").put("profit", "100").put("prior", "975");
+        return new JSONObject().put("symbol", symbol).put("cik", cik).put("sec_sic", "3571")
+                .put("independent_facts", facts);
+    }
+
     private static JSONObject units(String unit, JSONObject... rows) throws Exception {
         return new JSONObject().put("units", new JSONObject().put(unit, new JSONArray(java.util.List.of(rows))));
     }

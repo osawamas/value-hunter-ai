@@ -4,6 +4,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.HashSet;
+import org.json.JSONArray;
 import java.util.Map;
 import java.util.TreeMap;
 import org.json.JSONException;
@@ -12,6 +15,8 @@ import org.json.JSONObject;
 final class UsIndependentValuation {
     private enum Signal { ESTIMATE, CHEAP, NON_MATCH }
     private record Result(String route, Signal signal, String multiple) {}
+    private record Peer(int cik, double multiple) {}
+    record Decision(String route, boolean cheap, int confidence) {}
 
     private static BigDecimal number(JSONObject row, String field) {
         return decimal(row.optString(field, "0"));
@@ -114,15 +119,238 @@ final class UsIndependentValuation {
         }
     }
 
+    record Assessment(List<Result> direct, JSONObject detail, Decision decision) {
+        boolean assessed() { return !direct.isEmpty(); }
+    }
+
+    private static String family(String route) {
+        return switch (route) {
+            case "reported_eps", "normalized_eps" -> "earnings";
+            case "book_value", "net_cash_floor" -> "assets";
+            case "operating_cash_flow", "free_cash_flow" -> "cash_flow";
+            default -> "sales";
+        };
+    }
+
+    private static boolean industry(String sic) {
+        return sic.matches("[0-9]{4}") && !sic.startsWith("6")
+                && !sic.startsWith("49") && !sic.startsWith("13") && !sic.startsWith("10");
+    }
+
+    static final class Stage {
+        private final Map<String, List<Peer>> groups = new HashMap<>();
+        private final Map<Integer, Integer> shareClasses = new HashMap<>();
+
+        Stage(JSONArray records, Map<String, BigDecimal> prices, LocalDate day, Map<String, LocalDate> splits)
+                throws JSONException {
+            for (int i = 0; i < records.length(); i++) shareClasses.merge(records.getJSONObject(i).getInt("cik"), 1, Integer::sum);
+            for (int i = 0; i < records.length(); i++) {
+                var row = records.getJSONObject(i);
+                int cik = row.getInt("cik");
+                String sic = row.optString("sec_sic"), symbol = row.getString("symbol");
+                if (!industry(sic) || shareClasses.get(cik) != 1 || !prices.containsKey(symbol)) continue;
+                for (var result : assess(row, prices.get(symbol), day, splits.get(symbol))) {
+                    double multiple = decimal(result.multiple()).doubleValue();
+                    if (multiple > 0 && Double.isFinite(multiple))
+                        index(sic, result.route(), new Peer(cik, multiple));
+                }
+                var sales = row.optJSONObject("independent_facts");
+                sales = sales == null ? null : sales.optJSONObject("sales");
+                if (sales == null || !usable(sales, day, splits.get(symbol)) || sales.optBoolean("preferred")) continue;
+                double revenue = number(sales, "value").doubleValue();
+                double profit = number(sales, "profit").doubleValue();
+                double cap = prices.get(symbol).multiply(number(sales, "shares")).doubleValue();
+                if (profit > 0 && revenue > profit && cap > 0 && Double.isFinite(cap / profit)) {
+                    index(sic, "annual_margin", new Peer(cik, profit / revenue));
+                    index(sic, "annual_per", new Peer(cik, cap / profit));
+                }
+            }
+        }
+
+        private void index(String sic, String route, Peer value) {
+            for (String group : List.of(sic, sic.substring(0, 2)))
+                groups.computeIfAbsent(group + "/" + route, unused -> new ArrayList<>()).add(value);
+        }
+
+        private List<Double> peers(String group, String route, int cik) {
+            return groups.getOrDefault(group + "/" + route, List.of()).stream()
+                    .filter(peer -> peer.cik() != cik).map(Peer::multiple).sorted().collect(java.util.stream.Collectors.toList());
+        }
+
+        Assessment evaluate(JSONObject row, BigDecimal price, LocalDate day, LocalDate split) throws JSONException {
+            var direct = assess(row, price, day, split);
+            var detail = new JSONObject();
+            if (direct.isEmpty()) return new Assessment(direct, detail, null);
+            String sic = row.optString("sec_sic");
+            int cik = row.getInt("cik");
+            var evidence = row.getJSONObject("independent_facts");
+            var book = evidence.optJSONObject("book");
+            var sales = evidence.optJSONObject("sales");
+            var cash = evidence.optJSONObject("cash_flow");
+            boolean disclosureRisk = UsDisclosureEvidence.marketAdverse(row, day);
+            boolean negativeEquity = number(row, "equity").signum() < 0
+                    || book != null && usable(book, day, split) && number(book, "value").signum() < 0;
+            boolean recentLoss = number(row, "profit").signum() < 0
+                    || sales != null && usable(sales, day, split) && number(sales, "profit").signum() < 0;
+            boolean shrinkingCash = cash != null && usable(cash, day, split) && number(cash, "prior").signum() > 0
+                    && number(cash, "value").compareTo(number(cash, "prior").multiply(new BigDecimal("0.8"))) < 0;
+            boolean financialRisk = disclosureRisk || negativeEquity || row.optInt("meter_balance", -1) == 0
+                    || "preferred_equity_present".equals(row.optString("strict_hold"));
+            boolean ownGrowth = sales != null && usable(sales, day, split) && number(sales, "prior").signum() > 0
+                    && number(sales, "value").compareTo(number(sales, "prior").multiply(new BigDecimal("1.25"))) > 0;
+            var cheap = new HashSet<String>();
+            var expensive = new HashSet<String>();
+            var directCheap = new HashSet<String>();
+            var directHigh = new HashSet<String>();
+            var metrics = new JSONObject();
+            var supporting = new JSONArray();
+            var contrary = new JSONArray();
+            for (var result : direct) {
+                double multiple = decimal(result.multiple()).doubleValue();
+                if (!(multiple > 0) || !Double.isFinite(multiple)) continue;
+                String route = result.route(), category = family(route);
+                var values = industry(sic) ? peers(sic, route, cik) : List.<Double>of();
+                boolean broad = values.size() < 5;
+                if (industry(sic) && broad) values = peers(sic.substring(0, 2), route, cik);
+                double rank = values.isEmpty() ? -1 : percentile(values, multiple);
+                boolean low = switch (route) {
+                    case "reported_eps", "normalized_eps" -> multiple <= 8;
+                    case "book_value" -> multiple <= 0.5;
+                    case "price_sales" -> multiple <= 0.6;
+                    case "operating_cash_flow" -> multiple <= 8.33;
+                    case "free_cash_flow" -> multiple <= 10;
+                    case "net_cash_floor" -> multiple <= 1;
+                    default -> false;
+                };
+                boolean high = switch (route) {
+                    case "reported_eps", "normalized_eps" -> multiple >= 25;
+                    case "book_value" -> multiple >= 2.5;
+                    case "price_sales" -> multiple >= 3;
+                    case "operating_cash_flow", "free_cash_flow" -> multiple >= 25;
+                    default -> false;
+                };
+                boolean comparable = values.size() >= (broad ? 20 : 5);
+                if (low) directCheap.add(category);
+                if (high) directHigh.add(category);
+                if (low && comparable && rank <= (broad ? 0.2 : 0.35)) {
+                    cheap.add(category);
+                    supporting.put(route);
+                }
+                if (high && comparable && rank >= (broad ? 0.8 : 0.65)) {
+                    expensive.add(category);
+                    contrary.put(route);
+                }
+                metrics.put(route, new JSONObject().put("multiple", multiple).put("peer_count", values.size())
+                        .put("percentile", rank < 0 ? JSONObject.NULL : rank)
+                        .put("scope", broad ? "sic2" : "sic4").put("direction", low ? "cheap" : high ? "high" : "neutral"));
+            }
+            detail.put("metrics", metrics).put("supporting", supporting).put("contrary", contrary)
+                    .put("risk", new JSONObject().put("negative_equity", negativeEquity)
+                            .put("recent_loss", recentLoss).put("shrinking_cash", shrinkingCash)
+                            .put("disclosure", disclosureRisk).put("financial_hold", financialRisk));
+            int rangeDirection = sales == null || !industry(sic) || !usable(sales, day, split) ? 0
+                    : valuationRange(detail, sales, price, sic, cik);
+            boolean quality = industry(sic) && shareClasses.getOrDefault(cik, 0) == 1 && !financialRisk && !shrinkingCash;
+            Decision decision = null;
+            if (quality && !recentLoss && directHigh.isEmpty() && directCheap.size() >= 2 && cheap.size() >= 1)
+                decision = new Decision("combined_metrics", true, 67);
+            else if (quality && !ownGrowth && directCheap.isEmpty() && directHigh.size() >= 2 && expensive.size() >= 2)
+                decision = new Decision("peer_non_match", false, 67);
+            else if (quality && rangeDirection > 0 && !recentLoss && directHigh.isEmpty() && cheap.contains("sales"))
+                decision = new Decision("supported_value_range", true, 64);
+            else if (quality && rangeDirection < 0 && !ownGrowth && directCheap.isEmpty() && expensive.contains("sales"))
+                decision = new Decision("supported_value_range", false, 64);
+            else if (quality && !recentLoss && directHigh.isEmpty() && cheap.contains("assets")
+                    && book != null && book.optBoolean("sound_balance")
+                    && metrics.has("book_value") && metrics.getJSONObject("book_value").getDouble("multiple") <= 0.30)
+                decision = new Decision("deep_book_discount", true, 60);
+            return new Assessment(direct, detail, decision);
+        }
+
+        private int valuationRange(JSONObject out, JSONObject sales, BigDecimal price, String sic, int cik) throws JSONException {
+            double revenue = number(sales, "value").doubleValue();
+            double cap = price.multiply(number(sales, "shares")).doubleValue();
+            if (!(revenue > 0 && cap > 0 && Double.isFinite(cap))) return 0;
+            var margins = peers(sic, "annual_margin", cik);
+            var earnings = peers(sic, "annual_per", cik);
+            boolean broad = Math.min(margins.size(), earnings.size()) < 5;
+            if (broad) {
+                margins = peers(sic.substring(0, 2), "annual_margin", cik);
+                earnings = peers(sic.substring(0, 2), "annual_per", cik);
+            }
+            int count = Math.min(margins.size(), earnings.size());
+            if (count < (broad ? 20 : 5)) return 0;
+            double per = quantile(earnings, 0.5), requiredMargin = cap / per / revenue;
+            double low = revenue * quantile(margins, .25) * quantile(earnings, .25);
+            double middle = revenue * quantile(margins, .50) * per;
+            double high = revenue * quantile(margins, .75) * quantile(earnings, .75);
+            if (!Double.isFinite(high) || !Double.isFinite(requiredMargin)) return 0;
+            out.put("peer_value_range_usd", new JSONObject().put("low", low).put("middle", middle).put("high", high)
+                    .put("market_cap", cap).put("peers", count).put("required_profit_usd", cap / per)
+                    .put("required_margin", requiredMargin));
+            if (!sales.has("profit") || sales.optBoolean("preferred") || high > low * 6) return 0;
+            double ownMargin = number(sales, "profit").doubleValue() / revenue;
+            if (cap < low * .7 && ownMargin >= requiredMargin * 1.25) return 1;
+            if (cap > high * 1.5 && ownMargin < requiredMargin * .7) return -1;
+            return 0;
+        }
+
+        private static double quantile(List<Double> sorted, double fraction) {
+            return sorted.get((int) Math.round((sorted.size() - 1) * fraction));
+        }
+
+        private static double percentile(List<Double> sorted, double multiple) {
+            int lower = 0, equal = 0;
+            for (double value : sorted) {
+                if (value < multiple) lower++;
+                else if (value == multiple) equal++;
+                else break;
+            }
+            return (lower + equal * .5) / sorted.size();
+        }
+    }
+
     static final class Audit {
         private final Map<String, Integer> available = new TreeMap<>(), selected = new TreeMap<>(),
                 provisional = new TreeMap<>(), overlap = new TreeMap<>();
         private final Map<String, Map<String, String>> provisionalSample = new TreeMap<>();
         private final Map<String, Integer> formalCheap = new TreeMap<>(), formalNonMatch = new TreeMap<>();
-        private int provisionalSymbols, conflicts;
+        private final JSONObject details = new JSONObject();
+        private final java.util.Set<String> evaluated = new HashSet<>();
+        private final Map<String, Integer> trials = new TreeMap<>();
+        private int provisionalSymbols, conflicts, valueRanges;
 
-        ValueAlertMeter.Score record(String symbol, List<Result> results) {
+        void trials(List<Result> results) {
+            for (var result : results) {
+                double multiple = decimal(result.multiple()).doubleValue();
+                int[] cutoffs = switch (result.route()) {
+                    case "reported_eps", "normalized_eps" -> new int[]{6, 8, 10};
+                    case "book_value" -> new int[]{40, 50, 70};
+                    case "operating_cash_flow" -> new int[]{8, 12, 15};
+                    case "free_cash_flow" -> new int[]{8, 10, 15};
+                    default -> new int[0];
+                };
+                for (int cutoff : cutoffs) {
+                    boolean fits = switch (result.route()) {
+                        case "book_value" -> multiple <= cutoff / 100.0;
+                        case "free_cash_flow", "operating_cash_flow" -> multiple <= 100.0 / cutoff;
+                        default -> multiple <= cutoff;
+                    };
+                    if (fits) trials.merge(result.route() + "_" + cutoff, 1, Integer::sum);
+                }
+            }
+        }
+
+        java.util.Set<String> evaluated() { return evaluated; }
+
+        ValueAlertMeter.Score record(String symbol, Assessment assessment, boolean detailed) throws JSONException {
+            var results = assessment.direct();
             if (results.isEmpty()) return null;
+            evaluated.add(symbol);
+            if (detailed) trials(results);
+            var detail = assessment.detail();
+            if (detail.has("peer_value_range_usd")) valueRanges++;
+            if (detailed) details.put(symbol, detail);
             boolean cheap = false, nonMatch = false;
             String chosen = null;
             var names = new ArrayList<String>();
@@ -133,8 +361,20 @@ final class UsIndependentValuation {
                 if (result.signal() == Signal.NON_MATCH) nonMatch = true;
                 if (chosen == null && result.signal() != Signal.ESTIMATE) chosen = result.route();
             }
+            var decision = assessment.decision();
+            int confidence = chosen == null ? 45 : 72;
+            if (decision != null) {
+                if (chosen == null) {
+                    chosen = decision.route();
+                    confidence = decision.confidence();
+                }
+                cheap |= decision.cheap();
+                nonMatch |= !decision.cheap();
+            }
             if (names.size() > 1) overlap.merge(String.join("+", names), 1, Integer::sum);
             if (chosen == null || cheap && nonMatch) {
+                detail.put("status", "provisional").put("confidence", 45)
+                        .put("hold_reason", cheap && nonMatch ? "conflicting_evidence" : "insufficient_support");
                 if (cheap && nonMatch) conflicts++;
                 provisionalSymbols++;
                 for (var name : names) provisional.merge(name, 1, Integer::sum);
@@ -145,6 +385,8 @@ final class UsIndependentValuation {
                 }
                 return null;
             }
+            detail.put("status", cheap ? "cheap" : "non_match").put("selected_route", chosen)
+                    .put("confidence", confidence).put("value_score", cheap ? 64 : 0);
             selected.merge(chosen, 1, Integer::sum);
             (cheap ? formalCheap : formalNonMatch).merge(chosen, 1, Integer::sum);
             return new ValueAlertMeter.Score(cheap ? 64 : 0, cheap ? 1 : 0, 2);
@@ -155,7 +397,8 @@ final class UsIndependentValuation {
                     .put("provisional", new JSONObject(provisional)).put("provisional_symbols", provisionalSymbols)
                     .put("formal_cheap", new JSONObject(formalCheap)).put("formal_non_match", new JSONObject(formalNonMatch))
                     .put("provisional_sample_multiples", new JSONObject(provisionalSample))
-                    .put("conflicts", conflicts).put("overlap", new JSONObject(overlap));
+                    .put("conflicts", conflicts).put("overlap", new JSONObject(overlap)).put("peer_value_ranges", valueRanges)
+                    .put("threshold_candidates", new JSONObject(trials)).put("by_symbol", details);
         }
     }
 }

@@ -92,6 +92,16 @@ final class UsFinancialFacts {
                 if (preference) item.put("preferred", true);
                 if (route[0].equals("cash") && liabilities != null && liabilities.value.signum() >= 0)
                     item.put("net_cash_floor", current.value.subtract(liabilities.value).toPlainString());
+                if (route[0].equals("sales")) {
+                    var prior = precedingAnnual(series, current, current.end);
+                    if (prior != null) item.put("prior", prior.value.toPlainString());
+                    var profits = facts(gaap, "NetIncomeLoss", "USD", day, false).stream()
+                            .filter(f -> sameFiling(f, current) && fullYear(f)).collect(Collectors.toList());
+                    var profit = one(profits.stream().filter(f -> samePeriod(f, current)).collect(Collectors.toList()));
+                    var pastProfit = precedingAnnual(profits, current, current.end);
+                    if (profit != null) item.put("profit", profit.value.toPlainString());
+                    if (pastProfit != null) item.put("prior_profit", pastProfit.value.toPlainString());
+                }
                 if (route[0].equals("cash_flow")) {
                     var prior = precedingAnnual(series, current, current.end);
                     if (prior != null) item.put("prior", prior.value.toPlainString());
