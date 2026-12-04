@@ -389,6 +389,8 @@ final class UsDeviceFinancials {
             }
             var split = splits.get(symbol);
             if (split != null && !split.isBefore(LocalDate.parse(row.getString("share_date")))) {
+                // Keep strict-basis rows eligible for the finance worker's repair pass.
+                splitHolds.put(symbol);
                 pending.put(symbol, ScreenHold.SPLIT);
                 continue;
             }
@@ -687,10 +689,7 @@ final class UsDeviceFinancials {
         }
         for (var entry : pending.entrySet()) {
             switch (entry.getValue()) {
-                case SPLIT -> {
-                    splitHolds.put(entry.getKey());
-                    splitHoldCount++;
-                }
+                case SPLIT -> splitHoldCount++;
                 case PARTIAL -> {
                     partialInsufficient++;
                     var yen = prices.get(entry.getKey()).multiply(rate);
