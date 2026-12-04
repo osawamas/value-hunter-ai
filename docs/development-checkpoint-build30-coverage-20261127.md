@@ -466,3 +466,28 @@ UI制作への引き継ぎ箇所は `MainActivity.showEstimatedValue`（一覧�
 デザイン引継ぎは `android-private/app/src/main/java/jp/valuehunter/privatewatch` の `MainActivity.java`・`SplashActivity.java`・`BrandNav.java`・`BrandHeader.java`・`BrandLaunchWidget.java`、`assets/brand_{header,splash,widget}.webp` と `assets/launcher_original.png`、`res/layout/brand_widget.xml`・`res/xml/brand_widget_info.xml`・`res/values*/brand_theme.xml`・`res/drawable/launcher_emblem.xml`・`res/mipmap-anydpi-v26/ic_launcher.xml`。推定一覧は `MainActivity.showEstimatedValue`、明細は `UsEstimatedValue.detail`。判定種別、評価日、予算、根拠と推定表示は維持。現存の日米実測は米国正式44.16%、一次94.48%、日本正式78.45%。main未統合、追加費用0円。
 
 対象限定CI 47358638611成功。12月3日の回復165・参考通知19（重複15、合計169）で日次終値169件・同日為替・株式異動を確認。回復165件は主体・財務行を全件照合（SEC取得330件）。赤字縮小/FCF方式0、正常化EPS/FCF方式0。既存の財務リスク等で84件、回復条件が成立しない81件。新方式は第一段階のみのためこの二方式による非該当への昇格は0。市場全体での新規推定候補は再計測していない。参考19件の予算確認は100株17件・1株2件・予算外0件。端末履歴・クールダウンを含む最終通知件数は未確認。保存・無音・履歴・停止・重複・上限は同じAndroidソースの通知CI 47355926255でAPI28/34/35を確認済み。実データで定期実行から正式昇格の通知まで通しの実機確認は未実施。限定結果 https://github.com/osawamas/value-hunter-ai/actions/runs/47358638611/artifacts/15853417107 。より緩い条件の反復や新評価エンジン追加には進まず、APK候補を確保して機能面を引き継ぐ。
+
+### 第一弾の最終監査とビジュアル制作への引継ぎ
+
+機能ソースは `cd2f2acc4038481a80466faaa9b81c4e55df44a3`（PR #162）。米国の評価済み銘柄が、代替経路で正式判定へ進んだ後も最初の保留集計に残り、`UsDailyWorker.applyFinancialScreen` の整合性チェックで評価結果が拒否される不具合を修正した。未確定行は最終結果が決まった時点で一度だけ数える。評価式、閾値、照合条件は変更なし。既存端末の古い集計は保存済みの終値・財務・為替・株式異動を再利用して再計算する。設定・通知履歴・受領記録に対する移行や削除は行わない。
+
+日米自動監視は `MarketWatchApplication` と各WorkManagerワーカーを入口とする。日本は `JpxWatchWorker` → `JpxDailyCheck`・財務・権利照合、米国は `UsDailyWorker` → `UsSecFinanceWorker` → `UsDeviceFinancials`・`UsDailyWorker.applyFinancialScreen`。米国は取引日・終値ハッシュを照合し、正式通知を先に試み、同じ画面結果から推定候補を保存・通知する。正式判定済み銘柄は推定候補から外れ、過去の推定通知履歴は残る。推定と正式の受領キーが独立しているため、推定通知の履歴は正式判定時の通知を抑止しない。正式側の通常の発掘・昇格条件と重複抑止は適用する。計装には同一銘柄の推定履歴、正式通知、正式投稿失敗後の再試行確認を追加した。共通の配信・受領は `ScanWorker`、履歴は `NotificationHistory`、読込・リンク起点は `RecentAlertsActivity` と `NotificationOpenActivity`。米国のスナップショットは `UsDailyWorker.writeSnapshot` のAtomicFileで置き換える。
+
+UI制作の起点は `android-private/app/src/main/`。Javaファイルは `java/jp/valuehunter/privatewatch/` 以下。
+
+| 領域 | ファイルと接続 |
+|---|---|
+| ホーム・相場・設定 | `MainActivity.java` のプログラム生成レイアウト。更新・通信制御は `MarketNetwork` と日米ワーカー、推定一覧は `showEstimatedValue`、明細は `UsEstimatedValue.detail`。 |
+| 下部メニュー | `BrandNav.java`。ホーム・相場は `MainActivity` の `focus`、通知は `RecentAlertsActivity`、診断は `DebugDiagnosticsActivity`。縦長・低い画面と文字拡大で固定位置・文字切れを確認する。 |
+| 候補・通知履歴・診断 | `CurrentCandidatesActivity.java`、`RecentAlertsActivity.java`、`DebugDiagnosticsActivity.java`。通知タップは `NotificationOpenActivity.java`。当日と過去3日、銘柄名、正式三段階、推定の表示を保つ。 |
+| ヘッダー・ロゴ | `BrandHeader.java`、`BrandEmblem.java`、`CopperWaveDrawable.java`、`assets/brand_header.webp`。 |
+| 起動画面 | `SplashActivity.java` の `SplashArt` が `assets/brand_splash.webp` と発光・文字を描画し、通常2.35秒後に `MainActivity` を起動する。OS側テーマは `res/values/brand_theme.xml` と `res/values-v31/brand_theme.xml`、入口は `AndroidManifest.xml`。 |
+| 文字・配色 | `MainActivity.java` 冒頭のアイボリー `#FFFBF6`、ネイビー `#091B2E`、銅色 `#D79B72`。ヘッダー、ナビ、起動画面に個別設定。見出しはAndroidの太字serif、本文は既定書体、スプラッシュ補助文字はsans-serif／sans-serif-medium。 |
+| アイコン | `assets/launcher_original.png`、`res/drawable/launcher_emblem.xml`、`res/mipmap-anydpi-v26/ic_launcher.xml`、`res/values/brand_icon_colors.xml`。生成定義は `android-private/app/build.gradle`。透過、テーマ別の表示、表示名「他力本願寺VH」を確認する。 |
+| 2×1ウィジェット | `BrandLaunchWidget.java`、`assets/brand_widget.webp`、`res/layout/brand_widget.xml`、`res/xml/brand_widget_info.xml`、`AndroidManifest.xml`。2×1、最小110×40dp。クリック先は `SplashActivity`。 |
+
+ビジュアル変更時はWorkManagerの予約、通信停止・Wi-Fi条件、設定の保存先とキー、正式・推定の区分、株数・10万円予算、通知チャネルの無音設定、通知タップ先、受領キー、重複抑止、端末保存の履歴・スナップショットを保護する。パッケージ `jp.valuehunter.privatewatch.diagnostic19` と署名は更新時の前提。既存のアプリデータを消す操作は行わない。
+
+署名付きBuild 30はCIデバッグ署名。旧版の署名鍵が利用できる証拠は確認できていない。旧端末にインストール済みのAPKと証明書が一致する鍵を手元で使用できる場合は `android-private/tools/sign_compatible_apk.sh` でパッケージ・バージョン・証明書を検査してから上書き用APKを出力する。一致する鍵が得られない場合は旧アプリを保持し、同じパッケージが存在しない別端末等で検証する。旧端末からの保存データ移行は未検証。今後の継続更新用の鍵は利用者側で安全に保存する。
+
+実機ではAndroid 9のHuawei端末、OUKITEL、AQUOSで消灯・Doze・省電力設定・再起動・通信復帰を含む日米の自動実行、無音と点灯、推定後の正式通知と履歴、同じ署名での上書きとデータ保持を一度に確認する。APIレベルやOSの制限による遅延・点灯の可否は実機条件に依存する。現在の実測基準は2026年12月3日、日本正式2,894/3,689（78.45%）、米国正式2,241/5,075（44.16%）、米国一次4,795/5,075（94.48%）。今回の監査で市場再取得は行わず、正式90%の改善は次工程。追加費用0円、main未統合。
