@@ -88,6 +88,19 @@ public class UsIndependentValuationTest {
         assertNull(stage.evaluate(subject, prices.get("SUBJECT"), day, null).decision());
     }
 
+    @Test public void aLossRequiresCashConversionAndAnIndependentDiscount() throws Exception {
+        var metrics = new JSONObject()
+                .put("operating_cash_flow", new JSONObject().put("multiple", 8.33))
+                .put("free_cash_flow", new JSONObject().put("multiple", 12.5))
+                .put("price_sales", new JSONObject().put("multiple", .85));
+        assertTrue(UsIndependentValuation.Stage.lossCashDiscount(metrics));
+        metrics.remove("price_sales");
+        assertFalse(UsIndependentValuation.Stage.lossCashDiscount(metrics));
+        metrics.put("book_value", new JSONObject().put("multiple", .7));
+        metrics.getJSONObject("free_cash_flow").put("multiple", 13);
+        assertFalse(UsIndependentValuation.Stage.lossCashDiscount(metrics));
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {

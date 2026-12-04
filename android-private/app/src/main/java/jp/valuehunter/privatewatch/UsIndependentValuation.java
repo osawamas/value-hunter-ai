@@ -264,7 +264,23 @@ final class UsIndependentValuation {
                     && book != null && book.optBoolean("sound_balance")
                     && metrics.has("book_value") && metrics.getJSONObject("book_value").getDouble("multiple") <= 0.30)
                 decision = new Decision("deep_book_discount", true, 60);
+            else if (quality && recentLoss && directHigh.isEmpty() && cash != null && cash.optBoolean("sound_balance")
+                    && lossCashDiscount(metrics))
+                decision = new Decision("loss_with_cash_discount", true, 62);
             return new Assessment(direct, detail, decision);
+        }
+
+        static boolean lossCashDiscount(JSONObject metrics) throws JSONException {
+            return below(metrics, "operating_cash_flow", 8.33)
+                    && below(metrics, "free_cash_flow", 12.5)
+                    && (below(metrics, "book_value", .85) || below(metrics, "price_sales", .85));
+        }
+
+        private static boolean below(JSONObject metrics, String route, double limit) throws JSONException {
+            var metric = metrics.optJSONObject(route);
+            if (metric == null) return false;
+            double multiple = metric.getDouble("multiple");
+            return multiple > 0 && multiple <= limit;
         }
 
         private int valuationRange(JSONObject out, JSONObject sales, BigDecimal price, String sic, int cik) throws JSONException {
