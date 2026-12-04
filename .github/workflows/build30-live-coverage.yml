@@ -127,6 +127,8 @@ jobs:
           github-token: ${{ github.token }}
       - name: Replay verified current or historical US listing pair
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPLAY_BRANCH: ${{ github.head_ref || github.ref_name }}
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           ALPACA_PAPER_KEY_ID: ${{ secrets.ALPACA_PAPER_KEY_ID }}
           ALPACA_PAPER_SECRET_KEY: ${{ secrets.ALPACA_PAPER_SECRET_KEY }}
@@ -147,6 +149,26 @@ jobs:
               break
             fi
           done
+          if [ "$listing_source" = unavailable ]; then
+            # An overnight Nasdaq directory can have a valid creation timestamp
+            # for the next session while its close is still unavailable.
+            runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/build30-live-coverage.yml/runs" \
+              -f branch="$REPLAY_BRANCH" -f status=success -f per_page=5 --jq '.workflow_runs[].id') || runs=
+            for run in $runs; do
+              archived="$RUNNER_TEMP/us-replay-$run"
+              if ! timeout 25 gh run download "$run" --repo "$GITHUB_REPOSITORY" --name build30-coverage --dir "$archived"; then
+                continue
+              fi
+              if [ ! -s "$archived/otherlisted.txt" ] || [ ! -s "$archived/nasdaqlisted.txt" ]; then continue; fi
+              cp "$archived/otherlisted.txt" "$archived/nasdaqlisted.txt" "$data/"
+              rm -f "$data/verified-scope.json"
+              java -cp "$dir/classes:$dir/json.jar" jp.valuehunter.privatewatch.UsLiveCoverage "$data" --export-scope
+              if [ -s "$data/verified-scope.json" ]; then
+                listing_source=archived_verified
+                break
+              fi
+            done
+          fi
           if [ "$listing_source" != unavailable ]; then
             rm -f "$data/verified-history.json"
             if [ -s "$data/verified-scope.json" ]; then
