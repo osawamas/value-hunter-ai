@@ -339,10 +339,7 @@ public final class UsSecFinanceWorker extends Worker {
                     return networkStopped() ? paused() : Result.retry();
                 }
                 var estimated = ledger.optJSONObject("estimated_value");
-                if (estimated != null) {
-                    UsDailyWorker.writeSnapshot(new AtomicFile(new File(directory, UsEstimatedValue.SNAPSHOT)), estimated);
-                    if (latestSession && !networkStopped()) notifyEstimated(context, preferences, estimated, day, this::networkStopped);
-                }
+                if (estimated != null) publishEstimated(context, preferences, estimated, day, latestSession, this::networkStopped);
                 if (!networkStopped()) {
                     UsDailyWorker.screenRepairProgress(preferences, quote, ledger, day);
                     if (!applyBudget(context, preferences, day, budget)) return networkStopped() ? paused() : Result.retry();
@@ -465,6 +462,13 @@ public final class UsSecFinanceWorker extends Worker {
     private static int estimatedLimit(SharedPreferences state) {
         return UsEstimatedValue.dailyLimit(state.getInt(UsEstimatedValue.LIMIT,
                 state.getBoolean(UsEstimatedValue.NOTIFY, false) ? 1 : 0));
+    }
+
+    static void publishEstimated(Context context, SharedPreferences state, JSONObject snapshot, LocalDate day,
+                                 boolean latestSession, java.util.function.BooleanSupplier stopped)
+            throws IOException, JSONException {
+        UsDailyWorker.writeSnapshot(new AtomicFile(new File(context.getNoBackupFilesDir(), UsEstimatedValue.SNAPSHOT)), snapshot);
+        if (latestSession && !stopped.getAsBoolean()) notifyEstimated(context, state, snapshot, day, stopped);
     }
 
     static void notifyEstimated(Context context, SharedPreferences state, JSONObject snapshot, LocalDate day,

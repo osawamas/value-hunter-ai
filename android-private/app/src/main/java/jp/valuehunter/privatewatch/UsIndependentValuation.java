@@ -277,7 +277,52 @@ final class UsIndependentValuation {
                     && above(metrics, "price_sales", 5) && above(metrics, "operating_cash_flow", 35)
                     && !sales.optBoolean("preferred") && cash != null && !cash.optBoolean("preferred"))
                 decision = new Decision("sales_cash_premium", false, 62);
+            if (recentLoss && quality && directHigh.isEmpty() && cash != null && sales != null
+                    && usable(cash, day, split) && usable(sales, day, split)
+                    && !cash.optBoolean("preferred") && !sales.optBoolean("preferred")
+                    && !cash.optString("accession").isEmpty()
+                    && cash.optString("accession").equals(sales.optString("accession"))
+                    && cash.optString("end").equals(sales.optString("end"))) {
+                var recovery = recoveryRoute(evidence.optJSONObject("eps"), sales, cash, price, day, split);
+                if (recovery != null) {
+                    detail.put("verified_recovery", recovery);
+                    if (decision == null) decision = new Decision(recovery, true, 66);
+                }
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        static String recoveryRoute(JSONObject eps, JSONObject sales, JSONObject cash, BigDecimal price,
+                                    LocalDate day, LocalDate split) {
+            if (!cash.optBoolean("sound_balance") || !sales.has("profit") || !cash.has("prior_fcf")
+                    || !cash.has("prior")) return null;
+            var currentLoss = number(sales, "profit");
+            var priorProfit = number(sales, "prior_profit");
+            var revenue = number(sales, "value");
+            var priorRevenue = number(sales, "prior");
+            var fcf = number(cash, "fcf");
+            var priorFcf = number(cash, "prior_fcf");
+            var cap = price.multiply(number(cash, "shares"));
+            if (cap.signum() <= 0 || currentLoss.signum() >= 0 || revenue.signum() <= 0
+                    || priorRevenue.signum() <= 0 || revenue.compareTo(priorRevenue) < 0
+                    || fcf.signum() <= 0 || fcf.compareTo(priorFcf) <= 0
+                    || number(cash, "value").compareTo(number(cash, "prior")) <= 0) return null;
+            if (priorProfit.signum() < 0 && priorFcf.signum() > 0
+                    && currentLoss.compareTo(priorProfit.multiply(new BigDecimal("0.70"))) >= 0
+                    && currentLoss.multiply(priorRevenue).compareTo(priorProfit.multiply(revenue)) > 0
+                    && fcf.multiply(BigDecimal.valueOf(8)).compareTo(cap) >= 0) return "narrowing_loss_fcf";
+            var series = eps == null ? null : eps.optJSONArray("series");
+            if (series == null || series.length() < 3 || !usable(eps, day, split)
+                    || !eps.optString("accession").equals(sales.optString("accession"))
+                    || !eps.optString("end").equals(sales.optString("end")) || priorProfit.signum() <= 0
+                    || !cash.has("prior_fcf") || priorFcf.signum() <= 0
+                    || fcf.multiply(BigDecimal.valueOf(10)).compareTo(cap) < 0) return null;
+            var values = new ArrayList<BigDecimal>();
+            for (int i = 0; i < series.length(); i++) values.add(decimal(series.optString(i)));
+            values.sort(BigDecimal::compareTo);
+            var median = values.get(values.size() / 2);
+            return median.signum() > 0 && median.multiply(BigDecimal.valueOf(6)).compareTo(price) >= 0
+                    ? "normalized_earnings_recovery" : null;
         }
 
         static boolean lossCashDiscount(JSONObject metrics) throws JSONException {

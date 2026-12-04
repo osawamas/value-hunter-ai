@@ -105,10 +105,15 @@ final class UsFinancialFacts {
                 if (route[0].equals("cash_flow")) {
                     var prior = precedingAnnual(series, current, current.end);
                     if (prior != null) item.put("prior", prior.value.toPlainString());
-                    var capex = one(facts(gaap, "PaymentsToAcquirePropertyPlantAndEquipment", "USD", day, false)
-                            .stream().filter(f -> samePeriod(f, current)).collect(Collectors.toList()));
+                    var capitalSpending = facts(gaap, "PaymentsToAcquirePropertyPlantAndEquipment", "USD", day, false);
+                    var capex = one(capitalSpending.stream().filter(f -> samePeriod(f, current)).collect(Collectors.toList()));
                     if (capex != null && capex.value.signum() >= 0)
                         item.put("fcf", current.value.subtract(capex.value).toPlainString());
+                    if (prior != null) {
+                        var priorCapex = one(capitalSpending.stream().filter(f -> samePeriod(f, prior)).collect(Collectors.toList()));
+                        if (priorCapex != null && priorCapex.value.signum() >= 0)
+                            item.put("prior_fcf", prior.value.subtract(priorCapex.value).toPlainString());
+                    }
                 }
                 result.put(route[0], item);
                 break;

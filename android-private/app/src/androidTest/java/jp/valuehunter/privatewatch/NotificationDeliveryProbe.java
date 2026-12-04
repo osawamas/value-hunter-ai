@@ -176,24 +176,27 @@ final class NotificationDeliveryProbe {
         var rows = new org.json.JSONArray();
         for (String symbol : java.util.List.of("SAMPLEA", "SAMPLEB", "SAMPLEC", "SAMPLED")) {
             var assessment = new org.json.JSONObject().put("metrics", new org.json.JSONObject()
-                    .put("book_value", new org.json.JSONObject().put("direction", "cheap").put("multiple", .45)));
-            var recovery = new MarketActivityAssessment.Assessment(MarketActivityAssessment.Status.EXPLORATION, 72, 44, true);
+                    .put("book_value", new org.json.JSONObject().put("direction", "cheap").put("multiple", .29)));
             rows.put(UsEstimatedValue.candidate(symbol, java.math.BigDecimal.ONE, java.math.BigDecimal.valueOf(150),
-                    day, assessment, recovery, MarketActivityAssessment.Activity.EMPTY, false));
+                    day, assessment, null, MarketActivityAssessment.Activity.EMPTY, false));
         }
         var snapshot = new org.json.JSONObject().put("candidates", rows);
-        UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day, () -> false);
+        UsSecFinanceWorker.publishEstimated(context, prefs, snapshot, day, true, () -> false);
         require(NotificationHistory.recent(history, System.currentTimeMillis()).isEmpty(), "Default setting posted an alert");
+        var file = new android.util.AtomicFile(new File(context.getNoBackupFilesDir(), UsEstimatedValue.SNAPSHOT));
+        var saved = new org.json.JSONObject(new String(file.readFully(), java.nio.charset.StandardCharsets.UTF_8));
+        require(saved.getJSONArray("candidates").length() == 4, "Estimated candidates were not persisted");
         require(prefs.edit().putInt(UsEstimatedValue.LIMIT, 3).commit(), "Cannot set estimated limit");
-        UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day, () -> false);
+        UsSecFinanceWorker.publishEstimated(context, prefs, snapshot, day, true, () -> false);
         require(NotificationHistory.recent(history, System.currentTimeMillis()).size() == 3, "Expected three saved estimated alerts");
         require(prefs.edit().putInt(UsEstimatedValue.LIMIT, -1).commit(), "Cannot enable all eligible");
         UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day, () -> true);
         require(NotificationHistory.recent(history, System.currentTimeMillis()).size() == 3, "Paused worker posted an alert");
-        UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day, () -> false);
+        UsSecFinanceWorker.publishEstimated(context, prefs, snapshot, day, true, () -> false);
         UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day.plusDays(1), () -> false);
         var entries = NotificationHistory.recent(history, System.currentTimeMillis());
-        require(entries.size() == 4 && entries.stream().allMatch(item -> item.title().startsWith("推定割安")),
+        require(entries.size() == 4 && entries.stream().allMatch(item -> item.title().startsWith("推定割安")
+                && item.detail().contains("単独指標による参考通知")),
                 "Estimated duplicates or mislabelled history");
         return "US_ESTIMATED_DELIVERY_AND_LIMIT_OK";
     }

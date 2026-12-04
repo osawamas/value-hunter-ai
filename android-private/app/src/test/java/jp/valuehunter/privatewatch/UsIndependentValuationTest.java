@@ -101,6 +101,25 @@ public class UsIndependentValuationTest {
         assertFalse(UsIndependentValuation.Stage.lossCashDiscount(metrics));
     }
 
+    @Test public void turnaroundRequiresVerifiedFreeCashFlowImprovement() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var sales = new JSONObject().put("profit", "-5").put("prior_profit", "-10")
+                .put("value", "1000").put("prior", "950");
+        var cash = new JSONObject().put("value", "80").put("prior", "65")
+                .put("fcf", "70").put("prior_fcf", "55").put("shares", "100").put("sound_balance", true);
+        assertEquals("narrowing_loss_fcf", UsIndependentValuation.Stage.recoveryRoute(
+                null, sales, cash, BigDecimal.valueOf(4), day, null));
+        cash.remove("prior_fcf");
+        assertNull(UsIndependentValuation.Stage.recoveryRoute(null, sales, cash, BigDecimal.valueOf(4), day, null));
+        cash.put("prior_fcf", "65");
+        sales.put("prior_profit", "20").put("accession", "filing").put("end", "2026-09-30");
+        var eps = new JSONObject().put("series", new JSONArray(java.util.List.of("-1", "2", "3")))
+                .put("accession", "filing").put("end", "2026-09-30").put("filed", "2026-11-01");
+        assertEquals("normalized_earnings_recovery", UsIndependentValuation.Stage.recoveryRoute(
+                eps, sales, cash, BigDecimal.valueOf(4), day, null));
+        assertNull(UsIndependentValuation.Stage.recoveryRoute(eps, sales, cash, BigDecimal.valueOf(4), day, day.minusDays(1)));
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {
