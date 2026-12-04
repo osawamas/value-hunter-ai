@@ -551,10 +551,10 @@ public final class UsLiveCoverage {
                 var concept = original.optJSONObject(tag);
                 var primaryRows = concept == null ? null : concept.getJSONObject("units").optJSONArray(unit);
                 if (primaryRows != null) for (int index = 0; index < primaryRows.length(); index++)
-                    known.add(primaryRows.getJSONObject(index).optString("end"));
+                    known.add(filingPeriodKey(primaryRows.getJSONObject(index)));
                 for (int index = 0; index < rows.length(); index++) {
                     var row = rows.getJSONObject(index);
-                    if (!accessions.contains(row.getString("accn")) || known.contains(row.getString("end"))) continue;
+                    if (!accessions.contains(row.getString("accn")) || !known.add(filingPeriodKey(row))) continue;
                     if (merged == null) merged = new JSONObject(primary.toString());
                     var namespace = merged.getJSONObject("facts").getJSONObject("us-gaap");
                     if (!namespace.has(tag)) namespace.put(tag, new JSONObject().put("units", new JSONObject()));
@@ -566,6 +566,10 @@ public final class UsLiveCoverage {
             }
         }
         return merged;
+    }
+
+    private static String filingPeriodKey(JSONObject row) {
+        return row.optString("accn") + "/" + row.optString("end");
     }
 
     private static java.util.zip.ZipFile companyFactsArchive(JSONObject report) {
