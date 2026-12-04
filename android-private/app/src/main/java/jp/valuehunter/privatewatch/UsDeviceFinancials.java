@@ -19,6 +19,8 @@ final class UsDeviceFinancials {
     // Bounded whole-market history now includes short-window shock metadata.
     static final int HISTORY_MAX_BYTES = 4_194_304;
     static final String SEC_DIRECTORY = "https://www.sec.gov/files/company_tickers_exchange.json";
+    private enum ScreenHold { SPLIT, PARTIAL, INSUFFICIENT, BOTH, PROFIT, EQUITY, OTHER }
+
     private static final BigDecimal BUDGET = new BigDecimal("100000");
 
     private record Registration(int cik, String exchange) {}
@@ -283,7 +285,8 @@ final class UsDeviceFinancials {
         var observedSymbols = new HashSet<String>();
         var splitHolds = new JSONArray();
         var meter = new JSONObject();
-        int missingClose = 0, splitHoldCount = 0, unusableFinancials = 0;
+        var pending = new java.util.LinkedHashMap<String, ScreenHold>();
+        int missingClose = 0, splitHoldCount = 0;
         int outsideBudget = 0, outsideValuation = 0, referenceCount = 0, priorityCount = 0;
         int affordable100 = 0, singleShare = 0;
         int partialInsufficient = 0, partialWithinBudget = 0;
@@ -327,7 +330,10 @@ final class UsDeviceFinancials {
             var close = prices.get(symbol);
             if (close == null) { missingClose++; continue; }
             if (row.optBoolean("market_only")) {
-                if (row.optBoolean("independent_only")) continue;
+                if (row.optBoolean("independent_only")) {
+                    pending.put(symbol, ScreenHold.INSUFFICIENT);
+                    continue;
+                }
                 var path = marketPrices.get(symbol);
                 var comparisons = MarketActivityAssessment.comparables(marketPrices, marketSectors, symbol, marketSectors.get(symbol));
                 var issuerActivity = UsDisclosureEvidence.activity(row, day);
@@ -347,7 +353,10 @@ final class UsDeviceFinancials {
                     ParallelValuation.activity(inputs, issuerActivity);
                     fusion.record(symbol, inputs, adverse);
                     marketScore = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.HYBRID).score();
-                    if (marketScore == null) continue;
+                    if (marketScore == null) {
+                        pending.put(symbol, ScreenHold.INSUFFICIENT);
+                        continue;
+                    }
                 }
                 int level = marketScore.level(ValueAlertMeter.DEFAULT);
                 int cik = row.getInt("cik");
@@ -380,8 +389,7 @@ final class UsDeviceFinancials {
             }
             var split = splits.get(symbol);
             if (split != null && !split.isBefore(LocalDate.parse(row.getString("share_date")))) {
-                splitHolds.put(symbol);
-                splitHoldCount++;
+                pending.put(symbol, ScreenHold.SPLIT);
                 continue;
             }
             boolean partial = row.optBoolean("partial_value");
@@ -542,15 +550,16 @@ final class UsDeviceFinancials {
                 }
                 var yen=close.multiply(rate);
                 int quantity=yen.movePointRight(2).compareTo(BUDGET)<=0?100:yen.compareTo(BUDGET)<=0?1:0;
-                if(quantity==100) affordable100++; else if(quantity==1) singleShare++;
                 if (score.confirmed() < 2 && simple != null && !fusionAdverse) {
                     score = simple;
                     simpleAdded++;
                 }
                 if (score.confirmed() < 2) {
-                    partialInsufficient++;
+                    pending.put(symbol, ScreenHold.PARTIAL);
                     continue;
                 }
+                if (quantity == 100) affordable100++;
+                else if (quantity == 1) singleShare++;
                 partialAssessed++;
                 if (peerScore != null && recovery == null && operatingRecovery == null) {
                     if (peerScore.cycleOnly()) cycleAssessed++;
@@ -579,11 +588,10 @@ final class UsDeviceFinancials {
             var equity = new BigDecimal(row.getString("equity"));
             var level = ValueCandidateScreen.assess(cap, profit, equity);
             if (level == ValueCandidateScreen.Level.HELD) {
-                unusableFinancials++;
-                if (profit.signum() <= 0 && equity.signum() <= 0) nonPositiveBoth++;
-                else if (profit.signum() <= 0) nonPositiveProfit++;
-                else if (equity.signum() <= 0) nonPositiveEquity++;
-                else otherFinancialHold++;
+                if (profit.signum() <= 0 && equity.signum() <= 0) pending.put(symbol, ScreenHold.BOTH);
+                else if (profit.signum() <= 0) pending.put(symbol, ScreenHold.PROFIT);
+                else if (equity.signum() <= 0) pending.put(symbol, ScreenHold.EQUITY);
+                else pending.put(symbol, ScreenHold.OTHER);
                 continue;
             }
             strictAssessed++;
@@ -657,6 +665,7 @@ final class UsDeviceFinancials {
                 if (assessment.assessed()) provisional.put(symbol, assessment.detail());
                 continue;
             }
+            pending.remove(symbol);
             var yen = close.multiply(rate);
             int quantity = yen.movePointRight(2).compareTo(BUDGET) <= 0 ? 100 : yen.compareTo(BUDGET) <= 0 ? 1 : 0;
             partialAssessed++;
@@ -676,6 +685,26 @@ final class UsDeviceFinancials {
             meter.put(UsReferenceAlerts.meterKey(exchange, cik, symbol),
                     new JSONArray().put(score.points()).put(score.ceiling()).put(score.confirmed()).put(quantity));
         }
+        for (var entry : pending.entrySet()) {
+            switch (entry.getValue()) {
+                case SPLIT -> {
+                    splitHolds.put(entry.getKey());
+                    splitHoldCount++;
+                }
+                case PARTIAL -> {
+                    partialInsufficient++;
+                    var yen = prices.get(entry.getKey()).multiply(rate);
+                    if (yen.movePointRight(2).compareTo(BUDGET) <= 0) affordable100++;
+                    else if (yen.compareTo(BUDGET) <= 0) singleShare++;
+                }
+                case INSUFFICIENT -> partialInsufficient++;
+                case BOTH -> nonPositiveBoth++;
+                case PROFIT -> nonPositiveProfit++;
+                case EQUITY -> nonPositiveEquity++;
+                case OTHER -> otherFinancialHold++;
+            }
+        }
+        int unusableFinancials = nonPositiveBoth + nonPositiveProfit + nonPositiveEquity + otherFinancialHold;
         int shockAssessable = 0, shockCandidates = 0, shockAlreadyAssessed = 0;
         var shockSymbols = new JSONArray();
         var discoveryCounts = new java.util.TreeMap<String, Integer>();

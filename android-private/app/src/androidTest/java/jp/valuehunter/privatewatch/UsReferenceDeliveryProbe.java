@@ -146,6 +146,19 @@ final class UsReferenceDeliveryProbe {
         var after = meterLedger(SECOND, hash, 9);
         UsDailyWorker.applyFinancialScreen(context, state, before, FIRST, PROVIDER, hash, () -> false);
         expectQuiet(notifications);
+        if (!state.edit().putInt(UsEstimatedValue.LIMIT, 1).commit())
+            throw new AssertionError("Could not enable estimated promotion fixture");
+        var assessment = new JSONObject().put("metrics", new JSONObject().put("book_value",
+                new JSONObject().put("direction", "cheap").put("multiple", .29)));
+        var estimated = UsEstimatedValue.candidate("METER", java.math.BigDecimal.valueOf(9),
+                java.math.BigDecimal.valueOf(65), SECOND, assessment, null, MarketActivityAssessment.Activity.EMPTY, false);
+        UsSecFinanceWorker.notifyEstimated(context, state,
+                new JSONObject().put("candidates", new JSONArray().put(estimated)), SECOND, () -> false);
+        if (NotificationHistory.recent(NotificationHistory.file(context), System.currentTimeMillis()).stream()
+                .noneMatch(row -> row.title().equals("推定割安 · METER")))
+            throw new AssertionError("Estimated alert did not reach history before formal promotion");
+        notifications.cancelAll();
+        expectQuiet(notifications);
         boolean done = UsDailyWorker.applyFinancialScreen(context, state, after, SECOND, PROVIDER, hash,
                 () -> false, (app, id, title, detail) -> false);
         if (done || !UsDailyWorker.hasPendingFinancialAlert(state)) {

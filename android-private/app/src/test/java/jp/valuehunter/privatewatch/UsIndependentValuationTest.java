@@ -38,6 +38,19 @@ public class UsIndependentValuationTest {
         var assessed = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64), rows, prices, fx, Map.of())
                 .getJSONObject("reference_screen").getJSONObject("diagnostics");
         assertEquals(1, assessed.getInt("total_assessed"));
+        var heldThenPromoted = new JSONObject(row.toString()).put("market_only", false)
+                .put("share_date", "2026-09-30").put("shares", "100").put("profit", "-20").put("equity", "200");
+        var unassessed = new JSONObject().put("symbol", "WAIT").put("exchange", "NYSE").put("cik", 2)
+                .put("market_only", true).put("independent_only", true);
+        var mixedRows = new JSONArray().put(heldThenPromoted).put(unassessed);
+        var mixedPrices = Map.of("TEST", BigDecimal.valueOf(4), "WAIT", BigDecimal.TEN);
+        var mixed = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64), mixedRows,
+                mixedPrices, fx, Map.of()).getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(2, mixed.getInt("financial_records"));
+        assertEquals(1, mixed.getInt("partial_within_budget"));
+        assertEquals(1, mixed.getInt("partial_insufficient"));
+        assertEquals(0, mixed.getInt("unusable_financials"));
+        assertEquals(0, mixed.getInt("non_positive_profit_only"));
         assertEquals(1, assessed.getJSONObject("us_independent_valuation").getJSONObject("formal_added").getInt("free_cash_flow"));
         var splitHeld = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64), rows, prices, fx,
                 Map.of("TEST", day.minusDays(1))).getJSONObject("reference_screen").getJSONObject("diagnostics");
