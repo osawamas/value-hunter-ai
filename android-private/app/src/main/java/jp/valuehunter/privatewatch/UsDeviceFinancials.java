@@ -457,6 +457,12 @@ final class UsDeviceFinancials {
             if (!partial && !needsAlternative) {
                 ParallelValuation.market(explorationInputs, marketPrice, MarketActivityAssessment.comparables(
                         marketPrices, marketSectors, symbol, marketSectors.get(symbol)));
+                var earnings = meterEps(row);
+                if (earnings.size() >= 2 && earnings.get(0).signum() > 0 && earnings.get(1).signum() > 0
+                        && close.compareTo(earnings.get(0).multiply(BigDecimal.TEN)) <= 0) {
+                    explorationInputs.add(new ParallelValuation.Evidence(
+                            ParallelValuation.Origin.FINANCIAL_STATEMENTS, 73, 83, true));
+                }
                 try {
                     var end = LocalDate.parse(row.optString("equity_date"));
                     if (end.isBefore(day) && !end.isBefore(day.minusDays(150))) {

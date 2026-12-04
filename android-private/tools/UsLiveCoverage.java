@@ -65,7 +65,12 @@ public final class UsLiveCoverage {
         if (!day.equals(nasdaq.date()) || !UsDailyCloses.tradingDay(day)
                 || !UsMarketCoverage.sessionSnapshot(nyse.timestamp())
                 || !UsMarketCoverage.sessionSnapshot(nasdaq.timestamp())) {
-            report.put("status", "dated_listing_pair_unverified");
+            var reasons = new JSONArray();
+            if (!day.equals(nasdaq.date())) reasons.put("listing_dates_disagree");
+            if (!UsDailyCloses.tradingDay(day)) reasons.put("not_a_trading_session");
+            if (!UsMarketCoverage.sessionSnapshot(nyse.timestamp())) reasons.put("nyse_outside_session_window");
+            if (!UsMarketCoverage.sessionSnapshot(nasdaq.timestamp())) reasons.put("nasdaq_outside_session_window");
+            report.put("status", "dated_listing_pair_unverified").put("listing_rejection_reasons", reasons);
             return;
         }
         var scope = new TreeSet<>(nyse.symbols());
@@ -172,6 +177,8 @@ public final class UsLiveCoverage {
         boolean identityRetryStopped = false;
         var retriedIssuers = new java.util.HashSet<Integer>();
         var identityOutcomes = new JSONObject();
+        var fsds = readFsds(directory, report);
+        int fsdsImproved = 0;
         var factsByIssuer = new java.util.HashMap<Integer, JSONObject>();
         var originals = new DisclosureBudget(contact);
         try (var archive = companyFactsArchive(report); var submissions = submissionsArchive(report)) {
@@ -268,6 +275,19 @@ public final class UsLiveCoverage {
                 UsDeviceFinancials.FetchAssessment result;
                 try {
                     result = UsDeviceFinancials.assessFetch(target, payload, day);
+                    if (result.row() == null || result.row().optBoolean("partial_value")) {
+                        var supplement = fsds.optJSONObject(Integer.toString(cik));
+                        var merged = supplement == null ? null : supplementBalance(payload, supplement);
+                        if (merged != null) {
+                            var alternate = UsDeviceFinancials.assessFetch(target, merged, day);
+                            if (alternate.row() != null && (result.row() == null
+                                    || !alternate.row().optBoolean("partial_value"))) {
+                                result = alternate;
+                                result.row().put("financial_supplement", "sec_fsds");
+                                fsdsImproved++;
+                            }
+                        }
+                    }
                 } catch (JSONException malformedIssuer) {
                     result = new UsDeviceFinancials.FetchAssessment(null, "sec_unusable_financial_row");
                 }
@@ -294,6 +314,7 @@ public final class UsLiveCoverage {
         }
         originals.resolve(day, deadline, rows);
         var hash = UsReferenceAlerts.sha256(closes.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        report.put("fsds_improved_financial_rows", fsdsImproved);
         report.put("stage", "valuation_join").put("sec_evidence_rows", rows.length())
                 .put("sec_identity_retries", identityRetries).put("sec_identity_recovered", identityRecovered)
                 .put("sec_identity_retry_outcomes", identityOutcomes);
@@ -467,6 +488,60 @@ public final class UsLiveCoverage {
                 Thread.sleep(350);
             }
         }
+    }
+
+    private static JSONObject readFsds(Path directory, JSONObject report) throws JSONException {
+        var source = directory.resolve("sec-fsds-balance.json");
+        try {
+            if (Files.isRegularFile(source) && Files.size(source) <= 12_000_000) {
+                var result = new JSONObject(Files.readString(source));
+                report.put("fsds_indexed_issuers", result.length());
+                return result;
+            }
+        } catch (IOException | JSONException unavailable) {
+            report.put("fsds_status", "unreadable");
+            return new JSONObject();
+        }
+        report.put("fsds_status", "unavailable");
+        return new JSONObject();
+    }
+
+    private static JSONObject supplementBalance(JSONObject primary, JSONObject supplement) throws JSONException {
+        var original = primary.getJSONObject("facts").optJSONObject("us-gaap");
+        if (original == null) return null;
+        var accessions = new java.util.HashSet<String>();
+        for (String tag : original.keySet()) {
+            var units = original.getJSONObject(tag).getJSONObject("units");
+            for (String unit : units.keySet()) {
+                var values = units.getJSONArray(unit);
+                for (int index = 0; index < values.length(); index++)
+                    accessions.add(values.getJSONObject(index).optString("accn"));
+            }
+        }
+        JSONObject merged = null;
+        for (String tag : supplement.keySet()) {
+            var units = supplement.getJSONObject(tag);
+            for (String unit : units.keySet()) {
+                var rows = units.getJSONArray(unit);
+                var known = new java.util.HashSet<String>();
+                var concept = original.optJSONObject(tag);
+                var primaryRows = concept == null ? null : concept.getJSONObject("units").optJSONArray(unit);
+                if (primaryRows != null) for (int index = 0; index < primaryRows.length(); index++)
+                    known.add(primaryRows.getJSONObject(index).optString("end"));
+                for (int index = 0; index < rows.length(); index++) {
+                    var row = rows.getJSONObject(index);
+                    if (!accessions.contains(row.getString("accn")) || known.contains(row.getString("end"))) continue;
+                    if (merged == null) merged = new JSONObject(primary.toString());
+                    var namespace = merged.getJSONObject("facts").getJSONObject("us-gaap");
+                    if (!namespace.has(tag)) namespace.put(tag, new JSONObject().put("units", new JSONObject()));
+                    var target = namespace.getJSONObject(tag).getJSONObject("units");
+                    if (!target.has(unit)) target.put(unit, new JSONArray());
+                    target.getJSONArray(unit).put(new JSONObject(row.toString())
+                            .put("val", new java.math.BigDecimal(row.getString("val"))));
+                }
+            }
+        }
+        return merged;
     }
 
     private static java.util.zip.ZipFile companyFactsArchive(JSONObject report) {
