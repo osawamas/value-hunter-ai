@@ -7,7 +7,19 @@ mkdir -p brand-ui-artifacts
 activity="$app/jp.valuehunter.privatewatch.SplashActivity"
 old_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')
 old_rotation=$(adb shell settings get system user_rotation | tr -d '\r')
+set_rotation() {
+    local rotation=$1
+    if (( PROBE_API >= 35 )); then
+        adb shell wm user-rotation lock "$rotation"
+    else
+        adb shell settings put system user_rotation "$rotation"
+    fi
+}
 restore_rotation() {
+    if (( PROBE_API >= 35 )); then
+        adb shell wm fixed-to-user-rotation default >/dev/null || true
+        adb shell wm user-rotation free >/dev/null || true
+    fi
     for key in user_rotation accelerometer_rotation; do
         local value=$old_rotation
         [[ "$key" != accelerometer_rotation ]] || value=$old_auto
@@ -20,6 +32,9 @@ restore_rotation() {
 }
 trap restore_rotation EXIT
 adb shell settings put system accelerometer_rotation 0
+if (( PROBE_API >= 35 )); then
+    adb shell wm fixed-to-user-rotation enabled
+fi
 
 wait_for_phase() {
     local phase=$1
@@ -43,7 +58,7 @@ wait_for_phase() {
 capture_opening() {
     local orientation=$1 rotation=$2
     adb shell am force-stop "$app"
-    adb shell settings put system user_rotation "$rotation"
+    set_rotation "$rotation"
     sleep 1
     adb logcat -c
     adb shell am start -W -n "$activity"
@@ -61,7 +76,7 @@ capture_opening() {
 
 capture_opening portrait 0
 capture_opening landscape 1
-adb shell settings put system user_rotation 0
+set_rotation 0
 # Wait for the actual home screen, including the first-run communication choice.
 home_ready=false
 for attempt in {1..15}; do
@@ -99,6 +114,9 @@ if [[ "$home_ready" != true ]]; then
     exit 1
 fi
 adb exec-out screencap -p > "brand-ui-artifacts/home-${PROBE_API}.png"
+set_rotation 1
+sleep 2
+adb exec-out screencap -p > "brand-ui-artifacts/home-landscape-${PROBE_API}.png"
 # ImageView test and bundle hashes run separately in the notification emulator suite.
 python3 - <<'PY'
 import struct,pathlib
