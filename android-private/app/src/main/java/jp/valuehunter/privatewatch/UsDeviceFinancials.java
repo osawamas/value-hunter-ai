@@ -710,7 +710,8 @@ final class UsDeviceFinancials {
             }
         }
         int unusableFinancials = nonPositiveBoth + nonPositiveProfit + nonPositiveEquity + otherFinancialHold;
-        int shockAssessable = 0, shockCandidates = 0, shockAlreadyAssessed = 0;
+        var shockMonitored = new HashSet<String>();
+        int shockCandidates = 0, shockAlreadyAssessed = 0;
         var shockSymbols = new JSONArray();
         var discoveryCounts = new java.util.TreeMap<String, Integer>();
         var discoveryDetails = new JSONObject();
@@ -719,7 +720,7 @@ final class UsDeviceFinancials {
         for (var symbol : new java.util.TreeSet<>(prices.keySet())) {
             var shock = verifiedPriceShock(day, symbol, prices.get(symbol), history);
             if (shock == null) continue;
-            shockAssessable++;
+            shockMonitored.add(symbol);
             if (!shock.optBoolean("shock")) continue;
             shockCandidates++;
             if (observedSymbols.contains(symbol)) shockAlreadyAssessed++;
@@ -773,7 +774,14 @@ final class UsDeviceFinancials {
             reviewRoutes.merge(item.getString("route"), 1, Integer::sum);
             if (item.optBoolean("alert")) alertEligible++;
         }
+        var evaluationIncludingSimple = new HashSet<>(primaryEvaluated);
+        evaluationIncludingSimple.addAll(shockMonitored);
         var diagnostics = new JSONObject()
+                .put("strict_financial_assessed", strictAssessed)
+                .put("formal_flexible_assessed", partialAssessed)
+                .put("evaluation_including_simple", evaluationIncludingSimple.size())
+                .put("simple_or_provisional_only", evaluationIncludingSimple.size() - observedSymbols.size())
+                .put("simple_shock_monitoring_additional", evaluationIncludingSimple.size() - primaryEvaluated.size())
                 .put("estimated_candidates", review.size()).put("estimated_routes", new JSONObject(reviewRoutes))
                 .put("estimated_alert_eligible", alertEligible)
                 .put("estimated_alert_eligibility", new JSONObject(eligibility))
@@ -796,7 +804,7 @@ final class UsDeviceFinancials {
                 .put("us_alternative_operating_inputs", sectorCandidates)
                 .put("us_operating_peer_added", peerAssessed)
                 .put("us_market_paths_verified", marketPrices.size())
-                .put("us_price_shock_assessable", shockAssessable)
+                .put("us_price_shock_assessable", shockMonitored.size())
                 .put("us_price_shock_candidates", shockCandidates)
                 .put("us_price_shock_already_assessed", shockAlreadyAssessed)
                 .put("us_price_shock_symbols", shockSymbols)
@@ -991,7 +999,9 @@ final class UsDeviceFinancials {
         diagnostics.remove("primary_evaluated");
         int primaryCount = 0;
         for (int i = 0; i < primary.length(); i++) if (scope.contains(primary.getString(i))) primaryCount++;
-        return diagnostics.put("primary_assessed", primaryCount)
+        return diagnostics.put("evaluation_including_simple_percent",
+                        100.0 * diagnostics.getInt("evaluation_including_simple") / scope.size())
+                .put("primary_assessed", primaryCount)
                 .put("primary_assessed_percent", 100.0 * primaryCount / scope.size())
                 .put("primary_other_assessed", primaryCount - assessed.size() - diagnostics.getInt("estimated_candidates"))
                 .put("primary_unassessed", scope.size() - primaryCount)

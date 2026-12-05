@@ -21,6 +21,18 @@ public class JpxAutomaticFinanceTest {
     private static final LocalDate RELEASED = LocalDate.of(2026, 5, 11);
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
 
+    @Test public void simpleMonitoringRequiresAfternoonClosesAndVerifiedRights() {
+        var full = new JpxCloseTable.Sessions(null, BigDecimal.TEN);
+        var morningOnly = new JpxCloseTable.Sessions(BigDecimal.TEN, null);
+        var before = new JpxDailyCheck.Report(DAY.minusDays(1), "",
+                Map.of("1301", full, "1302", full, "1303", full, "1304", full), Set.of());
+        var after = new JpxDailyCheck.Report(DAY, "",
+                Map.of("1301", full, "1302", morningOnly, "1303", full, "1304", full), Set.of("1304"));
+        var comparison = new JpxDailyCheck.Comparison(after, before);
+        assertEquals(Set.of(), JpxWatchWorker.verifiedPriceMonitoring(comparison, null));
+        assertEquals(Set.of("1301"), JpxWatchWorker.verifiedPriceMonitoring(comparison, Set.of("1303")));
+    }
+
     @Test public void operatingShareBasisHoldIsScheduledEvenWithoutAMatchedRatio() {
         var operations = new JpxAnnualSummary.OperatingFacts(BigDecimal.TEN, BigDecimal.valueOf(100),
                 BigDecimal.valueOf(100), BigDecimal.valueOf(70), BigDecimal.ONE,

@@ -9,6 +9,22 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class UsDeviceFinancialBreakdownTest {
+    @Test public void verifiedNonShockWidensMonitoringWithoutCreatingAFormalScore() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var history = new JSONObject().put("date", day.toString()).put("benchmark", "IWV")
+                .put("price_shocks", new JSONObject().put("QUIET", new JSONObject().put("close", "10")
+                        .put("sessions", 6).put("one_day", "-0.01").put("five_day", "-0.02").put("shock", false)));
+        var prices = Map.of("QUIET", BigDecimal.TEN, "UNVERIFIED", BigDecimal.TEN);
+        var checkpoint = new JSONObject().put("coverage_listing_date", day.toString())
+                .put("coverage_symbols", new JSONArray().put("QUIET").put("UNVERIFIED")).put("results", new JSONArray());
+        var result = UsDeviceFinancials.scopedAssessment(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                checkpoint, prices, new UsScreen.Fx(day, 150), Map.of(), history);
+        assertEquals(0, result.getInt("total_assessed"));
+        assertEquals(0, result.getInt("estimated_candidates"));
+        assertEquals(1, result.getInt("evaluation_including_simple"));
+        assertEquals(1, result.getInt("simple_shock_monitoring_additional"));
+    }
+
     @Test public void deepAssetDiscountAddsOnlyVerifiedFirstTierWithoutPriceHistory() throws Exception {
         var day = LocalDate.parse("2026-11-23");
         var row = financial("BOOK", 15, 100, -10, 1000).put("meter_cash", 100).put("meter_balance", 100)

@@ -281,7 +281,7 @@ public final class JpxWatchWorker extends Worker {
                     appendCandidates(partial, screen);
                     var preview = state.edit();
                     var meter = saveMeter(state, preview, comparison, screen, finance, evidence.rights(), JpxHistoryReference.load(getApplicationContext()));
-                    recordAssessment(comparison.latest(), screen, meter, finance);
+                    recordAssessment(comparison, screen, meter, finance, null);
                     MarketCoverage.JPX.track(state, preview, coverage(comparison.latest(), screen,
                             automaticFinance ? JpxAutomaticFinance.failedAcquisitions(context) : Set.of()), true);
                     if (automaticFinance && state.getBoolean(ValueAlertPreview.LIVE, true)
@@ -374,7 +374,7 @@ public final class JpxWatchWorker extends Worker {
                     MarketFreshness.JPX.verified(update, date, screen.assessed(), screen.candidates().size(), candidates);
                 }
                 var meter = saveMeter(state, update, comparison, screen, finance, evidence.rights(), JpxHistoryReference.load(getApplicationContext()));
-                recordAssessment(comparison.latest(), screen, meter, finance);
+                recordAssessment(comparison, screen, meter, finance, exclusions);
                 var pending = pendingAlerts(state);
                 queueAlerts(pending, date, added, budgetAdded, rapidAdded, alertGeneration, financialGeneration);
                 if (useMeter && notifyEnabled) {
@@ -411,11 +411,13 @@ public final class JpxWatchWorker extends Worker {
         }
     }
 
-    private void recordAssessment(JpxDailyCheck.Report report, JpxDailyCheck.Screening screen,
-                                  MeterPair meter, JpxAutomaticFinance.Batch finance) {
+    private void recordAssessment(JpxDailyCheck.Comparison comparison, JpxDailyCheck.Screening screen,
+                                  MeterPair meter, JpxAutomaticFinance.Batch finance, Set<String> exclusions) {
+        var report = comparison.latest();
         if (meter == null) return;
         try {
-            var assessment = assessmentCounts(report, screen, meter.rows())
+            var assessment = assessmentCounts(report, screen, meter.rows(),
+                    verifiedPriceMonitoring(comparison, exclusions), exclusions != null && comparison.previous() != null)
                     .put("trading_date", report.date().toString()).put("close_source", report.source())
                     .put("report_edition", report.edition())
                     .put("quote_snapshot_sha256", report.universe() == null ? JSONObject.NULL
@@ -487,9 +489,32 @@ public final class JpxWatchWorker extends Worker {
         }
     }
 
+    static Set<String> verifiedPriceMonitoring(JpxDailyCheck.Comparison comparison, Set<String> exclusions) {
+        var latest = comparison.latest();
+        var previous = comparison.previous();
+        if (exclusions == null || previous == null || !previous.date().isBefore(latest.date())) return Set.of();
+        var scope = latest.universe() == null ? latest.quotes().keySet() : latest.universe().codes();
+        return scope.stream().filter(code -> !exclusions.contains(code)
+                && hasAfternoonClose(latest, code) && hasAfternoonClose(previous, code))
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static boolean hasAfternoonClose(JpxDailyCheck.Report report, String code) {
+        var quote = report.quotes().get(code);
+        return quote != null && !report.ambiguous().contains(code) && quote.afternoon() != null
+                && quote.afternoon().signum() > 0;
+    }
+
     static JSONObject assessmentCounts(JpxDailyCheck.Report report, JpxDailyCheck.Screening screen,
                                        JSONObject meter) throws JSONException {
+        return assessmentCounts(report, screen, meter, Set.of(), false);
+    }
+
+    static JSONObject assessmentCounts(JpxDailyCheck.Report report, JpxDailyCheck.Screening screen,
+                                       JSONObject meter, Set<String> priceMonitoring, boolean priceMonitoringVerified)
+            throws JSONException {
         var scope = report.universe() == null ? report.quotes().keySet() : report.universe().codes();
+        int simpleOnly = 0;
         int closes = 0, strict = 0, budget = 0, budgetAssessed = 0, assessed = 0, flexible = 0;
         int[] tiers = new int[4];
         var holds = new java.util.HashMap<String, String>();
@@ -508,6 +533,7 @@ public final class JpxWatchWorker extends Worker {
             if (isStrict) strict++;
             if (hasScore) assessed++;
             if (hasScore && !isStrict) flexible++;
+            if (priceMonitoringVerified && !isStrict && !hasScore && priceMonitoring.contains(code)) simpleOnly++;
             int quantity = JpxDailyCheck.budgetQuantity(close);
             if (!isStrict && !hasScore) {
                 String hold = holds.getOrDefault(code, "");
@@ -529,6 +555,11 @@ public final class JpxWatchWorker extends Worker {
                 .put("listing_reference_date", universeVerified ? report.universe().asOf().toString() : JSONObject.NULL)
                 .put("scope", scope.size()).put("closes", closes).put("strict_assessed", strict)
                 .put("meter_assessed", assessed).put("flexible_added", flexible)
+                .put("strict_financial_assessed", strict).put("formal_flexible_assessed", flexible)
+                .put("simple_price_monitoring_only", priceMonitoringVerified ? simpleOnly : JSONObject.NULL)
+                .put("evaluation_including_simple", priceMonitoringVerified ? total + simpleOnly : JSONObject.NULL)
+                .put("evaluation_including_simple_percent", priceMonitoringVerified && universeVerified && !scope.isEmpty()
+                        ? 100.0 * (total + simpleOnly) / scope.size() : JSONObject.NULL)
                 .put("total_assessed", total).put("unassessed", scope.size() - total)
                 .put("unassessed_reasons", new JSONObject(reasons))
                 .put("full_scope_assessed_percent", universeVerified && !scope.isEmpty()
