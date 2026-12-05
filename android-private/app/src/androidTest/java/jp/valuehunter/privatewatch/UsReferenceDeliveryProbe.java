@@ -136,6 +136,51 @@ final class UsReferenceDeliveryProbe {
         }
     }
 
+    static String verifyCompositeTiers(Context context, NotificationManager notifications) throws Exception {
+        if (!MarketNetwork.setAllowed(context, true) || !MarketNetwork.setWifiOnly(context, false)
+                || !ScanWorker.prefs(context).edit().putBoolean(ScanWorker.NOTIFICATIONS_ENABLED, true).commit())
+            throw new AssertionError("Could not enable composite delivery fixture");
+        var state = context.getSharedPreferences("us-composite-delivery-probe", Context.MODE_PRIVATE);
+        if (!state.edit().clear().putBoolean(ValueAlertPreview.LIVE, true).commit())
+            throw new AssertionError("Could not prepare isolated composite delivery settings");
+        String hash = "a".repeat(64), key = "NYSE:12345:METER";
+        var baseline = meterLedger(FIRST, hash, 15);
+        baseline.getJSONObject("reference_screen").put("meter_rows", new JSONObject());
+        UsDailyWorker.applyFinancialScreen(context, state, baseline, FIRST, PROVIDER, hash, () -> false);
+        expectQuiet(notifications);
+
+        var close = java.math.BigDecimal.TEN;
+        var peers = java.util.Collections.nCopies(5, 1.0);
+        for (int level = 1; level <= 3; level++) {
+            var evidence = new java.util.ArrayList<ParallelValuation.Evidence>();
+            var path = new MarketActivityAssessment.Price(.86, level == 3 ? .2 : .4, .8,
+                    level == 3 ? 1.10 : 1.05, 1.15);
+            ParallelValuation.market(evidence, path, level == 1 ? java.util.List.of() : peers);
+            if (ParallelValuation.evaluate(evidence, false, ParallelValuation.Model.HYBRID).score() != null)
+                throw new AssertionError("Price history alone produced a formal tier");
+            ParallelValuation.book(evidence, close, java.math.BigDecimal.valueOf(level == 1 ? 11 : level == 2 ? 15 : 25), 89);
+            var score = ParallelValuation.evaluate(evidence, false, ParallelValuation.Model.HYBRID).score();
+            if (score == null || score.level(ValueAlertMeter.DEFAULT) != level)
+                throw new AssertionError("Combined evidence did not produce tier " + level);
+            var ledger = meterLedger(SECOND, hash, 10);
+            ledger.getJSONObject("reference_screen").put("meter_rows", new JSONObject()
+                    .put(key, ValueAlertPreview.encode(score, 100)));
+            if (!UsDailyWorker.applyFinancialScreen(context, state, ledger, SECOND, PROVIDER, hash, () -> false))
+                throw new AssertionError("Composite notification failed for tier " + level);
+            String label = ValueAlertMeter.LABELS.get(level);
+            verifySilentNotice(notifications, SECOND, "米国株 · " + label + " · 割安度の発掘・昇格 1銘柄",
+                    "METER · 100株 · " + label + " · " + score.points() + "点");
+            notifications.cancelAll();
+            if (!UsDailyWorker.applyFinancialScreen(context, state, ledger, SECOND, PROVIDER, hash, () -> false))
+                throw new AssertionError("Composite notification replay did not finish");
+            expectQuiet(notifications);
+        }
+        var history = NotificationHistory.recent(NotificationHistory.file(context), System.currentTimeMillis());
+        if (history.stream().filter(row -> row.title().contains("割安度の発掘・昇格")).count() != 3)
+            throw new AssertionError("Expected exactly three persisted composite notifications");
+        return "COMPOSITE_MONITORING=1 EVALUATED=1 FORMAL=1 ANDROID_DELIVERED=3 HISTORY=3";
+    }
+
     private static void verifyMeterDelivery(Context context, NotificationManager notifications) throws Exception {
         var state = context.getSharedPreferences("us-meter-delivery-probe", Context.MODE_PRIVATE);
         if (!state.edit().clear().putBoolean(ValueAlertPreview.LIVE, true).commit()) {

@@ -15,7 +15,7 @@ from jpx_valuation_probe import trading_date
 
 def classify(stocks, previous, latest, excluded):
     candidates = {}
-    comparable = 0
+    comparable = []
     for code in sorted(stocks):
         if code in excluded:
             continue
@@ -24,11 +24,11 @@ def classify(stocks, previous, latest, excluded):
         after = latest.get(code, (None, None))[1]
         if before is None or after is None or before <= 0 or after <= 0:
             continue
-        comparable += 1
+        comparable.append(code)
         change = after / before - 1
         if change <= Decimal("-0.08"):
             candidates[code] = {"close": str(after), "one_day": str(change)}
-    return {"scope": len(stocks), "assessable": comparable,
+    return {"scope": len(stocks), "assessable": len(comparable), "assessable_codes": comparable,
             "event_excluded": len(set(stocks) & set(excluded)),
             "candidates": len(candidates), "by_code": candidates}
 

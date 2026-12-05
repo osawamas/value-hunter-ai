@@ -40,6 +40,7 @@ final class NotificationDeliveryProbe {
         var power = context.getSystemService(PowerManager.class);
         var history = NotificationHistory.file(context);
         var prefs = ScanWorker.prefs(context);
+        if ("composite_tiers".equals(phase)) return UsReferenceDeliveryProbe.verifyCompositeTiers(context, manager);
         if ("splash_renderer".equals(phase)) return exerciseSplashRendererFailure(instrumentation);
         if ("estimated".equals(phase)) return estimatedDelivery(context, manager, history, prefs);
         if ("recovery".equals(phase)) return exerciseMarketRecovery(instrumentation);

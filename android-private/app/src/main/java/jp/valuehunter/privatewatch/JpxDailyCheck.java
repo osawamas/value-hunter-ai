@@ -309,8 +309,7 @@ final class JpxDailyCheck {
                 boolean basis = path != null && history.marketBasisVerified(code, day, close, rights, finance.updates());
                 var result = MarketActivityAssessment.assess(path, peers,
                         basis ? activity : MarketActivityAssessment.Activity.EMPTY, adverse);
-                if (result.status() != MarketActivityAssessment.Status.RELATIVE_VALUE
-                        && result.status() != MarketActivityAssessment.Status.NON_MATCH) {
+                if (result.status() != MarketActivityAssessment.Status.NON_MATCH) {
                     var inputs = new java.util.ArrayList<ParallelValuation.Evidence>();
                     if (basis) ParallelValuation.market(inputs, path, peers);
                     ParallelValuation.activity(inputs, activity);
@@ -322,7 +321,9 @@ final class JpxDailyCheck {
                     }
                     if (!apply) fusion.record(code, inputs, adverse);
                     var combined = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.HYBRID);
-                    if (combined.score() != null) {
+                    var relativeScore = new ValueAlertMeter.Score(result.points(), 1, 2);
+                    if (combined.score() != null && (result.status() != MarketActivityAssessment.Status.RELATIVE_VALUE
+                            || ParallelValuation.improvesPositiveTier(relativeScore, combined.score()))) {
                         fused++;
                         if (apply) rows.put(code, ValueAlertPreview.encode(combined.score(), budgetQuantity(close)));
                         if (!apply) details.put(code, new JSONObject().put("status", "PARALLEL_ASSESSED")

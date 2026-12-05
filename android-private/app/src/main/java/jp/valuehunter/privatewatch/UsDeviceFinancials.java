@@ -548,7 +548,7 @@ final class UsDeviceFinancials {
                     activityAdded++;
                     if (!relativeValue) activityNonMatch++;
                 }
-                if (score.confirmed() < 2) {
+                if (score.confirmed() < 2 || ParallelValuation.improvesPositiveTier(score, fusedResult.score())) {
                     fusion.record(symbol, inputsForFusion, fusionAdverse);
                     if (fusedResult.score() != null) {
                         score = fusedResult.score();
@@ -781,6 +781,7 @@ final class UsDeviceFinancials {
                 .put("formal_flexible_assessed", partialAssessed)
                 .put("evaluation_including_simple", evaluationIncludingSimple.size())
                 .put("simple_or_provisional_only", evaluationIncludingSimple.size() - observedSymbols.size())
+                .put("candidate_evaluated_including_formal", observedSymbols.size() + review.size())
                 .put("simple_shock_monitoring_additional", evaluationIncludingSimple.size() - primaryEvaluated.size())
                 .put("estimated_candidates", review.size()).put("estimated_routes", new JSONObject(reviewRoutes))
                 .put("estimated_alert_eligible", alertEligible)

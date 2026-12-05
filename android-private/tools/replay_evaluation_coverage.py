@@ -30,11 +30,24 @@ def audit(archive):
             or us["status"] != "completed_scope" or valuation["listing_date"] != us["trade_date"]
             or valuation["scope"] != us["scope"]):
         raise ValueError("Saved evidence does not establish comparable scopes")
+    jp_exact = {}
+    if "formal_codes" in jp and "assessable_codes" in jp_prices:
+        formal, simple = set(jp["formal_codes"]), set(jp_prices["assessable_codes"])
+        if len(formal) != jp["total_assessed"] or len(simple) != jp_prices["assessable"]:
+            raise ValueError("JPX issuer lists disagree with their counters")
+        jp_exact = {"monitoring_exact": len(formal | simple),
+                    "monitoring_percent_exact": round(100 * len(formal | simple) / jp["scope"], 4)}
+    us_exact = {}
+    if "evaluation_including_simple" in valuation:
+        exact = valuation["evaluation_including_simple"]
+        us_exact = {"monitoring_exact": exact,
+                    "monitoring_percent_exact": round(100 * exact / us["scope"], 4)}
     return {
         "JPX": {
             "trade_date": jp["trading_date"], "scope": jp["scope"],
             "strict_financial": jp["strict_assessed"], "formal_flexible": jp["flexible_added"],
             "formal_total": jp["total_assessed"], "verified_simple": jp_prices["assessable"],
+            **jp_exact,
             **measurement(jp["scope"], jp["closes"], jp["total_assessed"], jp_prices["assessable"]),
         },
         "US": {
@@ -42,6 +55,7 @@ def audit(archive):
             "strict_financial": valuation["strict_assessed"], "formal_flexible": valuation["partial_assessed"],
             "formal_total": valuation["total_assessed"], "verified_simple": valuation["us_price_shock_assessable"],
             "reference_only_by_route": valuation["estimated_routes"],
+            **us_exact,
             **measurement(us["scope"], us["closes"], valuation["primary_assessed"],
                           valuation["us_price_shock_assessable"]),
         },

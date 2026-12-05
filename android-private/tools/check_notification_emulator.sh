@@ -28,6 +28,11 @@ reboot_emulator() {
 }
 
 grant_notifications
+if [[ ${COMPOSITE_ONLY:-false} == true ]]; then
+  run_phase composite_tiers composite-tiers.txt
+  tr -d '\r' < "$RUNNER_TEMP/composite-tiers.txt" | grep -x 'COMPOSITE_MONITORING=1 EVALUATED=1 FORMAL=1 ANDROID_DELIVERED=3 HISTORY=3'
+  exit 0
+fi
 adb shell settings put global stay_on_while_plugged_in 0
 run_phase delivery_core alert-core.txt
 tr -d '\r' < "$RUNNER_TEMP/alert-core.txt" | grep -x 'ALERT_CORE_DELIVERY_OK'

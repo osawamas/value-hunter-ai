@@ -61,6 +61,12 @@ final class ParallelValuation {
         return new Result(new ValueAlertMeter.Score(points, ceiling, sources.size()), confidence, sources.size(), false);
     }
 
+    static boolean improvesPositiveTier(ValueAlertMeter.Score current, ValueAlertMeter.Score combined) {
+        if (combined == null) return false;
+        int previousTier = current.level(ValueAlertMeter.DEFAULT);
+        return previousTier > 0 && combined.level(ValueAlertMeter.DEFAULT) > previousTier;
+    }
+
     static void market(List<Evidence> inputs, MarketActivityAssessment.Price path, List<Double> peers) {
         if (path == null || !path.valid() || path.drawdown() < 0.60
                 || path.worstDrawdown() != null && path.worstDrawdown() < 0.50) return;

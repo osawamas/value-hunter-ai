@@ -244,7 +244,14 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         long exploredNewlyAssessed = explorationEvidence.stream().filter(code -> !beforeRows.has(code)
                 && !beforeScreening.assessedCodes().contains(code)
                 && (rows.has(code) || screening.assessedCodes().contains(code))).count();
+        var formalCodes = new org.json.JSONArray();
+        for (String code : new TreeSet<>(universe.codes())) {
+            var meter = rows.optJSONArray(code);
+            if (report.close(code) != null && (screening.assessedCodes().contains(code)
+                    || meter != null && meter.optInt(2) >= 2)) formalCodes.put(code);
+        }
         return JpxWatchWorker.assessmentCounts(report, screening, rows)
+                .put("formal_codes", formalCodes)
                 .put("market_activity", marketActivity)
                 .put("exploration_attempted", explored.size())
                 .put("exploration_new_evidence", explorationEvidence.size())

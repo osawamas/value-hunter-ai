@@ -21,7 +21,7 @@ public class JpxAutomaticFinanceTest {
     private static final LocalDate RELEASED = LocalDate.of(2026, 5, 11);
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
 
-    @Test public void simpleMonitoringRequiresAfternoonClosesAndVerifiedRights() {
+    @Test public void simpleMonitoringRequiresAfternoonClosesAndVerifiedRights() throws Exception {
         var full = new JpxCloseTable.Sessions(null, BigDecimal.TEN);
         var morningOnly = new JpxCloseTable.Sessions(BigDecimal.TEN, null);
         var before = new JpxDailyCheck.Report(DAY.minusDays(1), "",
@@ -31,6 +31,12 @@ public class JpxAutomaticFinanceTest {
         var comparison = new JpxDailyCheck.Comparison(after, before);
         assertEquals(Set.of(), JpxWatchWorker.verifiedPriceMonitoring(comparison, null));
         assertEquals(Set.of("1301"), JpxWatchWorker.verifiedPriceMonitoring(comparison, Set.of("1303")));
+        var screening = new JpxDailyCheck.Screening(List.of(), List.of(), List.of(), Set.of("1301", "1302"));
+        var counted = JpxWatchWorker.assessmentCounts(after, screening, new org.json.JSONObject(),
+                Set.of("1301", "1303"), true);
+        assertEquals(2, counted.getInt("total_assessed"));
+        assertEquals(1, counted.getInt("simple_price_monitoring_only"));
+        assertEquals(3, counted.getInt("evaluation_including_simple"));
     }
 
     @Test public void operatingShareBasisHoldIsScheduledEvenWithoutAMatchedRatio() {
