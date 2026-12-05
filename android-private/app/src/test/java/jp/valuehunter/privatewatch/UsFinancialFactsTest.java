@@ -318,6 +318,68 @@ public class UsFinancialFactsTest {
         assertNull(UsFinancialFacts.partialValue(document, 1, SESSION));
     }
 
+    @Test public void independentAnnualSharesCanUseSameFilingBalanceSheet() throws Exception {
+        var document = payload();
+        var gaap = document.getJSONObject("facts").getJSONObject("us-gaap");
+        gaap.put("RevenueFromContractWithCustomerExcludingAssessedTax", units("USD", new JSONArray()
+                .put(row("2023-01-01", "2023-12-31", "2024-02-01", K, "10-K", 100))));
+        gaap.put("Revenues", units("USD", new JSONArray()
+                .put(row("2025-01-01", "2025-12-31", "2026-02-01", K, "10-K", 210))));
+        var shares = new JSONArray().put(row(null, "2025-12-31", "2026-02-01", K, "10-K", 40));
+        gaap.put("CommonStockSharesOutstanding", units("shares", shares));
+        var sale = UsFinancialFacts.independentFacts(document, SESSION).getJSONObject("sales");
+        assertEquals("210", sale.getString("value"));
+        assertEquals("40", sale.getString("shares"));
+
+        var cover = document.getJSONObject("facts").getJSONObject("dei").getJSONObject("EntityCommonStockSharesOutstanding")
+                .getJSONObject("units").getJSONArray("shares");
+        cover.put(row(null, "2026-01-20", "2026-02-01", K, "10-K", 42));
+        cover.put(row(null, "2026-01-20", "2026-02-01", K, "10-K", 43));
+        assertFalse(UsFinancialFacts.independentFacts(document, SESSION).getJSONObject("sales").has("shares"));
+    }
+
+    @Test public void independentIfrsCashFlowRequiresDollarFactsAndSameFilingShares() throws Exception {
+        var primary = new JSONArray().put(row("2025-01-01", "2025-12-31", "2026-02-01", K, "20-F", 100))
+                .put(row("2024-01-01", "2024-12-31", "2026-02-01", K, "20-F", 90));
+        var ifrs = new JSONObject().put("CashFlowsFromUsedInOperatingActivities", units("USD", primary))
+                .put("PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", units("USD", new JSONArray()
+                        .put(row("2025-01-01", "2025-12-31", "2026-02-01", K, "20-F", 20))))
+                .put("Equity", units("USD", new JSONArray()
+                        .put(row(null, "2026-09-30", "2026-10-20", Q, "20-F", 999))))
+                .put("Assets", units("USD", new JSONArray().put(row(null, "2025-12-31", "2026-02-01", K, "20-F", 500))))
+                .put("Liabilities", units("USD", new JSONArray().put(row(null, "2025-12-31", "2026-02-01", K, "20-F", 100))));
+        var shares = new JSONArray().put(row(null, "2026-01-20", "2026-02-01", K, "20-F", 40));
+        var document = new JSONObject().put("cik", 1).put("facts", new JSONObject()
+                .put("ifrs-full", ifrs)
+                .put("dei", new JSONObject().put("EntityCommonStockSharesOutstanding", units("shares", shares))));
+        var facts = UsFinancialFacts.independentFacts(document, SESSION);
+        assertEquals("40", facts.getJSONObject("cash_flow").getString("shares"));
+        assertEquals("80", facts.getJSONObject("cash_flow").getString("fcf"));
+        assertFalse(facts.has("book"));
+
+        var target = new JSONObject().put("symbol", "TEST").put("exchange", "NYSE").put("cik", 1);
+        var finance = UsDeviceFinancials.assessFetch(target, document, SESSION).row().put("sec_sic", "3571");
+        var close = java.util.Map.of("TEST", BigDecimal.ONE);
+        var rate = new UsScreen.Fx(SESSION, 150);
+        assertEquals(1, UsDeviceFinancials.screen(SESSION, UsDoltCloses.SOURCE, "a".repeat(64),
+                new JSONArray().put(finance), close, rate, java.util.Map.of())
+                .getJSONObject("reference_screen").getJSONObject("diagnostics").getInt("total_assessed"));
+        assertEquals(0, UsDeviceFinancials.screen(SESSION, UsDoltCloses.SOURCE, "a".repeat(64),
+                new JSONArray().put(finance), close, rate, java.util.Map.of("TEST", SESSION.minusDays(1)))
+                .getJSONObject("reference_screen").getJSONObject("diagnostics").getInt("total_assessed"));
+        ifrs.put("PreferenceShares", units("USD", new JSONArray()
+                .put(row(null, "2025-12-31", "2026-02-01", K, "20-F", 20))));
+        finance = UsDeviceFinancials.assessFetch(target, document, SESSION).row().put("sec_sic", "3571");
+        assertEquals(0, UsDeviceFinancials.screen(SESSION, UsDoltCloses.SOURCE, "a".repeat(64),
+                new JSONArray().put(finance), close, rate, java.util.Map.of())
+                .getJSONObject("reference_screen").getJSONObject("diagnostics").getInt("total_assessed"));
+
+        shares.getJSONObject(0).put("accn", Q);
+        assertFalse(UsFinancialFacts.independentFacts(document, SESSION).getJSONObject("cash_flow").has("shares"));
+        ifrs.put("CashFlowsFromUsedInOperatingActivities", units("EUR", primary));
+        assertFalse(UsFinancialFacts.independentFacts(document, SESSION).has("cash_flow"));
+    }
+
     private static JSONObject payload() throws JSONException {
         var equity = new JSONArray().put(row(null, "2026-09-30", "2026-10-20", Q, "10-Q", 350));
         var profit = new JSONArray()

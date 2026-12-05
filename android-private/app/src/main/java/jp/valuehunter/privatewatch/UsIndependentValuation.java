@@ -38,7 +38,7 @@ final class UsIndependentValuation {
         boolean operatingCompany = sic.matches("[0-9]{4}") && !sic.startsWith("6")
                 && !sic.startsWith("49") && !sic.startsWith("13") && !sic.startsWith("10");
         boolean clean = operatingCompany && !UsDisclosureEvidence.marketAdverse(row, day)
-                && !"preferred_equity_present".equals(row.optString("strict_hold"))
+                && !preferredEquity(row, evidence, day, split)
                 && number(row, "equity").signum() >= 0 && row.optInt("meter_balance", -1) != 0;
         var cashFlow = evidence.optJSONObject("cash_flow");
         for (String route : List.of("eps", "book", "sales", "cash_flow", "cash")) {
@@ -119,6 +119,15 @@ final class UsIndependentValuation {
         }
     }
 
+    private static boolean preferredEquity(JSONObject row, JSONObject evidence, LocalDate day, LocalDate split) {
+        if ("preferred_equity_present".equals(row.optString("strict_hold"))) return true;
+        for (String name : List.of("book", "sales", "cash_flow", "cash")) {
+            var metric = evidence.optJSONObject(name);
+            if (metric != null && metric.optBoolean("preferred") && usable(metric, day, split)) return true;
+        }
+        return false;
+    }
+
     record Assessment(List<Result> direct, JSONObject detail, Decision decision) {
         boolean assessed() { return !direct.isEmpty(); }
     }
@@ -195,7 +204,7 @@ final class UsIndependentValuation {
             boolean shrinkingCash = cash != null && usable(cash, day, split) && number(cash, "prior").signum() > 0
                     && number(cash, "value").compareTo(number(cash, "prior").multiply(new BigDecimal("0.8"))) < 0;
             boolean financialRisk = disclosureRisk || negativeEquity || row.optInt("meter_balance", -1) == 0
-                    || "preferred_equity_present".equals(row.optString("strict_hold"));
+                    || preferredEquity(row, evidence, day, split);
             boolean ownGrowth = sales != null && usable(sales, day, split) && number(sales, "prior").signum() > 0
                     && number(sales, "value").compareTo(number(sales, "prior").multiply(new BigDecimal("1.25"))) > 0;
             var cheap = new HashSet<String>();
