@@ -163,9 +163,14 @@ final class UsDeviceFinancials {
     }
 
     static FetchAssessment assessFetch(JSONObject target, JSONObject payload, LocalDate day) throws JSONException {
+        return assessFetch(target, payload, day, true);
+    }
+
+    static FetchAssessment assessFetch(JSONObject target, JSONObject payload, LocalDate day, boolean expanded)
+            throws JSONException {
         int cik = target.getInt("cik");
         var assessed = UsFinancialFacts.assess(payload, cik, day);
-        var independent = UsFinancialFacts.independentFacts(payload, day);
+        var independent = UsFinancialFacts.independentFacts(payload, day, expanded);
         var figures = assessed.facts();
         if (figures == null) {
             // Preserve a separate alternative evidence row; never invent missing aggregate figures.

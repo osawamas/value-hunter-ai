@@ -179,6 +179,7 @@ public final class UsLiveCoverage {
         var identityOutcomes = new JSONObject();
         var fsds = readFsds(directory, report);
         var beforeFsds = new java.util.HashMap<String, JSONObject>();
+        var beforeExpandedFacts = new java.util.HashMap<String, JSONObject>();
         var factsByIssuer = new java.util.HashMap<Integer, JSONObject>();
         var originals = new DisclosureBudget(contact);
         try (var archive = companyFactsArchive(report); var submissions = submissionsArchive(report)) {
@@ -274,6 +275,7 @@ public final class UsLiveCoverage {
                 }
                 UsDeviceFinancials.FetchAssessment result;
                 try {
+                    var selectedPayload = payload;
                     result = UsDeviceFinancials.assessFetch(target, payload, day);
                     if (result.row() == null || result.row().optBoolean("partial_value")) {
                         var supplement = fsds.optJSONObject(Integer.toString(cik));
@@ -285,8 +287,17 @@ public final class UsLiveCoverage {
                                 beforeFsds.put(target.getString("symbol"),
                                         result.row() == null ? UsDeviceFinancials.activityRow(target) : result.row());
                                 result = alternate;
+                                selectedPayload = merged;
                                 result.row().put("financial_supplement", "sec_fsds");
                             }
+                        }
+                    }
+                    if (result.row() != null) {
+                        var before = UsFinancialFacts.independentFacts(selectedPayload, day, false);
+                        if (!before.similar(result.row().optJSONObject("independent_facts"))) {
+                            var baseline = UsDeviceFinancials.assessFetch(target, selectedPayload, day, false).row();
+                            beforeExpandedFacts.put(target.getString("symbol"),
+                                    baseline == null ? UsDeviceFinancials.activityRow(target) : baseline);
                         }
                     }
                 } catch (JSONException malformedIssuer) {
@@ -325,28 +336,12 @@ public final class UsLiveCoverage {
                 .put("sec_original_disclosure_attempts_by_group", new JSONArray(originals.attemptsByGroup))
                 .put("sec_original_disclosure_by_symbol", originals.outcomes);
         var measured = UsDeviceFinancials.scopedAssessment(day, closeSource, hash, checkpoint, prices, fx, splits, priceHistory);
+        report.put("expanded_facts_comparison", compareFinancialInputs(day, closeSource, hash, rows,
+                prices, fx, splits, priceHistory, beforeExpandedFacts)
+                .put("changed_input_rows", beforeExpandedFacts.size()));
         if (!fsds.isEmpty()) {
-            var baseline = new JSONArray();
-            for (int i = 0; i < rows.length(); i++) {
-                var row = rows.getJSONObject(i);
-                var original = beforeFsds.get(row.getString("symbol"));
-                if (original != null) {
-                    for (String field : java.util.List.of("sec_sic", "disclosure_events", "verified_disclosure", "verified_activities")) {
-                        if (row.has(field)) original.put(field, row.get(field));
-                    }
-                }
-                baseline.put(original == null ? row : original);
-            }
-            var before = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, closeSource, hash, baseline,
-                    prices, fx, splits, priceHistory), java.util.Set.of(closeSource)).rows().keySet();
-            var after = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, closeSource, hash, rows,
-                    prices, fx, splits, priceHistory), java.util.Set.of(closeSource)).rows().keySet();
-            report.put("fsds_valuation_comparison", new JSONObject()
-                    .put("before", before.size()).put("after", after.size())
-                    .put("added", after.stream().filter(symbol -> !before.contains(symbol)).count())
-                    .put("lost", before.stream().filter(symbol -> !after.contains(symbol)).count())
-                    .put("supplemented_unassessed", beforeFsds.keySet().stream()
-                            .filter(symbol -> !after.contains(symbol)).count()));
+            report.put("fsds_valuation_comparison", compareFinancialInputs(day, closeSource, hash, rows,
+                    prices, fx, splits, priceHistory, beforeFsds));
         }
         var withoutIndependent = new JSONObject(priceHistory.toString()).put("disable_independent_valuation", true);
         var beforeIndependent = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, closeSource, hash, rows,
@@ -368,6 +363,34 @@ public final class UsLiveCoverage {
         report.put("stage", "valuation").put("status", status)
                 .put("financial_targets", targets.length()).put("financial_processed", processed)
                 .put("valuation", measured);
+    }
+
+    private static JSONObject compareFinancialInputs(java.time.LocalDate day, String source, String hash,
+            JSONArray rows, java.util.Map<String, java.math.BigDecimal> prices, UsScreen.Fx fx,
+            java.util.Map<String, java.time.LocalDate> splits, JSONObject history,
+            java.util.Map<String, JSONObject> previous) throws JSONException {
+        var baseline = new JSONArray();
+        for (int i = 0; i < rows.length(); i++) {
+            var row = rows.getJSONObject(i);
+            var original = previous.get(row.getString("symbol"));
+            if (original != null) {
+                for (String field : java.util.List.of("sec_sic", "disclosure_events", "verified_disclosure", "verified_activities")) {
+                    if (row.has(field)) original.put(field, row.get(field));
+                }
+            }
+            baseline.put(original == null ? row : original);
+        }
+        var quietHistory = new JSONObject(history.toString()).put("activity_audit", false);
+        var after = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, source, hash, rows,
+                prices, fx, splits, quietHistory), java.util.Set.of(source)).rows().keySet();
+        var before = previous.isEmpty() ? after : UsReferenceAlerts.read(UsDeviceFinancials.screen(day, source, hash,
+                baseline, prices, fx, splits, quietHistory), java.util.Set.of(source)).rows().keySet();
+        var added = after.stream().filter(symbol -> !before.contains(symbol)).sorted().toList();
+        var lost = before.stream().filter(symbol -> !after.contains(symbol)).sorted().toList();
+        return new JSONObject().put("before", before.size()).put("after", after.size())
+                .put("added", added.size()).put("lost", lost.size())
+                .put("added_symbols", new JSONArray(added)).put("lost_symbols", new JSONArray(lost))
+                .put("supplemented_unassessed", previous.keySet().stream().filter(symbol -> !after.contains(symbol)).count());
     }
 
     private static java.util.zip.ZipFile submissionsArchive(JSONObject report) {

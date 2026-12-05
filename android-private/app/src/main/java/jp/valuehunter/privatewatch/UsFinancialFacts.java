@@ -53,16 +53,22 @@ final class UsFinancialFacts {
     // Each metric has its own filing anchor. A missing sales or equity tag cannot
     // remove independently reported cash flow or earnings.
     static JSONObject independentFacts(JSONObject payload, LocalDate day) throws JSONException {
+        return independentFacts(payload, day, true);
+    }
+
+    static JSONObject independentFacts(JSONObject payload, LocalDate day, boolean expanded) throws JSONException {
         var document = payload.getJSONObject("facts");
         var result = new JSONObject();
-        addIndependentFacts(result, document, day, false, false);
-        addIndependentFacts(result, document, day, true, false);
-        addIndependentFacts(result, document, day, true, true);
+        addIndependentFacts(result, document, day, false, false, expanded);
+        if (expanded) {
+            addIndependentFacts(result, document, day, true, false, true);
+            addIndependentFacts(result, document, day, true, true, true);
+        }
         return result;
     }
 
     private static void addIndependentFacts(JSONObject result, JSONObject document, LocalDate day,
-                                            boolean foreign, boolean ifrs) throws JSONException {
+                                            boolean foreign, boolean ifrs, boolean expanded) throws JSONException {
         var gaap = document.optJSONObject(ifrs ? "ifrs-full" : "us-gaap");
         if (gaap == null) return;
         var eps = annualEpsFacts(gaap, day, foreign, ifrs);
@@ -91,7 +97,10 @@ final class UsFinancialFacts {
                         .collect(Collectors.toList());
                 if (series.isEmpty()) continue;
                 var current = latest(series, !instant);
-                if (current == null || current.end.isBefore(instant ? day.minusDays(150) : day.minusMonths(13))) continue;
+                if (current == null || current.end.isBefore(instant ? day.minusDays(150) : day.minusMonths(13))) {
+                    if (!expanded) break;
+                    continue;
+                }
                 var item = metric(current);
                 var cover = facts(document.optJSONObject("dei"), "EntityCommonStockSharesOutstanding",
                         "shares", day, foreign).stream().filter(f -> sameFiling(f, current)
@@ -99,7 +108,7 @@ final class UsFinancialFacts {
                 var shares = latest(cover, false);
                 // A period-end common shares count can supply the basis when cover shares are absent.
                 // Never replace conflicting cover values, or assume that issued IFRS shares exclude treasury stock.
-                if (cover.isEmpty() && !ifrs) {
+                if (expanded && cover.isEmpty() && !ifrs) {
                     shares = one(facts(gaap, "CommonStockSharesOutstanding", "shares", day, foreign).stream()
                             .filter(f -> sameFiling(f, current) && f.start == null && f.end.equals(current.end))
                             .collect(Collectors.toList()));
@@ -140,7 +149,7 @@ final class UsFinancialFacts {
                     }
                 }
                 if (existing == null || item.has("shares")) result.put(route[0], item);
-                if (item.has("shares")) break;
+                if (!expanded || item.has("shares")) break;
                 if (existing == null) existing = item;
             }
         }

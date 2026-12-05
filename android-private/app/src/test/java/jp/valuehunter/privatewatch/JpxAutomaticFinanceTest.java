@@ -34,6 +34,39 @@ public class JpxAutomaticFinanceTest {
                 new JpxAutomaticFinance.Entry(DAY, annual, hold, null)));
     }
 
+    @Test public void newOfficialAdjustmentRetriesHeldIssuerOnceWithoutWaitingForBackoff() {
+        var prefs = preferences(new HashMap<>());
+        var html = archive("決算短信〔日本基準〕(連結)", PATH)
+                .replace("自己株式の取得状況", "株式分割に関するお知らせ");
+        var original = sources(html, filing());
+        var revision = new java.util.concurrent.atomic.AtomicReference<>("");
+        var network = new JpxAutomaticFinance.Sources() {
+            @Override public JpxIssuerArchive.Page archive(String code) throws IOException {
+                return original.archive(code);
+            }
+
+            @Override public String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException {
+                return original.financial(disclosure);
+            }
+
+            @Override public String shareAdjustmentRevision(String code, LocalDate basisEnd) {
+                return revision.get();
+            }
+        };
+        var quote = report(DAY, "890");
+        var first = JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 1L);
+        assertEquals(1, first.fetched());
+        assertEquals(JpxAutomaticFinance.SHARE_BASIS_HOLD, first.entries().get(CODE).hold());
+        assertEquals(0, JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 2L).fetched());
+
+        revision.set("official-adjustment");
+        var reviewed = JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 3L);
+        assertEquals(1, reviewed.fetched());
+        // A queue priority is not proof: this issuer disclosure is still missing a matched PDF.
+        assertEquals(JpxAutomaticFinance.SHARE_BASIS_HOLD, reviewed.entries().get(CODE).hold());
+        assertEquals(0, JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 4L).fetched());
+    }
+
     @Test public void independentPriceHistoryRequiresEveryPostHistoryTdnetDay() throws Exception {
         var last = LocalDate.of(2026, 10, 30);
         var day = last.plusDays(2);

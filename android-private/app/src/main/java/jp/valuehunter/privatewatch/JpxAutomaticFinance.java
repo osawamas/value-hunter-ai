@@ -39,6 +39,7 @@ final class JpxAutomaticFinance {
     static final String SHARE_BASIS_HOLD = "株式分割・併合等の開示を確認中";
     private static final String ANNUAL_PARSE_HOLD = "通期EPS・BPSを照合できなかった";
     private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
+    private static final String SHARE_REVIEW_PREFIX = "official-share-review-v1:";
     private static final String PREFIX = "annual-";
     private static final String RETRY_PREFIX = "retry-after-";
     private static final String MISSING_RETRY_PREFIX = "repair-after-";
@@ -179,6 +180,15 @@ final class JpxAutomaticFinance {
                 return rights.adjustments().stream().anyMatch(action -> action.code().equals(code));
             }
 
+            @Override public String shareAdjustmentRevision(String code, LocalDate basisEnd) {
+                return rights.adjustments().stream()
+                        .filter(action -> action.code().equals(code) && action.exDay().isAfter(basisEnd))
+                        .map(action -> action.exDay() + "/" + action.recordDay() + "/"
+                                + action.oldShares().stripTrailingZeros().toPlainString() + "/"
+                                + action.newShares().stripTrailingZeros().toPlainString())
+                        .distinct().sorted().collect(Collectors.joining(","));
+            }
+
             @Override public String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException {
                 var link = disclosure.annualLink();
                 if (audit == null) return session.annual(link);
@@ -259,6 +269,7 @@ final class JpxAutomaticFinance {
         default void exploration(String code, String outcome) {}
         default LocalDate historyCheckpoint(String code) { return null; }
         default boolean hasShareAdjustments(String code) { return false; }
+        default String shareAdjustmentRevision(String code, LocalDate basisEnd) { return ""; }
         default LocalDate effective(JpxIssuerArchive.Disclosure disclosure) throws IOException { return null; }
         default JpxShareRights.Adjustment adjustment(String code, JpxIssuerArchive.Disclosure disclosure)
                 throws IOException { return null; }
@@ -306,15 +317,24 @@ final class JpxAutomaticFinance {
             return new Batch(Map.copyOf(entries), updates, eligible.size(), 0, false, archiveResumeAt);
         }
         archiveResumeAt = 0;
+        var newShareReviews = new java.util.HashMap<String, String>();
+        for (var code : eligible) {
+            var entry = entries.get(code);
+            if (entry == null || entry.annual() == null || !SHARE_BASIS_HOLD.equals(entry.hold())) continue;
+            var revision = sources.shareAdjustmentRevision(code, entry.annual().end());
+            if (!revision.isEmpty() && !revision.equals(state.getString(SHARE_REVIEW_PREFIX + code, ""))) {
+                newShareReviews.put(code, revision);
+            }
+        }
         var ordered = eligible.stream()
                 .filter(code -> state.getLong(RETRY_PREFIX + code, 0L) <= now)
                 .filter(code -> state.getLong(MISSING_RETRY_PREFIX + code, 0L) <= now
-                        || needsPriorityReview(entries.get(code), code, sources))
+                        || needsPriorityReview(entries.get(code), code, sources) || newShareReviews.containsKey(code))
                 .filter(code -> due(entries.get(code), code, through, report.date(), updates)
-                        || needsPriorityReview(entries.get(code), code, sources)
+                        || needsPriorityReview(entries.get(code), code, sources) || newShareReviews.containsKey(code)
                         || state.getLong(RETRY_PREFIX + code, Long.MAX_VALUE) <= now
                         || state.getLong(MISSING_RETRY_PREFIX + code, Long.MAX_VALUE) <= now)
-                .sorted(Comparator.<String>comparingInt(code -> shareBasisReviewPending(entries.get(code)) ? 0
+                .sorted(Comparator.<String>comparingInt(code -> newShareReviews.containsKey(code) || shareBasisReviewPending(entries.get(code)) ? 0
                                 : urgent(entries.get(code), code, report.date(), updates) ? 1 : 2)
                         .thenComparingInt(code -> shareBasisReviewPending(entries.get(code))
                                 && sources.hasShareAdjustments(code) ? 0 : 1)
@@ -368,6 +388,8 @@ final class JpxAutomaticFinance {
                 var entry = acquire(code, through, previous, sources);
                 if (stopped.getAsBoolean()) break;
                 var edit = state.edit().putString(PREFIX + code, encode(entry).toString()).remove(RETRY_PREFIX + code);
+                var review = newShareReviews.get(code);
+                if (review != null) edit.putString(SHARE_REVIEW_PREFIX + code, review);
                 if (entry.annual() == null || !entry.hold().isEmpty()) {
                     edit.putLong(MISSING_RETRY_PREFIX + code, now + SAME_DAY_RECHECK);
                 } else {
@@ -406,7 +428,7 @@ final class JpxAutomaticFinance {
         boolean more = checked > 0 && !limited && consecutiveFailures < 3 && !interrupted
                 && pending.subList(attempted, pending.size()).stream()
                         .anyMatch(code -> !entries.containsKey(code) || needsOperatingUpgrade(entries.get(code))
-                                || shareBasisReviewPending(entries.get(code)));
+                                || shareBasisReviewPending(entries.get(code)) || newShareReviews.containsKey(code));
         // Flush acquired issuers before the next run, even if this run ended on a lost connection.
         boolean saved = !(more || (interrupted && checked > 0)) || state.edit().commit();
         boolean continueInitial = more && saved;

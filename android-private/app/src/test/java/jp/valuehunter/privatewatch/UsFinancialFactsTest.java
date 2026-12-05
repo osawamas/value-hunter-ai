@@ -328,6 +328,7 @@ public class UsFinancialFactsTest {
         var shares = new JSONArray().put(row(null, "2025-12-31", "2026-02-01", K, "10-K", 40));
         gaap.put("CommonStockSharesOutstanding", units("shares", shares));
         var sale = UsFinancialFacts.independentFacts(document, SESSION).getJSONObject("sales");
+        assertFalse(UsFinancialFacts.independentFacts(document, SESSION, false).has("sales"));
         assertEquals("210", sale.getString("value"));
         assertEquals("40", sale.getString("shares"));
 
@@ -355,6 +356,7 @@ public class UsFinancialFactsTest {
         var facts = UsFinancialFacts.independentFacts(document, SESSION);
         assertEquals("40", facts.getJSONObject("cash_flow").getString("shares"));
         assertEquals("80", facts.getJSONObject("cash_flow").getString("fcf"));
+        assertFalse(UsFinancialFacts.independentFacts(document, SESSION, false).has("cash_flow"));
         assertFalse(facts.has("book"));
 
         var target = new JSONObject().put("symbol", "TEST").put("exchange", "NYSE").put("cik", 1);
