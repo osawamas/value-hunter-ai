@@ -498,15 +498,14 @@ final class NotificationDeliveryProbe {
         var context = instrumentation.getTargetContext();
         var monitor = instrumentation.addMonitor(MainActivity.class.getName(), null, false);
         try {
-            String launch = shell(instrumentation, "am start -W -f 0x10008000 -n "
-                    + context.getPackageName() + "/jp.valuehunter.privatewatch.SplashActivity");
+            var launch = new android.content.Intent(context, MainActivity.class)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            context.startActivity(launch);
             var activity = instrumentation.waitForMonitorWithTimeout(monitor, 12_000);
-            require(activity != null, "Main activity did not start: " + launch.trim());
+            require(activity != null, "Main activity did not start");
             require(await(() -> activity.getWindow().getDecorView().getHeight() > 0),
                     "Main activity did not lay out");
             return activity;
-        } catch (IOException unavailable) {
-            throw new AssertionError("Could not launch the app from the emulator shell", unavailable);
         } finally {
             instrumentation.removeMonitor(monitor);
         }

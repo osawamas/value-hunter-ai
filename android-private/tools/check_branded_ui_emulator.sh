@@ -8,8 +8,15 @@ activity="$app/jp.valuehunter.privatewatch.SplashActivity"
 old_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')
 old_rotation=$(adb shell settings get system user_rotation | tr -d '\r')
 restore_rotation() {
-    adb shell settings put system user_rotation "$old_rotation" >/dev/null
-    adb shell settings put system accelerometer_rotation "$old_auto" >/dev/null
+    for key in user_rotation accelerometer_rotation; do
+        local value=$old_rotation
+        [[ "$key" != accelerometer_rotation ]] || value=$old_auto
+        if [[ "$value" == null ]]; then
+            adb shell settings delete system "$key" >/dev/null
+        else
+            adb shell settings put system "$key" "$value" >/dev/null
+        fi
+    done
 }
 trap restore_rotation EXIT
 adb shell settings put system accelerometer_rotation 0
@@ -27,6 +34,8 @@ wait_for_phase() {
         sleep 0.2
     done
     echo "Opening did not reach $phase" >&2
+    adb logcat -d -s 'VhCinematic:I' 'AndroidRuntime:E' 'chromium:E'
+    adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity' || true
     return 1
 }
 
@@ -34,8 +43,9 @@ capture_opening() {
     local orientation=$1 rotation=$2
     adb shell am force-stop "$app"
     adb shell settings put system user_rotation "$rotation"
+    sleep 1
     adb logcat -c
-    adb shell am start -n "$activity"
+    adb shell am start -W -n "$activity"
     wait_for_phase VH_SPLASH_OPENING
     adb exec-out screencap -p > "brand-ui-artifacts/opening-$orientation-${PROBE_API}.png"
     wait_for_phase VH_SPLASH_COMPLETE
@@ -48,8 +58,9 @@ capture_opening() {
     fi
 }
 
-capture_opening landscape 1
 capture_opening portrait 0
+capture_opening landscape 1
+adb shell settings put system user_rotation 0
 # Wait for the actual home screen, including the first-run communication choice.
 home_ready=false
 for attempt in {1..15}; do

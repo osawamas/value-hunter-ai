@@ -505,3 +505,7 @@ PR #162 の `bfde5c6d958d3f400bd72971c47efc452e98ba98` を基準に、同梱の�
 添付の完遂指示書2点は同一（SHA-256 `f706d7fbbe747aae0a85a166a6739f2762b94b8bd4f91f92add34cb9b73e8b15`）。正式ZIPとAndroid移植ZIPは添付 `SHA256SUMS.txt` と一致。採用原本HTMLのSHA-256は `b8371dbd7951fc430d1162af66a0aab3212fa1962d3c3cb3f5649ecff3503606`、原本WebPは `2b88c4a2a57e85b64ac5d7ad0192f740a7de94e8e021731280709739c826c0dc`。埋め込み画像を復号して原本とバイト一致を確認した。Android版 `assets/brand_cinematic.html` は `fedc7c31a84997a48feb67dd31b5fc2bcef8ed9912e87648199931bd33246e5e`。APK梱包時にも照合する。
 
 起動以外の画面、ヘッダー、下部ナビ、フォント、エンブレム、透過アイコン、2×1ウィジェット、設定・通知・保存・監視・判定の実装を据え置いた。旧プロトタイプ01〜04と処理工程インジケーターの採用原本は添付・確認範囲に見つからず、原本との照合は未完了。署名鍵、applicationId、versionCode、データ領域に変更なし。旧実機への更新に必要な一致署名鍵は引き続き未確認。
+
+実装コミット `1e783b59d018a7f6f77dd81d8fe45ced0730251f`。Chromiumの480×854・854×480で登場、完成、終了の順序・描画差分・外部通信なしを確認。Android単体285件、JPX財務エビデンス回帰12件、米国回帰CI 47536997851、AndroidプレビューCI 47536997847が成功。初回ブランドCIのAPI28は横画面撮影後の再起動でエミュレーターに color buffer 異常が出て縦画面の段階待ちが失敗。通知CIのAPI35は初回通信画面の試験中にエミュレーターが切断された。起動と通信画面の試験を分離し、画像テストの回転処理・失敗ログとエミュレーターGPU設定を修正して再検証する。
+
+[署名付きBuild 30](https://github.com/osawamas/value-hunter-ai/actions/runs/47536997875/artifacts/15939871753) の保存期限は2026-12-13 00:35 JST。ソース実装は上記 `1e783b59`、テスト用マージSHAは `f6f782b1ea7e54574f7c9665ebca52987889c95a`。APKを取得してSHA-256 `049766b151de89e88e34dd2dd03661ed0b5a65ed5d5ffdea3e57b3bafd6414a1` と梱包記録の一致、署名証明書 `1b635de7ac24047c0b6ba148532fb1d6630d370392fbb6f22660a9c2d37cbf56`、パッケージ `jp.valuehunter.privatewatch.diagnostic19`、versionCode 30、minSDK26を確認した。前回配布候補の証明書とは不一致。既存アプリを保持したまま、一致する署名鍵で更新する手順は前項を参照。
