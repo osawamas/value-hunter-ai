@@ -75,6 +75,19 @@ public class PriceOnlyReplaySafetyTest {
                 rapid, Set.of()).isEmpty());
     }
 
+    @Test public void priceFirstDeclineIncludesFinanciallyAssessedButNotExcludedOrRisingCodes() {
+        var before = new JpxCloseTable.Sessions(null, new BigDecimal("100"));
+        var down = new JpxCloseTable.Sessions(null, new BigDecimal("92"));
+        var up = new JpxCloseTable.Sessions(null, new BigDecimal("110"));
+        var comparison = new JpxDailyCheck.Comparison(
+                new JpxDailyCheck.Report(DAY, "", Map.of("1001", down, "1002", down, "1003", up), Set.of()),
+                new JpxDailyCheck.Report(PREVIOUS, "", Map.of("1001", before, "1002", before, "1003", before), Set.of()));
+        var screen = new JpxDailyCheck.Screening(List.of(), List.of(), List.of(), Set.of("1001", "1003"));
+        var result = JpxWatchWorker.rapidCandidates(comparison, screen, JpxAutomaticFinance.Batch.empty(), Set.of("1002"));
+        assertEquals(List.of("1001"), result.stream().map(PriceOnlyScreen.RapidMove::code).toList());
+        assertTrue(JpxWatchWorker.rapidCandidates(comparison, screen, JpxAutomaticFinance.Batch.empty(), null).isEmpty());
+    }
+
     @Test public void trackerUsesOnlyEvidenceForTheExactQuotePair() throws Exception {
         var original = """
                 {"intervals":[{"previousDay":"2026-11-16","latestDay":"2026-11-17",

@@ -1,0 +1,173 @@
+package jp.valuehunter.privatewatch;
+
+import static org.junit.Assert.*;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+
+public class UsIndependentValuationTest {
+    @Test public void missingParentEquityAndSalesDoNotDiscardCashFlow() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var filing = "0000000001-26-000001";
+        var current = new JSONObject().put("start", "2025-10-01").put("end", "2026-09-30")
+                .put("filed", "2026-11-11").put("accn", filing).put("form", "10-K").put("val", 120);
+        var prior = new JSONObject(current.toString()).put("start", "2024-10-01").put("end", "2025-09-30");
+        var instant = new JSONObject(current.toString());
+        instant.remove("start");
+        var assets = new JSONObject(instant.toString()).put("val", 200);
+        var liabilities = new JSONObject(instant.toString()).put("val", 50);
+        var capex = new JSONObject(current.toString()).put("val", 20);
+        var gaap = new JSONObject().put("NetCashProvidedByUsedInOperatingActivities", units("USD", current, prior))
+                .put("PaymentsToAcquirePropertyPlantAndEquipment", units("USD", capex))
+                .put("Assets", units("USD", assets)).put("Liabilities", units("USD", liabilities));
+        var dei = new JSONObject().put("EntityCommonStockSharesOutstanding",
+                units("shares", new JSONObject(instant.toString()).put("val", 100)));
+        var payload = new JSONObject().put("cik", 1).put("facts", new JSONObject().put("us-gaap", gaap).put("dei", dei));
+        var target = new JSONObject().put("symbol", "TEST").put("exchange", "NYSE").put("cik", 1);
+        var fetched = UsDeviceFinancials.assessFetch(target, payload, day);
+        assertEquals("parent_equity_missing", fetched.hold());
+        var row = fetched.row().put("sec_sic", "3571");
+        assertTrue(row.optBoolean("independent_only"));
+        assertEquals("100", row.getJSONObject("independent_facts").getJSONObject("cash_flow").getString("fcf"));
+        var prices = Map.of("TEST", BigDecimal.valueOf(4));
+        var rows = new JSONArray().put(row);
+        var fx = new UsScreen.Fx(day, 150);
+        var assessed = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64), rows, prices, fx, Map.of())
+                .getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(1, assessed.getInt("total_assessed"));
+        var heldThenPromoted = new JSONObject(row.toString()).put("market_only", false)
+                .put("share_date", "2026-09-30").put("shares", "100").put("profit", "-20").put("equity", "200");
+        var unassessed = new JSONObject().put("symbol", "WAIT").put("exchange", "NYSE").put("cik", 2)
+                .put("market_only", true).put("independent_only", true);
+        var mixedRows = new JSONArray().put(heldThenPromoted).put(unassessed);
+        var mixedPrices = Map.of("TEST", BigDecimal.valueOf(4), "WAIT", BigDecimal.TEN);
+        var mixed = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64), mixedRows,
+                mixedPrices, fx, Map.of()).getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(2, mixed.getInt("financial_records"));
+        assertEquals(1, mixed.getInt("partial_within_budget"));
+        assertEquals(1, mixed.getInt("partial_insufficient"));
+        assertEquals(0, mixed.getInt("unusable_financials"));
+        assertEquals(0, mixed.getInt("non_positive_profit_only"));
+        assertEquals(1, assessed.getJSONObject("us_independent_valuation").getJSONObject("formal_added").getInt("free_cash_flow"));
+        var splitHeld = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64), rows, prices, fx,
+                Map.of("TEST", day.minusDays(1))).getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(0, splitHeld.getInt("total_assessed"));
+        var financial = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                new JSONArray().put(row.put("sec_sic", "6021")), prices, fx, Map.of())
+                .getJSONObject("reference_screen").getJSONObject("diagnostics");
+        assertEquals(0, financial.getInt("total_assessed"));
+        assertEquals(1, financial.getJSONObject("us_independent_valuation").getInt("provisional_symbols"));
+    }
+
+    @Test public void peerAgreementResolvesProvisionalMetricsOnSameSnapshot() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var rows = new JSONArray();
+        var prices = new java.util.HashMap<String, BigDecimal>();
+        for (int i = 1; i <= 7; i++) {
+            rows.put(issuer("PEER" + i, i));
+            prices.put("PEER" + i, BigDecimal.valueOf(20 + i));
+        }
+        var cheap = issuer("CHEAP", 20);
+        var expensive = issuer("HIGH", 21);
+        rows.put(cheap).put(expensive);
+        prices.put("CHEAP", BigDecimal.valueOf(3));
+        prices.put("HIGH", BigDecimal.valueOf(50));
+        var stage = new UsIndependentValuation.Stage(rows, prices, day, Map.of());
+        var low = stage.evaluate(cheap, prices.get("CHEAP"), day, null);
+        assertEquals("combined_metrics", low.decision().route());
+        assertTrue(low.decision().cheap());
+        assertTrue(low.detail().has("peer_value_range_usd"));
+        var high = stage.evaluate(expensive, prices.get("HIGH"), day, null);
+        assertEquals("peer_non_match", high.decision().route());
+        assertFalse(high.decision().cheap());
+        assertNull(stage.evaluate(cheap.put("sec_sic", "6021"), prices.get("CHEAP"), day, null).decision());
+        assertFalse(stage.evaluate(cheap, prices.get("CHEAP"), day, day.minusDays(1)).assessed());
+    }
+
+    @Test public void multipleShareClassesDoNotInflatePeerCounts() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var rows = new JSONArray();
+        var prices = new java.util.HashMap<String, BigDecimal>();
+        for (int i = 1; i <= 6; i++) {
+            rows.put(issuer("CLASS" + i, 1));
+            prices.put("CLASS" + i, BigDecimal.TEN);
+        }
+        var subject = issuer("SUBJECT", 2);
+        prices.put("SUBJECT", BigDecimal.valueOf(3));
+        var stage = new UsIndependentValuation.Stage(rows.put(subject), prices, day, Map.of());
+        assertNull(stage.evaluate(subject, prices.get("SUBJECT"), day, null).decision());
+    }
+
+    @Test public void aLossRequiresCashConversionAndAnIndependentDiscount() throws Exception {
+        var metrics = new JSONObject()
+                .put("operating_cash_flow", new JSONObject().put("multiple", 8.33))
+                .put("free_cash_flow", new JSONObject().put("multiple", 12.5))
+                .put("price_sales", new JSONObject().put("multiple", .85));
+        assertTrue(UsIndependentValuation.Stage.lossCashDiscount(metrics));
+        metrics.remove("price_sales");
+        assertFalse(UsIndependentValuation.Stage.lossCashDiscount(metrics));
+        metrics.put("book_value", new JSONObject().put("multiple", .7));
+        metrics.getJSONObject("free_cash_flow").put("multiple", 13);
+        assertFalse(UsIndependentValuation.Stage.lossCashDiscount(metrics));
+    }
+
+    @Test public void turnaroundRequiresVerifiedFreeCashFlowImprovement() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var sales = new JSONObject().put("profit", "-5").put("prior_profit", "-10")
+                .put("value", "1000").put("prior", "950");
+        var cash = new JSONObject().put("value", "80").put("prior", "65")
+                .put("fcf", "70").put("prior_fcf", "55").put("shares", "100").put("sound_balance", true);
+        assertEquals("narrowing_loss_fcf", UsIndependentValuation.Stage.recoveryRoute(
+                null, sales, cash, BigDecimal.valueOf(4), day, null));
+        cash.remove("prior_fcf");
+        assertNull(UsIndependentValuation.Stage.recoveryRoute(null, sales, cash, BigDecimal.valueOf(4), day, null));
+        cash.put("prior_fcf", "65");
+        sales.put("prior_profit", "20").put("accession", "filing").put("end", "2026-09-30");
+        var eps = new JSONObject().put("series", new JSONArray(java.util.List.of("-1", "2", "3")))
+                .put("accession", "filing").put("end", "2026-09-30").put("filed", "2026-11-01");
+        assertEquals("normalized_earnings_recovery", UsIndependentValuation.Stage.recoveryRoute(
+                eps, sales, cash, BigDecimal.valueOf(4), day, null));
+        assertNull(UsIndependentValuation.Stage.recoveryRoute(eps, sales, cash, BigDecimal.valueOf(4), day, day.minusDays(1)));
+    }
+
+    @Test public void pairedOperatingEvidenceUsesMatchedPeriodsAndVerifiedHistory() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var row = issuer("TEST", 1);
+        var inputs = row.getJSONObject("independent_facts");
+        inputs.remove("book");
+        var cash = inputs.getJSONObject("cash_flow").put("sound_balance", true).put("value", "55").put("prior", "54").put("fcf", "52");
+        var sales = inputs.getJSONObject("sales").put("profit", "-40").put("value", "1600").put("prior", "1500");
+        for (var metric : java.util.List.of(cash, sales)) {
+            metric.put("accession", "verified-filing").put("start", "2025-10-01")
+                    .put("prior_start", "2024-10-01").put("prior_end", "2025-09-30");
+        }
+        var price = BigDecimal.valueOf(5);
+        var stage = new UsIndependentValuation.Stage(new JSONArray().put(row), Map.of("TEST", price), day, Map.of());
+        assertNull(stage.evaluate(row, price, day, null, false, false).decision());
+        assertEquals("paired_operating_discount", stage.evaluate(row, price, day, null).decision().route());
+        assertNull(stage.evaluate(row, price, day, day.minusDays(1)).decision());
+        cash.put("value", "90").put("prior", "95").put("fcf", "35");
+        assertNull(stage.evaluate(row, price, day, null, true, false).decision());
+        assertEquals("paired_operating_history", stage.evaluate(row, price, day, null, true, true).decision().route());
+        sales.put("prior_start", "2024-10-02");
+        assertNull(stage.evaluate(row, price, day, null, true, true).decision());
+    }
+
+    private static JSONObject issuer(String symbol, int cik) throws Exception {
+        var facts = new JSONObject();
+        for (String name : java.util.List.of("book", "sales", "cash_flow")) {
+            facts.put(name, new JSONObject().put("end", "2026-09-30").put("filed", "2026-11-01")
+                    .put("shares", "100").put("value", name.equals("cash_flow") ? "100" : "1000"));
+        }
+        facts.getJSONObject("sales").put("profit", "100").put("prior", "975");
+        return new JSONObject().put("symbol", symbol).put("cik", cik).put("sec_sic", "3571")
+                .put("independent_facts", facts);
+    }
+
+    private static JSONObject units(String unit, JSONObject... rows) throws Exception {
+        return new JSONObject().put("units", new JSONObject().put(unit, new JSONArray(java.util.List.of(rows))));
+    }
+}
