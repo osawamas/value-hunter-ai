@@ -217,6 +217,7 @@ def audit_budget(day, stocks, prices, duplicates, rows, sample_per_market, right
 
 
 MAX_CROSSCHECK_ROWS = 40
+RIGHTS_GAP_AUDIT_ROWS = 5
 
 
 def verified_valuation_rows(day, stocks, rows, rights, daily_rights, edinet, limit, batch=0, reviews=None):
@@ -240,10 +241,21 @@ def verified_valuation_rows(day, stocks, rows, rights, daily_rights, edinet, lim
         if 0 < (day - period).days <= 365 and period < hint < day:
             candidates.append((hint, code, period))
     candidates.sort()
+    basis = {code: share_basis_status(code, period, day, rights, daily_rights.get(code, ()))
+             for _, code, period in candidates}
+    complete = [entry for entry in candidates if basis[entry[1]] == "no_share_change_in_supplied_reports"]
+    counts = Counter({"eligible_finance_rows": len(candidates), "eligible_rights_verified": len(complete)})
+    counts.update("rights_" + status for status in basis.values())
+    if complete:
+        candidates = complete
+    else:
+        # Retain a small source-quality sample when the available rights data
+        # cannot support formal valuation of any candidate in this snapshot.
+        limit = min(limit, RIGHTS_GAP_AUDIT_ROWS)
     pages = (len(candidates) + limit - 1) // limit
     start = (batch % pages) * limit if pages else 0
+    counts["batch_offset"] = start
     verified = {}
-    counts = Counter({"eligible_finance_rows": len(candidates), "batch_offset": start})
     deadline = time.monotonic() + 155
     for hint, code, period in candidates[start:start + limit]:
         if time.monotonic() >= deadline:
@@ -307,7 +319,7 @@ def verified_valuation_rows(day, stocks, rows, rights, daily_rights, edinet, lim
             if not later_confirmed:
                 continue
             counts["newer_filing_share_and_book_unchanged"] += 1
-        if share_basis_status(code, period, day, rights, daily_rights.get(code, ())) != "no_share_change_in_supplied_reports":
+        if basis[code] != "no_share_change_in_supplied_reports":
             counts["share_basis_unverified"] += 1
             continue
         eps, bps = metrics["eps"], metrics["bvps"]
