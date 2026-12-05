@@ -70,3 +70,8 @@ timeout 30 adb shell pm clear "$app"
 grant_notifications
 run_phase estimated estimated.txt
 tr -d '\r' < "$RUNNER_TEMP/estimated.txt" | grep -x 'US_ESTIMATED_DELIVERY_AND_LIMIT_OK'
+
+if (( PROBE_API >= 29 )); then
+  run_phase splash_renderer splash-renderer.txt
+  tr -d '\r' < "$RUNNER_TEMP/splash-renderer.txt" | grep -x 'VH_RENDERER_FALLBACK_OK'
+fi

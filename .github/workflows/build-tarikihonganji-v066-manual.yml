@@ -69,7 +69,7 @@ jobs:
           grep -Fq "applicationIdSuffix '.diagnostic19'" android-private/app/build.gradle
           grep -Fq "versionCode 30" android-private/app/build.gradle
           grep -Fq '他力本願寺' android-private/app/src/main/java/jp/valuehunter/privatewatch/BrandHeader.java
-          grep -Fq 'drawNativeBrand' android-private/app/src/main/java/jp/valuehunter/privatewatch/SplashActivity.java
+          grep -Fq 'brand_cinematic.html' android-private/app/src/main/java/jp/valuehunter/privatewatch/SplashActivity.java
           grep -Fq 'android:name=".SplashActivity"' android-private/app/src/main/AndroidManifest.xml
           grep -Fq 'android:icon="@drawable/launcher_exact"' android-private/app/src/main/AndroidManifest.xml
           grep -Fq 'android:minWidth="110dp" android:minHeight="40dp"' android-private/app/src/main/res/xml/brand_widget_info.xml
@@ -109,6 +109,7 @@ jobs:
           python3 - <<'PY'
           import hashlib, zipfile
           names = {
+              'brand_cinematic.html': 'fedc7c31a84997a48feb67dd31b5fc2bcef8ed9912e87648199931bd33246e5e',
               'brand_header.webp': 'a41ca04197f662547c2de0f4c38fce45293077ae531724ca8862b790044b48aa',
               'brand_splash.webp': '52312e1f8f509829bc970ca667a2e2d65b036c7dac0141a255691510f9cd3ef2',
               'brand_widget.webp': '3ba0f16b84454d30343546c03afe46affc7cce02c5c4afccbdc9c7b2ea0e74e6'

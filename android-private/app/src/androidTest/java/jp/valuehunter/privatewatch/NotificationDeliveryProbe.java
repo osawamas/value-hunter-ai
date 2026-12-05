@@ -40,6 +40,7 @@ final class NotificationDeliveryProbe {
         var power = context.getSystemService(PowerManager.class);
         var history = NotificationHistory.file(context);
         var prefs = ScanWorker.prefs(context);
+        if ("splash_renderer".equals(phase)) return exerciseSplashRendererFailure(instrumentation);
         if ("estimated".equals(phase)) return estimatedDelivery(context, manager, history, prefs);
         if ("recovery".equals(phase)) return exerciseMarketRecovery(instrumentation);
         if ("archive_repair_prep".equals(phase)) return ArchivedRepairProbe.prepare(context);
@@ -451,6 +452,45 @@ final class NotificationDeliveryProbe {
             require(await(() -> !MarketNetwork.noticeRequired(context)), "Communication choice was not saved");
         } finally {
             instrumentation.runOnMainSync(activity::finish);
+        }
+    }
+
+    private static String exerciseSplashRendererFailure(Instrumentation instrumentation) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 29) return "VH_RENDERER_TERMINATION_UNAVAILABLE";
+        var context = instrumentation.getTargetContext();
+        var splashMonitor = instrumentation.addMonitor(SplashActivity.class.getName(), null, false);
+        var mainMonitor = instrumentation.addMonitor(MainActivity.class.getName(), null, false);
+        try {
+            shell(instrumentation, "am start -W -f 0x10008000 -n "
+                    + context.getPackageName() + "/jp.valuehunter.privatewatch.SplashActivity");
+            var splash = instrumentation.waitForMonitorWithTimeout(splashMonitor, 8_000);
+            require(splash != null, "Splash did not open");
+            var terminated = new java.util.concurrent.atomic.AtomicBoolean();
+            require(await(() -> {
+                instrumentation.runOnMainSync(() -> {
+                    ViewGroup content = splash.findViewById(android.R.id.content);
+                    if (content.getChildAt(0) instanceof android.webkit.WebView web
+                            && web.getWebViewRenderProcess() != null) {
+                        terminated.set(web.getWebViewRenderProcess().terminate());
+                    }
+                });
+                return terminated.get();
+            }, 4_000), "Could not terminate the cinematic WebView renderer");
+            var fallback = new java.util.concurrent.atomic.AtomicBoolean();
+            require(await(() -> {
+                instrumentation.runOnMainSync(() -> {
+                    ViewGroup content = splash.findViewById(android.R.id.content);
+                    fallback.set(content.getChildAt(0) instanceof android.widget.ImageView);
+                });
+                return fallback.get();
+            }, 4_000), "Renderer failure did not show the legacy image");
+            var main = instrumentation.waitForMonitorWithTimeout(mainMonitor, 8_000);
+            require(main != null, "Could not open home after falling back");
+            instrumentation.runOnMainSync(main::finish);
+            return "VH_RENDERER_FALLBACK_OK";
+        } finally {
+            instrumentation.removeMonitor(splashMonitor);
+            instrumentation.removeMonitor(mainMonitor);
         }
     }
 

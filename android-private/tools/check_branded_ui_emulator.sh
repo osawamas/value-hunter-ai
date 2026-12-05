@@ -4,11 +4,52 @@ app="jp.valuehunter.privatewatch.diagnostic19"
 apk="android-private/app/build/outputs/apk/debug/app-debug.apk"
 adb install "$apk"
 mkdir -p brand-ui-artifacts
-adb shell am force-stop "$app" || true
-adb shell am start -n "$app/jp.valuehunter.privatewatch.SplashActivity"
-sleep 1
-adb shell screencap -p /sdcard/vh-splash.png
-adb pull /sdcard/vh-splash.png "brand-ui-artifacts/splash-${PROBE_API}.png"
+activity="$app/jp.valuehunter.privatewatch.SplashActivity"
+old_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')
+old_rotation=$(adb shell settings get system user_rotation | tr -d '\r')
+restore_rotation() {
+    adb shell settings put system user_rotation "$old_rotation" >/dev/null
+    adb shell settings put system accelerometer_rotation "$old_auto" >/dev/null
+}
+trap restore_rotation EXIT
+adb shell settings put system accelerometer_rotation 0
+
+wait_for_phase() {
+    local phase=$1
+    for ((attempt=0; attempt<50; attempt++)); do
+        local log
+        log=$(adb logcat -d -s 'VhCinematic:I')
+        if [[ "$log" == *VH_SPLASH_FALLBACK* ]]; then
+            echo "Opening fell back to the legacy artwork" >&2
+            return 1
+        fi
+        if [[ "$log" == *"$phase"* ]]; then return; fi
+        sleep 0.2
+    done
+    echo "Opening did not reach $phase" >&2
+    return 1
+}
+
+capture_opening() {
+    local orientation=$1 rotation=$2
+    adb shell am force-stop "$app"
+    adb shell settings put system user_rotation "$rotation"
+    adb logcat -c
+    adb shell am start -n "$activity"
+    wait_for_phase VH_SPLASH_OPENING
+    adb exec-out screencap -p > "brand-ui-artifacts/opening-$orientation-${PROBE_API}.png"
+    wait_for_phase VH_SPLASH_COMPLETE
+    adb exec-out screencap -p > "brand-ui-artifacts/complete-$orientation-${PROBE_API}.png"
+    wait_for_phase VH_SPLASH_DONE
+    if cmp -s "brand-ui-artifacts/opening-$orientation-${PROBE_API}.png" \
+            "brand-ui-artifacts/complete-$orientation-${PROBE_API}.png"; then
+        echo "Opening and completed frames are identical ($orientation)" >&2
+        return 1
+    fi
+}
+
+capture_opening landscape 1
+capture_opening portrait 0
 # Wait for the actual home screen, including the first-run communication choice.
 home_ready=false
 for attempt in {1..15}; do
@@ -53,6 +94,7 @@ for f in pathlib.Path('brand-ui-artifacts').glob('*.png'):
     data=f.read_bytes()
     assert data[:8]==bytes([137,80,78,71,13,10,26,10])
     w,h=struct.unpack('>II',data[16:24])
-    assert w>=300 and h>=600,(f,w,h)
+    assert min(w,h)>=300 and max(w,h)>=600,(f,w,h)
+    assert (w>h if '-landscape-' in f.name else h>w),(f,w,h)
     print(f, w,h)
 PY
