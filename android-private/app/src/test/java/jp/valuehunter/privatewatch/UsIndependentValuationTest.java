@@ -133,6 +133,29 @@ public class UsIndependentValuationTest {
         assertNull(UsIndependentValuation.Stage.recoveryRoute(eps, sales, cash, BigDecimal.valueOf(4), day, day.minusDays(1)));
     }
 
+    @Test public void pairedOperatingEvidenceUsesMatchedPeriodsAndVerifiedHistory() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var row = issuer("TEST", 1);
+        var inputs = row.getJSONObject("independent_facts");
+        inputs.remove("book");
+        var cash = inputs.getJSONObject("cash_flow").put("sound_balance", true).put("value", "55").put("prior", "54").put("fcf", "52");
+        var sales = inputs.getJSONObject("sales").put("profit", "-40").put("value", "1600").put("prior", "1500");
+        for (var metric : java.util.List.of(cash, sales)) {
+            metric.put("accession", "verified-filing").put("start", "2025-10-01")
+                    .put("prior_start", "2024-10-01").put("prior_end", "2025-09-30");
+        }
+        var price = BigDecimal.valueOf(5);
+        var stage = new UsIndependentValuation.Stage(new JSONArray().put(row), Map.of("TEST", price), day, Map.of());
+        assertNull(stage.evaluate(row, price, day, null, false, false).decision());
+        assertEquals("paired_operating_discount", stage.evaluate(row, price, day, null).decision().route());
+        assertNull(stage.evaluate(row, price, day, day.minusDays(1)).decision());
+        cash.put("value", "90").put("prior", "95").put("fcf", "35");
+        assertNull(stage.evaluate(row, price, day, null, true, false).decision());
+        assertEquals("paired_operating_history", stage.evaluate(row, price, day, null, true, true).decision().route());
+        sales.put("prior_start", "2024-10-02");
+        assertNull(stage.evaluate(row, price, day, null, true, true).decision());
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {

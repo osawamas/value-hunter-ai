@@ -37,7 +37,8 @@ public class JpxAutomaticFinanceTest {
     @Test public void newOfficialAdjustmentRetriesHeldIssuerOnceWithoutWaitingForBackoff() {
         var prefs = preferences(new HashMap<>());
         var html = archive("決算短信〔日本基準〕(連結)", PATH)
-                .replace("自己株式の取得状況", "株式分割に関するお知らせ");
+                .replace("自己株式の取得状況",
+                        "<a href=\"/disc/14200/140120261112000000.pdf\">株式分割に関するお知らせ</a>");
         var original = sources(html, filing());
         var revision = new java.util.concurrent.atomic.AtomicReference<>("");
         var network = new JpxAutomaticFinance.Sources() {
@@ -47,6 +48,11 @@ public class JpxAutomaticFinanceTest {
 
             @Override public String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException {
                 return original.financial(disclosure);
+            }
+
+            @Override public JpxShareRights.Adjustment adjustment(String code, JpxIssuerArchive.Disclosure disclosure) {
+                if (!"matched-record-date".equals(revision.get()) || disclosure.pdfLink() == null) return null;
+                return new JpxShareRights.Adjustment(code, DAY.minusDays(1), DAY, BigDecimal.ONE, BigDecimal.valueOf(2));
             }
 
             @Override public String shareAdjustmentRevision(String code, LocalDate basisEnd) {
@@ -62,9 +68,14 @@ public class JpxAutomaticFinanceTest {
         revision.set("official-adjustment");
         var reviewed = JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 3L);
         assertEquals(1, reviewed.fetched());
-        // A queue priority is not proof: this issuer disclosure is still missing a matched PDF.
+        // The unmatched disclosure remains held even when a source revision arrives.
         assertEquals(JpxAutomaticFinance.SHARE_BASIS_HOLD, reviewed.entries().get(CODE).hold());
         assertEquals(0, JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 4L).fetched());
+        revision.set("matched-record-date");
+        var recovered = JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 5L);
+        assertEquals(1, recovered.fetched());
+        assertEquals("", recovered.entries().get(CODE).hold());
+        assertEquals(1, recovered.entries().get(CODE).annual().adjustments().size());
     }
 
     @Test public void independentPriceHistoryRequiresEveryPostHistoryTdnetDay() throws Exception {

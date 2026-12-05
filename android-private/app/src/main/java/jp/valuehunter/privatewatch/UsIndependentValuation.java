@@ -187,6 +187,11 @@ final class UsIndependentValuation {
         }
 
         Assessment evaluate(JSONObject row, BigDecimal price, LocalDate day, LocalDate split) throws JSONException {
+            return evaluate(row, price, day, split, true, false);
+        }
+
+        Assessment evaluate(JSONObject row, BigDecimal price, LocalDate day, LocalDate split,
+                            boolean pairedOperating, boolean verifiedHistory) throws JSONException {
             var direct = assess(row, price, day, split);
             var detail = new JSONObject();
             if (direct.isEmpty()) return new Assessment(direct, detail, null);
@@ -298,7 +303,54 @@ final class UsIndependentValuation {
                     if (decision == null) decision = new Decision(recovery, true, 66);
                 }
             }
+            if (decision == null && pairedOperating && quality && recentLoss) {
+                decision = pairedOperatingDecision(cash, sales, price, day, split, verifiedHistory,
+                        directHigh.isEmpty(), directCheap.isEmpty());
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        private static Decision pairedOperatingDecision(JSONObject cash, JSONObject sales, BigDecimal price,
+                LocalDate day, LocalDate split, boolean verifiedHistory, boolean noPremium, boolean noDiscount) {
+            if (cash == null || sales == null || !usable(cash, day, split) || !usable(sales, day, split)
+                    || !cash.optBoolean("sound_balance") || cash.optString("accession").isEmpty()
+                    || !cash.optString("accession").equals(sales.optString("accession"))
+                    || !cash.optString("end").equals(sales.optString("end"))
+                    || !cash.optString("filed").equals(sales.optString("filed"))) return null;
+            for (String key : List.of("start", "prior_start", "prior_end")) {
+                if (cash.optString(key).isEmpty() || !cash.optString(key).equals(sales.optString(key))) return null;
+            }
+            var shares = number(cash, "shares");
+            if (shares.signum() <= 0 || shares.compareTo(number(sales, "shares")) != 0) return null;
+            var cap = price.multiply(shares);
+            var revenue = number(sales, "value");
+            var earlierRevenue = number(sales, "prior");
+            var flow = number(cash, "value");
+            var earlierFlow = number(cash, "prior");
+            var fcf = number(cash, "fcf");
+            if (cap.signum() <= 0 || earlierRevenue.signum() <= 0 || earlierFlow.signum() <= 0
+                    || revenue.signum() <= 0 || flow.signum() <= 0 || fcf.signum() <= 0) return null;
+            boolean stableBusiness = revenue.compareTo(earlierRevenue) >= 0 && flow.compareTo(earlierFlow) >= 0;
+            if (noPremium && stableBusiness && cap.compareTo(revenue) <= 0
+                    && flow.multiply(BigDecimal.TEN).compareTo(cap) >= 0
+                    && fcf.multiply(BigDecimal.TEN).compareTo(cap) >= 0) {
+                return new Decision("paired_operating_discount", true, 64);
+            }
+            if (noPremium && verifiedHistory && revenue.compareTo(earlierRevenue) >= 0
+                    && flow.compareTo(earlierFlow.multiply(new BigDecimal("0.90"))) >= 0
+                    && cap.multiply(BigDecimal.valueOf(2)).compareTo(revenue) <= 0
+                    && flow.multiply(BigDecimal.valueOf(6)).compareTo(cap) >= 0
+                    && fcf.multiply(BigDecimal.valueOf(16)).compareTo(cap) >= 0) {
+                return new Decision("paired_operating_history", true, 66);
+            }
+            boolean subdued = revenue.compareTo(earlierRevenue.multiply(new BigDecimal("1.10"))) <= 0
+                    && flow.compareTo(earlierFlow.multiply(new BigDecimal("1.10"))) <= 0;
+            if (noDiscount && subdued && cap.compareTo(revenue.multiply(BigDecimal.valueOf(3))) >= 0
+                    && cap.compareTo(flow.multiply(BigDecimal.valueOf(25))) >= 0
+                    && cap.compareTo(fcf.multiply(BigDecimal.valueOf(25))) >= 0) {
+                return new Decision("paired_operating_premium", false, 64);
+            }
+            return null;
         }
 
         static String recoveryRoute(JSONObject eps, JSONObject sales, JSONObject cash, BigDecimal price,

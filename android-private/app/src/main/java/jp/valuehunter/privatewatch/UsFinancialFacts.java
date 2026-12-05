@@ -126,7 +126,8 @@ final class UsFinancialFacts {
                     item.put("net_cash_floor", current.value.subtract(liabilities.value).toPlainString());
                 if (route[0].equals("sales")) {
                     var prior = precedingAnnual(series, current, current.end);
-                    if (prior != null) item.put("prior", prior.value.toPlainString());
+                    if (prior != null) item.put("prior", prior.value.toPlainString())
+                            .put("prior_start", prior.start.toString()).put("prior_end", prior.end.toString());
                     var profits = facts(gaap, ifrs ? "ProfitLossAttributableToOwnersOfParent" : "NetIncomeLoss", "USD", day, foreign).stream()
                             .filter(f -> sameFiling(f, current) && fullYear(f)).collect(Collectors.toList());
                     var profit = one(profits.stream().filter(f -> samePeriod(f, current)).collect(Collectors.toList()));
@@ -136,7 +137,8 @@ final class UsFinancialFacts {
                 }
                 if (route[0].equals("cash_flow")) {
                     var prior = precedingAnnual(series, current, current.end);
-                    if (prior != null) item.put("prior", prior.value.toPlainString());
+                    if (prior != null) item.put("prior", prior.value.toPlainString())
+                            .put("prior_start", prior.start.toString()).put("prior_end", prior.end.toString());
                     var capitalSpending = facts(gaap, ifrs ? "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"
                             : "PaymentsToAcquirePropertyPlantAndEquipment", "USD", day, foreign);
                     var capex = one(capitalSpending.stream().filter(f -> samePeriod(f, current)).collect(Collectors.toList()));
@@ -156,8 +158,10 @@ final class UsFinancialFacts {
     }
 
     private static JSONObject metric(Fact fact) throws JSONException {
-        return new JSONObject().put("end", fact.end.toString()).put("filed", fact.filed.toString())
+        var result = new JSONObject().put("end", fact.end.toString()).put("filed", fact.filed.toString())
                 .put("accession", fact.accession).put("value", fact.value.toPlainString());
+        if (fact.start != null) result.put("start", fact.start.toString());
+        return result;
     }
 
     private static Fact sameInstant(JSONObject gaap, String tag, Fact anchor, LocalDate day, boolean foreign) {

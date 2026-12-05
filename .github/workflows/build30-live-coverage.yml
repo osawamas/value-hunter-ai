@@ -228,7 +228,7 @@ jobs:
             if [ -s "$data/us-public-coverage.json" ]; then
               python -c 'import json,sys; d=json.load(open(sys.argv[1])); d.update(listing_source=sys.argv[2], fsds_status=sys.argv[3], facts_only=sys.argv[4]=="true"); print(json.dumps(d))' \
                 "$data/us-public-coverage.json" "$listing_source" "$fsds_status" "$US_FACTS_ONLY" > coverage-results/us-archived-coverage.json
-              python -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("expanded_facts_comparison", {}))' coverage-results/us-archived-coverage.json
+              python -c 'import json,sys; d=json.load(open(sys.argv[1])); print({k:d.get(k) for k in ("expanded_facts_comparison","paired_operating_comparison")})' coverage-results/us-archived-coverage.json
             else
               printf '{"status":"replay_incomplete","exit_code":%s,"listing_source":"%s"}\n' "$result" "$listing_source" > coverage-results/us-archived-coverage.json
             fi

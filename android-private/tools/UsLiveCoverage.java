@@ -343,6 +343,18 @@ public final class UsLiveCoverage {
             report.put("fsds_valuation_comparison", compareFinancialInputs(day, closeSource, hash, rows,
                     prices, fx, splits, priceHistory, beforeFsds));
         }
+        var withoutPaired = new JSONObject(priceHistory.toString())
+                .put("disable_paired_operating", true).put("activity_audit", false);
+        var withPaired = new JSONObject(priceHistory.toString()).put("activity_audit", false);
+        var beforePaired = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, closeSource, hash, rows,
+                prices, fx, splits, withoutPaired), java.util.Set.of(closeSource)).rows().keySet();
+        var afterPaired = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, closeSource, hash, rows,
+                prices, fx, splits, withPaired), java.util.Set.of(closeSource)).rows().keySet();
+        var pairedAdded = afterPaired.stream().filter(symbol -> !beforePaired.contains(symbol)).sorted().toList();
+        var pairedLost = beforePaired.stream().filter(symbol -> !afterPaired.contains(symbol)).sorted().toList();
+        report.put("paired_operating_comparison", new JSONObject()
+                .put("before", beforePaired.size()).put("after", afterPaired.size())
+                .put("added_symbols", new JSONArray(pairedAdded)).put("lost_symbols", new JSONArray(pairedLost)));
         var withoutIndependent = new JSONObject(priceHistory.toString()).put("disable_independent_valuation", true);
         var beforeIndependent = UsReferenceAlerts.read(UsDeviceFinancials.screen(day, closeSource, hash, rows,
                 prices, fx, splits, withoutIndependent), java.util.Set.of(closeSource)).rows().keySet();
