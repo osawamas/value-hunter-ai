@@ -27,6 +27,7 @@ wait_for_phase() {
         local log
         log=$(adb logcat -d -s 'VhCinematic:I')
         if [[ "$log" == *VH_SPLASH_FALLBACK* ]]; then
+            printf "%s\n" "$log" >&2
             echo "Opening fell back to the legacy artwork" >&2
             return 1
         fi

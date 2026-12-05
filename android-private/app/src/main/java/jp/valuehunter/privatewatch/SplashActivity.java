@@ -23,14 +23,16 @@ import java.io.IOException;
 /** Approved cinematic artwork, entirely local. No network or JavaScript bridge. */
 public final class SplashActivity extends Activity {
     private static final String TAG = "VhCinematic";
+    private static final long WATCHDOG_MS = 12_000;
     private static final int BACKGROUND = 0xff030912;
     private static final String ASSET = "file:///android_asset/brand_cinematic.html";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WebView web;
     private boolean entered, resumed, ready, fallback;
-    private long watchdogRemaining = 12_000;
+    private boolean openingDrawn;
+    private long watchdogRemaining = WATCHDOG_MS;
     private long resumedAt;
-    private final Runnable watchdog = this::showFallback;
+    private final Runnable watchdog = () -> showFallback(openingDrawn ? "playback timeout" : "load timeout");
     private final Runnable enter = () -> {
         if (entered || isFinishing() || isDestroyed()) return;
         ready = true;
@@ -60,10 +62,10 @@ public final class SplashActivity extends Activity {
                     return true;
                 }
                 @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                    if (request.isForMainFrame()) showFallback();
+                    if (request.isForMainFrame()) showFallback("page load");
                 }
                 @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
-                    showFallback();
+                    showFallback("renderer gone");
                     return true;
                 }
             });
@@ -71,27 +73,36 @@ public final class SplashActivity extends Activity {
                 @Override public void onReceivedTitle(WebView view, String title) {
                     if (view != web || fallback) return;
                     switch (title) {
-                        case "VH_SPLASH_OPENING", "VH_SPLASH_COMPLETE" -> Log.i(TAG, title);
+                        case "VH_SPLASH_OPENING" -> {
+                            Log.i(TAG, title);
+                            if (!openingDrawn) {
+                                openingDrawn = true;
+                                // Give a cold renderer separate budgets for loading and playback.
+                                watchdogRemaining = WATCHDOG_MS;
+                                if (resumed) armWatchdog();
+                            }
+                        }
+                        case "VH_SPLASH_COMPLETE" -> Log.i(TAG, title);
                         case "VH_SPLASH_DONE" -> {
                             Log.i(TAG, title);
                             handler.removeCallbacks(watchdog);
                             handler.post(enter);
                         }
-                        case "VH_SPLASH_ERROR" -> showFallback();
+                        case "VH_SPLASH_ERROR" -> showFallback("artwork decode");
                     }
                 }
             });
             setContentView(web);
             web.loadUrl(ASSET);
         } catch (RuntimeException unavailable) {
-            showFallback();
+            showFallback("WebView unavailable");
         }
     }
 
-    private void showFallback() {
+    private void showFallback(String reason) {
         if (fallback || entered || isFinishing() || isDestroyed()) return;
         fallback = true;
-        Log.w(TAG, "VH_SPLASH_FALLBACK");
+        Log.w(TAG, "VH_SPLASH_FALLBACK " + reason);
         handler.removeCallbacks(watchdog);
         handler.removeCallbacks(enter);
         releaseWeb();
@@ -130,10 +141,15 @@ public final class SplashActivity extends Activity {
         resumed = true;
         if (web != null) {
             web.onResume();
-            resumedAt = SystemClock.uptimeMillis();
-            if (!ready) handler.postDelayed(watchdog, watchdogRemaining);
+            if (!ready) armWatchdog();
         }
         if (ready) handler.post(enter);
+    }
+
+    private void armWatchdog() {
+        handler.removeCallbacks(watchdog);
+        resumedAt = SystemClock.uptimeMillis();
+        handler.postDelayed(watchdog, watchdogRemaining);
     }
 
     @Override protected void onPause() {
