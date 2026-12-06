@@ -9,6 +9,10 @@ on:
       listing_run:
         description: Optional archived same-session listing source
         type: string
+      isolated_device_test:
+        description: Build a distinct package for first physical-device testing
+        type: boolean
+        default: false
       audit_only:
         description: Run the targeted audit without rebuilding the APK
         type: boolean
@@ -90,7 +94,12 @@ jobs:
           test "$(sha256sum launcher_original.png | cut -c1-64)" = 1bc34b1045c62b9fbe9879445891a11f8c4d5dfed9fcebb5f23074688e236be4
       - name: Verify tests and build independent APK
         working-directory: android-private
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        env:
+          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test }}
+        run: |
+          options=()
+          if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then options+=(-PisolatedDeviceTest=true); fi
+          gradle --no-daemon "${options[@]}" :app:testDebugUnitTest :app:assembleDebug
       - name: Verify generated debug APK and launcher assets
         run: |
           test -s android-private/app/build/outputs/apk/debug/app-debug.apk
@@ -120,12 +129,16 @@ jobs:
           print('Build23 brand artwork is present in output APK')
           PY
       - name: Verify installable APK signature and app identity
+        env:
+          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test }}
         run: |
           apk=android-private/app/build/outputs/apk/debug/app-debug.apk
           buildtools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$buildtools/apksigner" verify --verbose --print-certs "$apk"
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
-          grep -Eq "package: name='jp.valuehunter.privatewatch.diagnostic19' .*versionCode='30'" /tmp/build30-badging.txt
+          suffix=diagnostic19
+          if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=fieldtest1; fi
+          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='30'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
         run: |
@@ -135,7 +148,7 @@ jobs:
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: tarikihonganji-v0624-build30-diagnostic19-ui-fixed-apk
+          name: ${{ inputs.isolated_device_test && 'tarikihonganji-v0624-build30-fieldtest1-apk' || 'tarikihonganji-v0624-build30-diagnostic19-ui-fixed-apk' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt

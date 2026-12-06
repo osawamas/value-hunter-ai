@@ -121,6 +121,8 @@ def verifyBrandIcons = tasks.register('verifyBrandIcons') {
     }
 }
 
+def isolatedDeviceTest = providers.gradleProperty('isolatedDeviceTest').map { it == 'true' }.getOrElse(false)
+
 android {
     sourceSets.main.assets.srcDir(privateAssets)
     sourceSets.main.res.srcDir(generatedBrandRes)
@@ -139,6 +141,10 @@ android {
             // Temporary second diagnostic package: preserve both existing installations when CI debug signing changes.
             applicationIdSuffix '.diagnostic19'
             versionNameSuffix '-separate19'
+            if (isolatedDeviceTest) {
+                applicationIdSuffix '.fieldtest1'
+                versionNameSuffix '-fieldtest1'
+            }
         }
     }
     compileOptions {
