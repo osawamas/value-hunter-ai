@@ -80,10 +80,14 @@ set_rotation 0
 # Wait for the actual home screen, including the first-run communication choice.
 home_ready=false
 for attempt in {1..15}; do
-    if ! timeout 8 adb shell uiautomator dump /sdcard/vh-window.xml >/dev/null; then
+    remote=/data/local/tmp/vh-window.xml
+    adb shell rm -f "$remote"
+    if ! timeout 8 adb shell uiautomator dump "$remote" >/dev/null ||
+            ! adb exec-out cat "$remote" >brand-ui-artifacts/window.xml 2>/dev/null ||
+            ! grep -q '</hierarchy>' brand-ui-artifacts/window.xml; then
+        sleep 1
         continue
     fi
-    adb pull /sdcard/vh-window.xml brand-ui-artifacts/window.xml >/dev/null
     screen=$(python3 - <<'PY_SCREEN'
 import re
 import xml.etree.ElementTree as ET
