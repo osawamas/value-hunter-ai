@@ -504,8 +504,12 @@ final class NotificationDeliveryProbe {
             context.startActivity(launch);
             var activity = instrumentation.waitForMonitorWithTimeout(monitor, 12_000);
             require(activity != null, "Main activity did not start");
-            require(await(() -> activity.getWindow().getDecorView().getHeight() > 0),
-                    "Main activity did not lay out");
+            require(await(() -> {
+                var laidOut = new java.util.concurrent.atomic.AtomicBoolean();
+                instrumentation.runOnMainSync(() ->
+                        laidOut.set(activity.getWindow().getDecorView().getHeight() > 0));
+                return laidOut.get();
+            }, 12_000), "Main activity did not lay out");
             return activity;
         } finally {
             instrumentation.removeMonitor(monitor);

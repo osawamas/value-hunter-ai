@@ -95,7 +95,7 @@ import xml.etree.ElementTree as ET
 nodes = ET.parse("brand-ui-artifacts/window.xml").iter("node")
 app_nodes = [node for node in nodes if node.get("package") == "jp.valuehunter.privatewatch.diagnostic19"]
 for node in app_nodes:
-    if node.get("text") in {"通信オフで使う", "閉じる"} and node.get("clickable") == "true":
+    if {node.get("text"), node.get("content-desc")} & {"通信オフで使う", "閉じる"}:
         bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
         if bounds:
             x1, y1, x2, y2 = map(int, bounds.groups())
@@ -104,7 +104,7 @@ for node in app_nodes:
 else:
     texts = {node.get("text", "") for node in app_nodes}
     descriptions = {node.get("content-desc", "") for node in app_nodes}
-    if any("銘柄分析" in item for item in texts | descriptions) and any("割安判定" in item for item in texts):
+    if any("銘柄分析" in item for item in texts | descriptions) and any("割安判定" in item for item in texts | descriptions):
         print("home")
 PY_SCREEN
     )
@@ -117,6 +117,8 @@ PY_SCREEN
 done
 if [[ "$home_ready" != true ]]; then
     echo "Home navigation did not appear after launch" >&2
+    adb exec-out screencap -p > "brand-ui-artifacts/home-unverified-${PROBE_API}.png"
+    adb logcat -d -s 'AndroidRuntime:E' 'chromium:E' 'VhCinematic:I'
     exit 1
 fi
 adb exec-out screencap -p > "brand-ui-artifacts/home-${PROBE_API}.png"
