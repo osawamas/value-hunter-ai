@@ -327,8 +327,18 @@ public final class MainActivity extends Activity {
         showDetail.setOnClickListener(view -> checkDetails());
 
         render();
-        installApprovedUi();
-        scrollToFocus(getIntent().getStringExtra("focus"));
+        shell.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View view, int left, int top, int right, int bottom,
+                                                 int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if (right <= left || bottom <= top) return;
+                view.removeOnLayoutChangeListener(this);
+                view.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    installApprovedUi();
+                    scrollToFocus(getIntent().getStringExtra("focus"));
+                });
+            }
+        });
         String draft = saved == null ? null : saved.getString(METER_DRAFT);
         if (draft != null && !MarketNetwork.noticeRequired(this)) {
             showValueAlertMeter(ValueAlertMeter.Thresholds.read(draft));
