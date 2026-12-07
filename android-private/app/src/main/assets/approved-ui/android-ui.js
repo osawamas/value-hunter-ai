@@ -109,6 +109,7 @@ function receive(data) {
     if(selected<0)go(detailFrom);
   }
   Object.assign(prefs,data.prefs);
+  document.querySelectorAll("[data-sec-status]").forEach(node=>node.textContent=secStatus());
   applyMotion();
   updateDashboard();
   if(route!=='home'&&(document.activeElement && document.activeElement.tagName)!=='INPUT'

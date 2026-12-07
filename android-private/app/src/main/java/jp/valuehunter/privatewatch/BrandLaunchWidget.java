@@ -6,13 +6,7 @@ import android.appwidget.AppWidgetProvider;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.LinearGradient;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RectF;
-import android.graphics.Shader;
-import android.graphics.Typeface;
+import android.graphics.BitmapFactory;
 import android.os.Build;
 import android.widget.RemoteViews;
 
@@ -37,43 +31,10 @@ public final class BrandLaunchWidget extends AppWidgetProvider {
         manager.updateAppWidget(id,remote);
     }
     private static Bitmap draw(Context context) {
-        int w=720,h=300;
-        Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
-        Canvas c=new Canvas(out);
-        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-        RectF bounds=new RectF(8,8,w-8,h-8);
-        c.save();
-        Path clip=new Path();clip.addRoundRect(bounds,46,46,Path.Direction.CW);c.clipPath(clip);
-        p.setShader(new LinearGradient(0,0,w,h,0xff091b30,0xff020916,Shader.TileMode.CLAMP));
-        c.drawRect(bounds,p);p.setShader(null);
-        for(int i=0;i<8;i++){
-            Path ribbon=new Path();
-            float y=h*.85f+i*6;
-            ribbon.moveTo(0,y);ribbon.cubicTo(w*.35f,y-16,w*.55f,y+50,w,y-110);
-            p.setColor(i%2==0?0xaa805036:0x66795649);
-            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.6f);
-            c.drawPath(ribbon,p);
+        try (var source = context.getAssets().open("brand_widget_approved_01.webp")) {
+            return BitmapFactory.decodeStream(source);
+        } catch (java.io.IOException unavailable) {
+            return BrandEmblem.bitmap(context);
         }
-        p.setStyle(Paint.Style.STROKE);p.setColor(0xffe9c45e);p.setStrokeWidth(5f);
-        c.drawRoundRect(new RectF(11,11,w-11,h-11),43,43,p);
-        p.setColor(0xfff8e1a0);p.setStrokeWidth(1.6f);
-        c.drawRoundRect(new RectF(15,15,w-15,h-15),39,39,p);
-        p.setStyle(Paint.Style.FILL);
-        Bitmap emblem = BrandEmblem.bitmap(context);
-        float scale = 230f / Math.max(emblem.getWidth(), emblem.getHeight());
-        float width = emblem.getWidth() * scale, height = emblem.getHeight() * scale;
-        c.drawBitmap(emblem, null, new RectF(153 - width / 2, 150 - height / 2,
-                153 + width / 2, 150 + height / 2), p);
-        p.setColor(0xffdcb75c);p.setStrokeWidth(2);c.drawRect(292,52,294,247,p);
-        p.setTypeface(Typeface.create("serif",Typeface.BOLD));
-        p.setColor(0xffffdfc1);p.setTextSize(63);
-        c.drawText("他力本願寺",318,135,p);
-        p.setTypeface(Typeface.create("serif",Typeface.NORMAL));p.setTextSize(33);
-        p.setColor(0xffe6af89);c.drawText("VALUE HUNTER AI",319,196,p);
-        p.setShader(new LinearGradient(310,218,705,218,
-                new int[]{0x007f3e24,0xffffc58c,0x00ffb874},null,Shader.TileMode.CLAMP));
-        c.drawRect(310,218,695,223,p);p.setShader(null);
-        c.restore();
-        return out;
     }
 }

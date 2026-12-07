@@ -16,7 +16,7 @@ grep -Fq 'BrandNav.create(this' "$src/MainActivity.java"
 grep -Fq 'getStringExtra("focus")' "$src/MainActivity.java"
 grep -Fq 'BrandEmblem.create' "$src/BrandHeader.java"
 grep -Fq 'brand_splash.webp' "$src/SplashActivity.java"
-grep -Fq 'BrandEmblem.bitmap' "$src/BrandLaunchWidget.java"
+grep -Fq 'brand_widget_approved_01.webp' "$src/BrandLaunchWidget.java"
 grep -Fq 'setOnClickPendingIntent' "$src/BrandLaunchWidget.java"
 grep -Fq 'android:targetCellWidth="2" android:targetCellHeight="1"' android-private/app/src/main/res/xml/brand_widget_info.xml
 grep -Fq 'android:scaleType="fitCenter"' android-private/app/src/main/res/layout/brand_widget.xml

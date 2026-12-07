@@ -396,14 +396,18 @@ public final class MainActivity extends Activity {
         field.setText(SecAccess.contact(this));
         field.setHint("contact@example.com");
         var dialog = new AlertDialog.Builder(this)
-                .setTitle("SEC自動取得の連絡先")
-                .setMessage("米国SECの公式データ取得には、利用者の連絡先メールが必要。設定したメールはSEC宛の通信ヘッダーだけに送信される。端末内に保存し、診断ログには表示しない。")
+                .setTitle("SEC財務取得用メールアドレス")
+                .setMessage("米国SECから財務を取得するための連絡先です。通知やアカウント登録には使いません。日本株のみ利用する場合は省略でき、後から設定できます。")
                 .setView(field)
                 .setNegativeButton("キャンセル", null)
-                .setPositiveButton("保存して再取得", (d, button) -> {
+                .setPositiveButton("保存", null)
+                .create();
+        if (dialog.getWindow() != null) dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
                     var address = field.getText().toString().trim();
                     if (!SecAccess.validEmail(address)) {
-                        Toast.makeText(this, "メールアドレスの形式を確認して", Toast.LENGTH_LONG).show();
+                        field.setError("メールアドレスの形式を確認してください");
                         return;
                     }
                     if (!state.edit().putString(SecAccess.CONTACT_KEY, address).commit()) {
@@ -412,11 +416,11 @@ public final class MainActivity extends Activity {
                     }
                     DiagnosticLog.record(this, DiagnosticLog.Area.US_FINANCE, "SEC連絡先を端末に設定");
                     if (MarketNetwork.requested()) UsSecFinanceWorker.contactUpdated(this);
-                    Toast.makeText(this, "保存した。米国株財務の再取得を予約", Toast.LENGTH_SHORT).show();
-                    recreate();
-                })
-                .create();
-        dialog.show();
+                    Toast.makeText(this, MarketNetwork.requested() ? "保存しました。通信条件が整い次第、米国株財務を確認します。"
+                            : "保存しました。相場通信を再開すると取得できます。", Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                    render();
+                });
     }
 
     private void showEstimatedValue() {
@@ -612,7 +616,8 @@ public final class MainActivity extends Activity {
                 .put("wake", state.getBoolean(NotificationScreenWake.ENABLED, true))
                 .put("wifi", MarketNetwork.wifiOnly()).put("stop", !MarketNetwork.requested())
                 .put("motion", state.getBoolean("approved_ui_motion", true))
-                .put("keep", state.getBoolean("brand_signage_keep_awake", false));
+                .put("keep", state.getBoolean("brand_signage_keep_awake", false))
+                .put("secConfigured", SecAccess.validEmail(SecAccess.contact(this)));
     }
 
     void approvedAction(String name, org.json.JSONObject data) {
@@ -656,6 +661,7 @@ public final class MainActivity extends Activity {
                 scrollToFocus("notifications");
             }
             case "notificationSettings" -> openAlertSettings();
+            case "secContact" -> showSecContactSettings();
             case "battery" -> {
                 try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
                 catch (android.content.ActivityNotFoundException unavailable) {
