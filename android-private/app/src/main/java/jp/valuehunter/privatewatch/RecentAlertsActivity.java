@@ -18,8 +18,8 @@ import java.util.Locale;
 
 /** Persistent, offline-readable notifications from today and previous three JST days. */
 public final class RecentAlertsActivity extends Activity {
-    private static final int NAVY=0xff091b2e, COPPER=0xffb97650,
-            INK=0xff162a3d, CREAM=0xfffffbf6, MUTED=0xff526070;
+    private static final int NAVY=0xff091b2e, COPPER=0xffefc760,
+            INK=0xffedf1f7, CREAM=0xff071320, MUTED=0xffa8b9cb;
     private int dp(int d) {return Math.round(d*getResources().getDisplayMetrics().density);}
     private TextView text(String value,int size,int color,boolean bold) {
         var view=new TextView(this);
@@ -30,7 +30,7 @@ public final class RecentAlertsActivity extends Activity {
     }
     private GradientDrawable cardShape() {
         var bg=new GradientDrawable();
-        bg.setColor(Color.WHITE);bg.setCornerRadius(dp(16));bg.setStroke(dp(1),0xffdcc6b4);
+        bg.setColor(0xff101f31);bg.setCornerRadius(dp(16));bg.setStroke(dp(1),0xff33465b);
         return bg;
     }
     @Override public void onCreate(Bundle state) {

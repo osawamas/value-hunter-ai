@@ -39,14 +39,14 @@ import java.util.Locale;
 public final class MainActivity extends Activity {
     private static final String METER_DRAFT = "valueMeterDraft";
     private static final String PAUSED = "public_jpx_watch_paused";
-    private static final int PAGE = 0xfffffbf6;
-    private static final int SURFACE = 0xffffffff;
+    private static final int PAGE = 0xff071320;
+    private static final int SURFACE = 0xff101f31;
     private static final int FOREST = 0xff091b2e;
-    private static final int INK = 0xff142336;
-    private static final int MUTED = 0xff536071;
-    private static final int LIGHT_TEXT = 0xffffe3ca;
-    private static final int ACCENT = 0xffd79b72;
-    private static final int OUTLINE = 0xffdac8ba;
+    private static final int INK = 0xffedf1f7;
+    private static final int MUTED = 0xffa8b9cb;
+    private static final int LIGHT_TEXT = 0xfff8e1a0;
+    private static final int ACCENT = 0xffefc760;
+    private static final int OUTLINE = 0xff33465b;
 
     private ScrollView rootScroll;
     private View notificationSection;
@@ -54,6 +54,14 @@ public final class MainActivity extends Activity {
     private SharedPreferences state;
     private Switch monitorSwitch;
     private TextView monitorStatus;
+    private final TextView[] phaseLabels = new TextView[4];
+    private final android.widget.ProgressBar[] phaseSpinners = new android.widget.ProgressBar[4];
+    private final BrandMarketGauge[] gauges = new BrandMarketGauge[2];
+    private Switch notificationSwitch;
+    private TextView marketMeters;
+    private final Button[] resultBadges = new Button[3];
+    private AlertDialog signage;
+    private TextView signageStatus;
     private TextView notificationStatus;
     private TextView communicationStatus;
     private Switch networkSwitch;
@@ -92,7 +100,7 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         getWindow().setStatusBarColor(FOREST);
         getWindow().setNavigationBarColor(PAGE);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().getDecorView().setSystemUiVisibility(0);
         state = ScanWorker.prefs(this);
         ScanWorker.cancelLegacyApiWork(this);
 
@@ -123,6 +131,48 @@ public final class MainActivity extends Activity {
         monitorStatus = label(hero, "", 15, ACCENT, true, 10);
         label(hero, "新しく条件に入った銘柄を無音で通知", 13, LIGHT_TEXT, false, 5);
 
+        var dashboard = section(content, SURFACE, true);
+        label(dashboard, "相場監視ダッシュボード", 20, ACCENT, true, 0);
+        String[] phases = {"データ収集", "割安判定", "結果整理", "通知・保存"};
+        int[] colors = {0xff38f49a, 0xff45c7ff, 0xfff1c760, 0xffc78cff};
+        var phaseRow = new LinearLayout(this);
+        phaseRow.setOrientation(getResources().getConfiguration().screenWidthDp < 420
+                ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        place(dashboard, phaseRow, 8);
+        for (int i = 0; i < phases.length; i++) {
+            var stage = new TextView(this);
+            stage.setText("◉ " + phases[i]);
+            stage.setContentDescription(phases[i]);
+            stage.setTextColor(colors[i]);
+            stage.setPadding(dp(6), dp(7), dp(6), dp(7));
+            stage.setTextSize(13);
+            var cell = new LinearLayout(this);
+            cell.setGravity(Gravity.CENTER_VERTICAL);
+            var spinner = new android.widget.ProgressBar(this);
+            spinner.setIndeterminateTintList(ColorStateList.valueOf(colors[i]));
+            spinner.setVisibility(View.GONE);
+            cell.addView(spinner, new LinearLayout.LayoutParams(dp(22), dp(22)));
+            cell.addView(stage);
+            phaseRow.addView(cell, phaseRow.getOrientation() == LinearLayout.VERTICAL
+                    ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1f));
+            phaseLabels[i] = stage;
+            phaseSpinners[i] = spinner;
+        }
+        var meters = new LinearLayout(this);
+        place(dashboard, meters, 8);
+        gauges[0] = new BrandMarketGauge(this, "日本株", colors[0]);
+        gauges[1] = new BrandMarketGauge(this, "米国株", colors[1]);
+        for (var gauge : gauges) meters.addView(gauge, new LinearLayout.LayoutParams(0, dp(116), 1f));
+        marketMeters = label(dashboard, "", 14, LIGHT_TEXT, false, 8);
+        for (int i = 0; i < resultBadges.length; i++) {
+            var badge = button(dashboard, ValueAlertMeter.LABELS.get(i + 1), PAGE, 5);
+            badge.setTextColor(new int[]{0xff50e99f, 0xffefca68, 0xffff737a}[i]);
+            badge.setOnClickListener(v -> startActivity(new Intent(this, CurrentCandidatesActivity.class)));
+            resultBadges[i] = badge;
+        }
+        button(dashboard, "初期設定・確認", PAGE, 6).setOnClickListener(v -> showSetupWizard());
+        button(dashboard, "相場監視 司令室", PAGE, 6).setOnClickListener(v -> showSignage());
+
         var communication = section(content, SURFACE, true);
         networkSwitch = optionSwitch(communication, "相場データの通信", MarketNetwork.requested());
         wifiSwitch = optionSwitch(communication, "Wi-Fi接続時のみ更新", MarketNetwork.wifiOnly());
@@ -148,7 +198,7 @@ public final class MainActivity extends Activity {
         var notifications = section(content, SURFACE, true);
         notificationSection=notifications;
         label(notifications, "通知", 19, INK, true, 0);
-        var notificationSwitch = optionSwitch(notifications, "無音通知", ScanWorker.notificationsRequested(this));
+        notificationSwitch = optionSwitch(notifications, "無音通知", ScanWorker.notificationsRequested(this));
         notificationSwitch.setOnCheckedChangeListener((view, checked) -> {
             ScanWorker.setNotificationsRequested(state, checked);
             DiagnosticLog.record(this, DiagnosticLog.Area.ALERT, checked ? "設定で通知オン" : "設定で通知オフ");
@@ -288,6 +338,10 @@ public final class MainActivity extends Activity {
     }
     private void scrollToFocus(String focus) {
         if(rootScroll==null || focus==null)return;
+        if ("wizard".equals(focus) || "signage".equals(focus)) {
+            rootScroll.post(() -> { if ("wizard".equals(focus)) showSetupWizard(); else showSignage(); });
+            return;
+        }
         View target="us".equals(focus)?usSection:"notifications".equals(focus)?notificationSection:null;
         rootScroll.post(()->rootScroll.smoothScrollTo(0,target==null?0:target.getTop()));
     }
@@ -442,6 +496,7 @@ public final class MainActivity extends Activity {
     }
 
     private void render() {
+        renderDashboard();
         jpxCoverage.setText(MarketCoverage.JPX.summary(state));
         usCoverage.setText(MarketCoverage.US.summary(state));
         jpxCoverageButton.setEnabled(MarketCoverage.JPX.available(state));
@@ -484,6 +539,139 @@ public final class MainActivity extends Activity {
         if (!update.isEmpty()) report = update + (report.isEmpty() ? "" : "\n" + report);
         lastCheck.setText(!report.isEmpty() ? report : !connected ? "保存済みの確認結果はまだない"
                 : active ? "初回の東証日報を確認待ち" : "自動監視をオンにすると確認を開始");
+    }
+
+    private void renderDashboard() {
+        boolean connected = MarketNetwork.allowed();
+        String jp = MarketUpdate.JPX.display(state);
+        String us = MarketUpdate.US_CLOSE.display(state);
+        String finance = MarketUpdate.US_FINANCE.display(state);
+        boolean collecting = connected && (jp.startsWith("更新中") || us.startsWith("更新中"));
+        boolean judging = connected && finance.startsWith("更新中");
+        boolean failed = java.util.Arrays.stream(MarketFreshness.values()).anyMatch(market ->
+                market.phase(state) == MarketFreshness.Phase.ERROR || market.phase(state) == MarketFreshness.Phase.NEXT_CHECK);
+        String[] phases = {"データ収集", "割安判定", "結果整理", "通知・保存"};
+        boolean[] running = {collecting, judging, false, false};
+        boolean[] completed = {!jp.isEmpty() || !us.isEmpty(), !finance.isEmpty(),
+                MarketCoverage.JPX.available(state) || MarketCoverage.US.available(state),
+                NotificationHistory.file(this).isFile()};
+        for (int i = 0; i < phases.length; i++) {
+            String status = running[i] ? "実行中" : completed[i] ? "記録あり"
+                    : !connected ? "通信停止" : i == 0 && failed ? "取得異常" : "待機";
+            phaseLabels[i].setText("◉ " + phases[i] + " · " + status);
+            phaseSpinners[i].setVisibility(running[i] ? View.VISIBLE : View.GONE);
+        }
+        String marketText = "日本株\n" + MarketCoverage.JPX.summary(state)
+                + "\n\n米国株\n" + MarketCoverage.US.summary(state);
+        gauges[0].update(MarketCoverage.JPX.summary(state));
+        gauges[1].update(MarketCoverage.US.summary(state));
+        marketMeters.setText(marketText);
+        if (signageStatus != null) signageStatus.setText(marketText + "\n\n" + monitorStatus.getText());
+        int[] counts = new int[4];
+        boolean available = false;
+        var thresholds = ValueAlertMeter.Thresholds.read(state.getString(ValueAlertPreview.SETTINGS, ""));
+        for (var market : ValueAlertPreview.Market.values()) {
+            var latest = ValueAlertPreview.history(state, market).latest();
+            if (latest == null) continue;
+            available = true;
+            for (var entry : latest.rows().values()) {
+                if (entry.shares() > 0) counts[entry.score().level(thresholds)]++;
+            }
+        }
+        for (int i = 0; i < resultBadges.length; i++) {
+            resultBadges[i].setText(ValueAlertMeter.LABELS.get(i + 1) + " · "
+                    + (available ? counts[i + 1] + "件" : "未確認"));
+        }
+    }
+
+    void showSetupWizard() {
+        showSetupStep(0, new SetupDraft());
+    }
+
+    private final class SetupDraft {
+        final boolean[] confirmed = new boolean[4];
+        boolean alerts = ScanWorker.notificationsRequested(MainActivity.this);
+        boolean network = MarketNetwork.requested();
+        boolean wifi = MarketNetwork.wifiOnly();
+    }
+
+    private void showSetupStep(int step, SetupDraft draft) {
+        boolean[] confirmed = draft.confirmed;
+        String[] titles = {"通知の設定", "省電力設定の確認", "監視市場・通信設定", "投資予算の確認"};
+        var panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(12), dp(18), dp(12));
+        panel.addView(BrandEmblem.create(this), new LinearLayout.LayoutParams(dp(72), dp(72)));
+        int reviewed = 0;
+        for (boolean done : confirmed) if (done) reviewed++;
+        label(panel, "初期設定 · " + reviewed + " / 4 項目確認", 16, ACCENT, true, 5);
+        switch (step) {
+            case 0 -> {
+                var requested = optionSwitch(panel, "無音通知", draft.alerts);
+                requested.setOnCheckedChangeListener((v, checked) -> draft.alerts = checked);
+                button(panel, "端末の通知設定", PAGE, 4).setOnClickListener(v -> openAlertSettings());
+            }
+            case 1 -> {
+                var power = getSystemService(android.os.PowerManager.class);
+                label(panel, power != null && power.isIgnoringBatteryOptimizations(getPackageName())
+                        ? "電池の最適化 · 対象外" : "電池の最適化 · バックグラウンド制限を確認してください", 14, LIGHT_TEXT, false, 6);
+                button(panel, "端末の電池設定", PAGE, 4).setOnClickListener(v -> {
+                    var intent = new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                    try { startActivity(intent); } catch (android.content.ActivityNotFoundException unavailable) {
+                        startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+                    }
+                });
+            }
+            case 2 -> {
+                label(panel, "日本株・米国株", 14, LIGHT_TEXT, false, 5);
+                var network = optionSwitch(panel, "相場データの通信", draft.network);
+                network.setOnCheckedChangeListener((v, checked) -> draft.network = checked);
+                var wifi = optionSwitch(panel, "Wi-Fi接続時のみ更新", draft.wifi);
+                wifi.setOnCheckedChangeListener((v, checked) -> draft.wifi = checked);
+            }
+            default -> label(panel, "投資予算 100,000円 · 現行判定の固定上限", 15, LIGHT_TEXT, false, 6);
+        }
+        var scroll = new ScrollView(this);
+        scroll.addView(panel);
+        var dialog = new AlertDialog.Builder(this).setTitle(titles[step]).setView(scroll)
+                .setNegativeButton("閉じる", null)
+                .setPositiveButton(step == 3 ? "確認を保存" : "確認して次へ", (d, which) -> {
+                    confirmed[step] = true;
+                    if (step < 3) showSetupStep(step + 1, draft);
+                    else {
+                        notificationSwitch.setChecked(draft.alerts);
+                        if (MarketNetwork.wifiOnly() != draft.wifi) wifiSwitch.performClick();
+                        if (MarketNetwork.requested() != draft.network) applyMarketNetworkPreference(draft.network);
+                        state.edit().putBoolean("brand_setup_confirmed", true).apply();
+                    }
+                });
+        if (step > 0) dialog.setNeutralButton("戻る", (d, which) -> showSetupStep(step - 1, draft));
+        dialog.show();
+    }
+
+    void showSignage() {
+        if (signage != null && signage.isShowing()) return;
+        var panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(12), dp(18), dp(12));
+        panel.addView(BrandEmblem.create(this), new LinearLayout.LayoutParams(dp(84), dp(84)));
+        signageStatus = label(panel, "", 16, LIGHT_TEXT, false, 8);
+        var keep = optionSwitch(panel, "スリープ防止", state.getBoolean("brand_signage_keep_awake", false));
+        keep.setOnCheckedChangeListener((v, checked) -> {
+            state.edit().putBoolean("brand_signage_keep_awake", checked).apply();
+            panel.setKeepScreenOn(checked);
+        });
+        panel.setKeepScreenOn(keep.isChecked());
+        var scroll = new ScrollView(this);
+        scroll.addView(panel);
+        signage = new AlertDialog.Builder(this).setTitle("相場監視 司令室").setView(scroll)
+                .setPositiveButton("通常画面", null).create();
+        signage.setOnDismissListener(d -> {
+            panel.setKeepScreenOn(false);
+            signageStatus = null;
+        });
+        renderDashboard();
+        signage.show();
     }
 
     private static void appendUpdateStatus(StringBuilder target, String label, String status) {

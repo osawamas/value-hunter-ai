@@ -103,11 +103,11 @@ jobs:
       - name: Verify generated debug APK and launcher assets
         run: |
           test -s android-private/app/build/outputs/apk/debug/app-debug.apk
-          test -s android-private/app/build/generated/brandRes/drawable/launcher_exact.png
-          test -s android-private/app/build/generated/brandRes/drawable/launcher_foreground.png
+          test -s android-private/app/src/main/res/drawable-nodpi/launcher_exact.png
+          test -s android-private/app/src/main/res/drawable-nodpi/launcher_foreground.png
           python3 - <<'PY'
           import struct, pathlib
-          root=pathlib.Path('android-private/app/build/generated/brandRes/drawable')
+          root=pathlib.Path('android-private/app/src/main/res/drawable-nodpi')
           for name in ('launcher_exact.png', 'launcher_foreground.png'):
               png=(root/name).read_bytes()
               assert png[:8] == bytes([137, 80, 78, 71, 13, 10, 26, 10]), name
@@ -119,6 +119,7 @@ jobs:
           import hashlib, zipfile
           names = {
               'brand_cinematic.html': '5e4a96f3881e1a68b169d946d26d6b17c116ac6d963799f68cb59f74532e366c',
+              'VH_OFFICIAL_GOLD_EMBLEM_20261208.webp': '84849ff62b3008de1d4be3ea561894f0cb056b9940bb4a2ac472f076a63bbbb7',
               'brand_header.webp': 'a41ca04197f662547c2de0f4c38fce45293077ae531724ca8862b790044b48aa',
               'brand_splash.webp': '52312e1f8f509829bc970ca667a2e2d65b036c7dac0141a255691510f9cd3ef2',
               'brand_widget.webp': '3ba0f16b84454d30343546c03afe46affc7cce02c5c4afccbdc9c7b2ea0e74e6'
@@ -137,7 +138,7 @@ jobs:
           "$buildtools/apksigner" verify --verbose --print-certs "$apk"
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
           suffix=diagnostic19
-          if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=fieldtest1; fi
+          if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=fieldtest2; fi
           grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='30'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
@@ -148,7 +149,7 @@ jobs:
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.isolated_device_test && 'tarikihonganji-v0624-build30-fieldtest1-apk' || 'tarikihonganji-v0624-build30-diagnostic19-ui-fixed-apk' }}
+          name: ${{ inputs.isolated_device_test && 'tarikihonganji-v0624-build30-fieldtest2-apk' || 'tarikihonganji-v0624-build30-diagnostic19-ui-fixed-apk' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt

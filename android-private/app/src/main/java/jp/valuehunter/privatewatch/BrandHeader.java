@@ -3,10 +3,6 @@ package jp.valuehunter.privatewatch;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.graphics.Color;
-import android.graphics.BitmapFactory;
-import android.widget.ImageView;
-import java.io.IOException;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
@@ -20,50 +16,18 @@ final class BrandHeader {
     private BrandHeader() {}
 
     static View create(Activity activity) {
-        // The approved header is a 941x246 image recovered from build 23.
-        // It must be USED, not merely placed in assets/ after the APK was signed.
-        // With adjustViewBounds, every tablet keeps its original 941:246 ratio.
-        try (var stream = activity.getAssets().open("brand_header.webp")) {
-            var original = BitmapFactory.decodeStream(stream);
-            if (original != null) {
-                FrameLayout frame = new FrameLayout(activity);
-                frame.setBackgroundColor(0xff05111d);
-                ImageView image = new ImageView(activity) {
-                    @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                        int width = View.MeasureSpec.getSize(widthSpec);
-                        if (width <= 0) width = activity.getResources().getDisplayMetrics().widthPixels;
-                        // The approved build23 header is exactly 941 x 246.
-                        setMeasuredDimension(width, Math.max(1, Math.round(width * 246f / 941f)));
-                    }
-                };
-                image.setImageBitmap(original);
-                image.setScaleType(ImageView.ScaleType.FIT_XY);
-                image.setContentDescription("他力本願寺 VALUE HUNTER AI");
-                frame.addView(image, new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.WRAP_CONTENT));
-                View menuHit = new View(activity);
-                menuHit.setContentDescription("他力本願寺のメニュー");
-                menuHit.setClickable(true);
-                menuHit.setFocusable(true);
-                FrameLayout.LayoutParams hitParams = new FrameLayout.LayoutParams(
-                        dp(activity, 74), dp(activity, 92), Gravity.TOP | Gravity.END);
-                frame.addView(menuHit, hitParams);
-                menuHit.setOnClickListener(v -> showBrandMenu(activity));
-                return frame;
-            }
-        } catch (IOException ignored) {
-            // Native offline header below is only the emergency fallback.
-        }
         FrameLayout root = new FrameLayout(activity);
-        root.setBackground(new CopperWaveDrawable());
-        root.setMinimumHeight(dp(activity, 152));
+        var panel = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff101e31, 0xff060e1a});
+        panel.setStroke(dp(activity, 1), 0xff5e4b2b);
+        root.setBackground(panel);
+        root.setMinimumHeight(dp(activity, 132));
 
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(activity, 18), dp(activity, 14), dp(activity, 14), dp(activity, 18));
-        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(-1, dp(activity, 152));
+        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(-1, dp(activity, 132));
         root.addView(row, rp);
 
         View emblem = BrandEmblem.create(activity);
@@ -75,14 +39,15 @@ final class BrandHeader {
         tp.leftMargin = dp(activity, 13);
         row.addView(titles, tp);
 
-        TextView name = text(activity, "他力本願寺", 26, 0xffffe4cf, true);
+        TextView name = text(activity, "他力本願寺", 24, 0xfff8e1a0, true);
         titles.addView(name);
-        TextView brand = text(activity, "VALUE HUNTER AI", 15, 0xffdfac87, true);
+        TextView brand = text(activity, "VALUE HUNTER AI", 14, 0xffefc760, true);
         brand.setLetterSpacing(.065f);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
         bp.topMargin = dp(activity, 5);
         titles.addView(brand, bp);
 
+        titles.addView(text(activity, "株式市場監視・割安判定システム", 11, 0xffaabed0, false));
         TextView menu = text(activity, "⋮", 27, 0xffffdfc4, true);
         menu.setGravity(Gravity.CENTER);
         menu.setContentDescription("他力本願寺のメニュー");
@@ -93,18 +58,7 @@ final class BrandHeader {
         background.setCornerRadius(dp(activity, 16));
         menu.setBackground(background);
         row.addView(menu, new LinearLayout.LayoutParams(dp(activity, 40), dp(activity, 48)));
-        menu.setOnClickListener(v -> new AlertDialog.Builder(activity)
-                .setTitle("他力本願寺")
-                .setItems(new String[]{"ホーム", "デバッグ診断", "閉じる"}, (dialog, which) -> {
-                    if (which == 0 && !(activity instanceof MainActivity)) {
-                        Intent intent = new Intent(activity, MainActivity.class);
-                        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                        activity.startActivity(intent);
-                        activity.finish();
-                    } else if (which == 1 && !(activity instanceof DebugDiagnosticsActivity)) {
-                        activity.startActivity(new Intent(activity, DebugDiagnosticsActivity.class));
-                    }
-                }).show());
+        menu.setOnClickListener(v -> showBrandMenu(activity));
         return root;
     }
 
@@ -113,7 +67,7 @@ final class BrandHeader {
         result.setText(value);
         result.setTextSize(sp);
         result.setTextColor(color);
-        result.setSingleLine(true);
+        result.setMaxLines(2);
         result.setIncludeFontPadding(false);
         if (bold) result.setTypeface(Typeface.create("serif", Typeface.BOLD));
         return result;
@@ -121,7 +75,7 @@ final class BrandHeader {
 
     private static void showBrandMenu(Activity activity) {
         new AlertDialog.Builder(activity).setTitle("他力本願寺")
-                .setItems(new String[]{"ホーム", "デバッグ診断", "閉じる"}, (dialog, which) -> {
+                .setItems(new String[]{"ホーム", "デバッグ診断", "初期設定・確認", "相場監視 司令室"}, (dialog, which) -> {
                     if (which == 0 && !(activity instanceof MainActivity)) {
                         Intent intent = new Intent(activity, MainActivity.class);
                         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -129,6 +83,16 @@ final class BrandHeader {
                         activity.finish();
                     } else if (which == 1 && !(activity instanceof DebugDiagnosticsActivity)) {
                         activity.startActivity(new Intent(activity, DebugDiagnosticsActivity.class));
+                    } else if (which >= 2) {
+                        if (activity instanceof MainActivity main) {
+                            if (which == 2) main.showSetupWizard();
+                            else main.showSignage();
+                        } else {
+                            var intent = new Intent(activity, MainActivity.class)
+                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                    .putExtra("focus", which == 2 ? "wizard" : "signage");
+                            activity.startActivity(intent);
+                        }
                     }
                 }).show();
     }
