@@ -25,8 +25,8 @@ fieldtest2 の証明書は `6038e2e251ff4c9c340ca0333504484afcc3195bb91f795d51ed
 
 ## 署名付きAPKと検査記録
 
-[Build 30 fieldtest3](https://github.com/osawamas/value-hunter-ai/actions/runs/47894084428/artifacts/16093351687) の保存期限は2026年12月15日03:45 JST。ソースは `ef1801ec91a1962e4a581b5b7a1ba6caac616f2b`。ダウンロードしたAPKのSHA-256は `4cf2861d2c465e250bea1d2c7ac7b8ef71e1ab8fd2eff36ec1e83f257cc16ea1`、証明書のSHA-256は `04bfb619770b34e70d6bfa84b5597f88b7a23c7c29da3edea8918bf8cab722fd`。署名、独立したパッケージ名、版番号、同梱エンブレム、同梱スプラッシュを照合済み。
+[Build 30 fieldtest3](https://github.com/osawamas/value-hunter-ai/actions/runs/47895095227/artifacts/16094087566) の保存期限は2026年12月15日03:50 JST。ソースは `0869fe19e8d341c634af2d1740280eeb054a96f3`。ダウンロードしたAPKのSHA-256は `11d95f4b4e0b0cb5a75c3fc93b2fe1c7fefae72479e1376705dbe0ba9c3de612`、証明書のSHA-256は `54feebeb073a5bd8fdb0bd1dae02e395dcb1f5e18eb32acd4464be0f85d0f80d`。署名、独立したパッケージ名、版番号、同梱エンブレム、同梱スプラッシュを照合済み。
 
-Android単体291件に合格。ブラウザ比較は4寸法×11画面、検索とウィザード保存の操作検査に合格。Android側の結果は [縦横UI CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47894096784) と [通知回帰CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47894096747) を参照。市場再取得を起動する関連PRジョブは停止した。追加費用0円。
+Android単体291件に合格。ブラウザ比較は4寸法×11画面、検索とウィザード保存の操作検査に合格。Android側の結果は [縦横UI CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47895110192) と [通知回帰CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47895110063) を参照。市場再取得を起動する関連PRジョブは停止した。追加費用0円。
 
-初回エミュレーターでAndroid 9の一部ブラウザ実装が `aspect-ratio` と `inset` を描画できず、レーダー、円形メーター、バッジの形に差が出た。互換CSSで補い、4寸法で円形の寸法も確認した。API 35の初回通知回帰は初回レイアウト待ちで失敗したため、旧画面がレイアウトされた後にWebViewを起動するよう修正した。互換修正前に生成された同名APKは署名が異なるため、配布候補から除外した。
+初回エミュレーターでAndroid 9の一部ブラウザ実装が `aspect-ratio` と `inset` を描画できず、レーダー、円形メーター、バッジの形に差が出た。互換CSSで補い、4寸法で円形の寸法も確認した。API 35の初回通知回帰は初回レイアウト待ちで失敗したため、通知テストがUIスレッドでレイアウト状態を確認するよう修正した。アプリにはAPI 28・35で起動スモークを通過した初回版と同じ起動順序を使用する。互換修正前に生成された同名APKは署名が異なるため、配布候補から除外した。
