@@ -104,7 +104,9 @@ for node in app_nodes:
 else:
     texts = {node.get("text", "") for node in app_nodes}
     descriptions = {node.get("content-desc", "") for node in app_nodes}
-    if any("銘柄分析" in item for item in texts | descriptions) and any("割安判定" in item for item in texts | descriptions):
+    if any("この項目を確認済みにする" in item for item in texts | descriptions):
+        print("wizard")
+    elif any("銘柄分析" in item for item in texts | descriptions) and any("割安判定" in item for item in texts | descriptions):
         print("home")
 PY_SCREEN
     )
@@ -112,6 +114,7 @@ PY_SCREEN
     case "$state" in
         home) home_ready=true; break ;;
         notice) adb shell input tap "$x" "$y" ;;
+        wizard) adb shell input keyevent KEYCODE_BACK ;;
     esac
     sleep 1
 done
