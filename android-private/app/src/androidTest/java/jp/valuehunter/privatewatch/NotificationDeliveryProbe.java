@@ -582,21 +582,15 @@ final class NotificationDeliveryProbe {
         try {
             instrumentation.runOnMainSync(() -> {
                 var root = activity.getWindow().getDecorView();
-                // The real build23 banner is a bitmap, not fallback TextViews.
-                var header = brandImage(root);
-                require(header != null && header.getDrawable() != null,
-                        "Approved build23 banner was not decoded/displayed");
-                require(header.getHeight() > 0 && header.getWidth() > header.getHeight(),
-                        "Banner has zero height or an incorrect aspect ratio");
-                try (var headerStream = context.getAssets().open("brand_header.webp");
-                     var splashStream = context.getAssets().open("brand_splash.webp");
-                     var widgetStream = context.getAssets().open("brand_widget.webp")) {
-                    require(headerStream.read() >= 0 && splashStream.read() >= 0
-                            && widgetStream.read() >= 0,
-                            "One or more approved build23 art assets are empty");
-                } catch (IOException missing) {
-                    throw new AssertionError("Approved build23 assets missing from APK", missing);
-                }
+                var emblem = brandImage(root);
+                require(emblem != null && emblem.getDrawable() instanceof android.graphics.drawable.BitmapDrawable,
+                        "Official gold emblem was not decoded/displayed");
+                require(emblem.getWidth() > 0 && emblem.getHeight() > 0,
+                        "Official gold emblem has no display area");
+                var bitmap = ((android.graphics.drawable.BitmapDrawable) emblem.getDrawable()).getBitmap();
+                require(bitmap == BrandEmblem.bitmap(context) && bitmap.hasAlpha()
+                                && bitmap.getWidth() == 1303 && bitmap.getHeight() == 1207,
+                        "Header is not displaying the original transparent gold emblem");
                 var alerts = control(root, "無音通知", Switch.class);
                 var wake = control(root, "通知時に画面を点灯", Switch.class);
                 var network = control(root, "相場データの通信", Switch.class);
@@ -714,7 +708,7 @@ final class NotificationDeliveryProbe {
     private static android.widget.ImageView brandImage(View view) {
         if (view instanceof android.widget.ImageView iv
                 && iv.getContentDescription() != null
-                && "他力本願寺 VALUE HUNTER AI".contentEquals(iv.getContentDescription()))
+                && "正式採用の黄金エンブレム".contentEquals(iv.getContentDescription()))
             return iv;
         if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
