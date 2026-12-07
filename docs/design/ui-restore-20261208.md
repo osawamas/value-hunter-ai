@@ -7,7 +7,7 @@
 | 画面・部品 | 参照原本 | 主な実装ファイル | 比較画像・確認状況 |
 | --- | --- | --- | --- |
 | スプラッシュ | VH_splash_cinematic_v3.html | SplashActivity.java、brand_cinematic.html | [初回のAPI 28・35の縦横キャプチャ](https://github.com/osawamas/value-hunter-ai/actions/runs/47885271877)。実機再確認待ち |
-| ホームとヘッダー | VH_UI_Prototype_04.html、ヘッダーUI仕様書 | MainActivity.java、BrandHeader.java | [仕様書とAPI 28の初回比較](ui-restore-20261208/home-api28-reference.webp)、[縦横の初回比較](ui-restore-20261208/home-api28-orientations.webp)。初回の横表示では監視盤が画面下に押し出されたため、短い画面でヘッダーを縮めて監視盤を前に配置した。実機の余白、横画面の配置、フォントは未承認 |
+| ホームとヘッダー | VH_UI_Prototype_04.html、ヘッダーUI仕様書 | MainActivity.java、BrandHeader.java | [仕様書とAPI 28の初回比較](ui-restore-20261208/home-api28-reference.webp)、[縦横の初回比較](ui-restore-20261208/home-api28-orientations.webp)。初回の横表示では監視盤が画面下に押し出されたため、短い画面でヘッダーを縮めて監視盤を前に配置した。[修正後のAPI 28・35の横表示](ui-restore-20261208/home-landscape-final.webp) で工程が見えることを確認した。一部の状態文は折り返され、メーター全体の表示にはスクロールが必要。実機の余白、横画面の配置、フォントは未承認 |
 | 工程と市場メーター | 処理工程インジケーター提案B案、市場監視ダッシュボードB案 | MainActivity.java、BrandMarketGauge.java | ホームキャプチャに含む。通信中の全段階とパルス仕様は未検収 |
 | 三段階の結果 | 株式市場監視ダッシュボードB案 | MainActivity.java | ホームキャプチャに含む。段階ごとの絞り込みは未実装 |
 | 通知履歴、診断 | 未来型株式監視ダッシュボードC案、システムモニターC案 | RecentAlertsActivity.java、DebugDiagnosticsActivity.java | 既存履歴と診断への導線を維持。画面比較は未実施 |
@@ -26,4 +26,6 @@
 
 [横画面修正済み Build 30・0.6.24-test-fieldtest2](https://github.com/osawamas/value-hunter-ai/actions/runs/47886466687/artifacts/16089447329)。保存期限は2026年12月15日 03:06 JST。ダウンロードして照合したAPKのSHA-256は `e25a7209b98ebfc9dc197e797a232b504a7b91eaf0773f1fb2ce693bc29271e2`。証明書のSHA-256は `6038e2e251ff4c9c340ca0333504484afcc3195bb91f795d51ed65bf1dc3a284`。旧版はそのままにし、実機確認にはこの成果物を使用する。初回CIの同名パッケージは署名が異なるため、配布対象から外す。
 
-Android単体テスト291件に合格。画面階層取得の修正後、[API 28・35の縦横スモーク](https://github.com/osawamas/value-hunter-ai/actions/runs/47886031608) に合格した。横画面ビューポート修正後のUI検証は [最新UI CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47886483706)、通知検証は [最新通知CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47886483651)。追加費用0円。
+Android単体テスト291件に合格。画面階層取得の修正後、[API 28・35の縦横スモーク](https://github.com/osawamas/value-hunter-ai/actions/runs/47886031608) に合格した。横画面ビューポート修正後もAPI 28・35の縦横スモークに合格した。[最新UI CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47886483706)。通知検証は [最新通知CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47886483651)。追加費用0円。
+
+通知回帰の [修正済み検査](https://github.com/osawamas/value-hunter-ai/actions/runs/47886158815) はAPI 28・34・35で合格。横画面レイアウト修正後のAPI 34再実行は、CIランナーのAndroid SDKイメージのZIP展開エラーにより通知検証の開始前に停止した。エミュレーターの検証とは別に、対象実機でウィザード保存・再表示、ホームとサイネージの縦横表示、2×1ウィジェットとランチャー、消灯時の通知・履歴をまとめて確認する。
