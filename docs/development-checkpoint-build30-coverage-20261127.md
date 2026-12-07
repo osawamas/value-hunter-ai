@@ -596,4 +596,4 @@ Android単体289件、純Java再生コンパイル成功。日本株は同じ保
 
 ### 2026年12月8日 Prototype 04 の直接移植
 
-実装 `009a0ba4`。正式HTMLの画面、CSS、SVGをローカルWebViewに接続。[4寸法の原本比較、実装一覧、APK、署名と未反映項目](design/prototype04-android.md) を保存した。既存fieldtest2の署名鍵は確認できなかったため、配布候補はデータ領域が独立したfieldtest3。
+実装 `009a0ba4`、互換修正 `ef1801ec`。正式HTMLの画面、CSS、SVGをローカルWebViewに接続。[4寸法の原本比較、実装一覧、APK、署名と未反映項目](design/prototype04-android.md) を保存した。既存fieldtest2の署名鍵は確認できなかったため、配布候補はデータ領域が独立したfieldtest3。
