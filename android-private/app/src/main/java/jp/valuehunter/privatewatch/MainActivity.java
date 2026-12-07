@@ -173,6 +173,10 @@ public final class MainActivity extends Activity {
         button(dashboard, "初期設定・確認", PAGE, 6).setOnClickListener(v -> showSetupWizard());
         button(dashboard, "相場監視 司令室", PAGE, 6).setOnClickListener(v -> showSignage());
 
+        if (getResources().getConfiguration().screenHeightDp < 400) {
+            content.removeView(hero);
+            content.addView(hero, 2);
+        }
         var communication = section(content, SURFACE, true);
         networkSwitch = optionSwitch(communication, "相場データの通信", MarketNetwork.requested());
         wifiSwitch = optionSwitch(communication, "Wi-Fi接続時のみ更新", MarketNetwork.wifiOnly());

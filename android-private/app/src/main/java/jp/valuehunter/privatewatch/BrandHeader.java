@@ -21,17 +21,22 @@ final class BrandHeader {
                 new int[]{0xff101e31, 0xff060e1a});
         panel.setStroke(dp(activity, 1), 0xff5e4b2b);
         root.setBackground(panel);
-        root.setMinimumHeight(dp(activity, 132));
+        var configuration = activity.getResources().getConfiguration();
+        boolean compact = configuration.screenHeightDp < 400;
+        int headerHeight = compact ? 80 : 132;
+        int emblemSize = compact ? 54 : 86;
+        root.setMinimumHeight(dp(activity, headerHeight));
 
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(activity, 18), dp(activity, 14), dp(activity, 14), dp(activity, 18));
-        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(-1, dp(activity, 132));
+        row.setPadding(dp(activity, 18), dp(activity, compact ? 5 : 14),
+                dp(activity, 14), dp(activity, compact ? 5 : 18));
+        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(-1, dp(activity, headerHeight));
         root.addView(row, rp);
 
         View emblem = BrandEmblem.create(activity);
-        row.addView(emblem, new LinearLayout.LayoutParams(dp(activity, 86), dp(activity, 86)));
+        row.addView(emblem, new LinearLayout.LayoutParams(dp(activity, emblemSize), dp(activity, emblemSize)));
         LinearLayout titles = new LinearLayout(activity);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setGravity(Gravity.CENTER_VERTICAL);
@@ -39,7 +44,7 @@ final class BrandHeader {
         tp.leftMargin = dp(activity, 13);
         row.addView(titles, tp);
 
-        TextView name = text(activity, "他力本願寺", 24, 0xfff8e1a0, true);
+        TextView name = text(activity, "他力本願寺", compact ? 21 : 24, 0xfff8e1a0, true);
         titles.addView(name);
         TextView brand = text(activity, "VALUE HUNTER AI", 14, 0xffefc760, true);
         brand.setLetterSpacing(.065f);
