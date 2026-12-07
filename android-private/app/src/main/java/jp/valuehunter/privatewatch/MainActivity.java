@@ -52,12 +52,17 @@ public final class MainActivity extends Activity {
     private View notificationSection;
     private View usSection;
     private SharedPreferences state;
+    private ApprovedUi approvedUi;
+    private View nativeLayout;
+    private boolean nativeVisible;
+    private boolean approvedSignage;
     private Switch monitorSwitch;
     private TextView monitorStatus;
     private final TextView[] phaseLabels = new TextView[4];
     private final android.widget.ProgressBar[] phaseSpinners = new android.widget.ProgressBar[4];
     private final BrandMarketGauge[] gauges = new BrandMarketGauge[2];
     private Switch notificationSwitch;
+    private Switch wakeScreen;
     private TextView marketMeters;
     private final Button[] resultBadges = new Button[3];
     private AlertDialog signage;
@@ -123,6 +128,7 @@ public final class MainActivity extends Activity {
         shell.addView(BrandNav.create(this,"ホーム"),new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
         setContentView(shell);
+        nativeLayout = shell;
 
         content.addView(BrandHeader.create(this),new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -207,7 +213,7 @@ public final class MainActivity extends Activity {
             ScanWorker.setNotificationsRequested(state, checked);
             DiagnosticLog.record(this, DiagnosticLog.Area.ALERT, checked ? "設定で通知オン" : "設定で通知オフ");
         });
-        var wakeScreen = optionSwitch(notifications, "通知時に画面を点灯",
+        wakeScreen = optionSwitch(notifications, "通知時に画面を点灯",
                 state.getBoolean(NotificationScreenWake.ENABLED, true));
         wakeScreen.setOnCheckedChangeListener((view, checked) -> {
             state.edit().putBoolean(NotificationScreenWake.ENABLED, checked).apply();
@@ -321,6 +327,7 @@ public final class MainActivity extends Activity {
         showDetail.setOnClickListener(view -> checkDetails());
 
         render();
+        installApprovedUi();
         scrollToFocus(getIntent().getStringExtra("focus"));
         String draft = saved == null ? null : saved.getString(METER_DRAFT);
         if (draft != null && !MarketNetwork.noticeRequired(this)) {
@@ -341,7 +348,12 @@ public final class MainActivity extends Activity {
         scrollToFocus(intent.getStringExtra("focus"));
     }
     private void scrollToFocus(String focus) {
-        if(rootScroll==null || focus==null)return;
+        if (focus == null) return;
+        if (approvedUi != null && !nativeVisible) {
+            approvedUi.focus(focus);
+            return;
+        }
+        if (rootScroll == null) return;
         if ("wizard".equals(focus) || "signage".equals(focus)) {
             rootScroll.post(() -> { if ("wizard".equals(focus)) showSetupWizard(); else showSignage(); });
             return;
@@ -466,10 +478,12 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumePendingAlerts();
+        if (approvedSignage) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         render();
     }
 
     @Override protected void onStop() {
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         state.unregisterOnSharedPreferenceChangeListener(onChange);
         MarketNetwork.removeListener(onRouteChange);
         MarketUpdate.removeListener(onRouteChange);
@@ -481,6 +495,7 @@ public final class MainActivity extends Activity {
         if (communicationNotice != null) communicationNotice.dismiss();
         if (valueMeterDialog != null) valueMeterDialog.dismiss();
         testNotificationButton.removeCallbacks(sendTestNotification);
+        if (approvedUi != null) approvedUi.close();
         super.onDestroy();
     }
 
@@ -500,7 +515,7 @@ public final class MainActivity extends Activity {
     }
 
     private void render() {
-        renderDashboard();
+        if (approvedUi == null || nativeVisible) renderDashboard();
         jpxCoverage.setText(MarketCoverage.JPX.summary(state));
         usCoverage.setText(MarketCoverage.US.summary(state));
         jpxCoverageButton.setEnabled(MarketCoverage.JPX.available(state));
@@ -543,6 +558,112 @@ public final class MainActivity extends Activity {
         if (!update.isEmpty()) report = update + (report.isEmpty() ? "" : "\n" + report);
         lastCheck.setText(!report.isEmpty() ? report : !connected ? "保存済みの確認結果はまだない"
                 : active ? "初回の東証日報を確認待ち" : "自動監視をオンにすると確認を開始");
+        if (approvedUi != null) approvedUi.refresh();
+    }
+
+    private void installApprovedUi() {
+        // The legacy settings still expose every advanced operation to the user.
+        button((LinearLayout) rootScroll.getChildAt(0), "採用済み画面に戻る", PAGE, 5)
+                .setOnClickListener(v -> hideNativeSettings());
+        try {
+            approvedUi = new ApprovedUi(this);
+            addContentView(approvedUi.view, new android.view.ViewGroup.LayoutParams(-1, -1));
+            nativeLayout.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        } catch (RuntimeException unavailable) {
+            if (approvedUi != null) approvedUi.close();
+            approvedUi = null;
+        }
+    }
+
+    void approvedFallback() {
+        if (approvedUi == null) return;
+        nativeVisible = true;
+        approvedUi.view.setVisibility(View.GONE);
+        nativeLayout.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        render();
+    }
+
+    private void hideNativeSettings() {
+        if (approvedUi == null) return;
+        if (!approvedUi.available()) return;
+        nativeVisible = false;
+        nativeLayout.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        approvedUi.view.setVisibility(View.VISIBLE);
+        approvedUi.refresh();
+    }
+
+    @Override public void onBackPressed() {
+        if (approvedUi == null) {
+            super.onBackPressed();
+        } else if (nativeVisible) {
+            hideNativeSettings();
+        } else {
+            approvedUi.back(super::onBackPressed);
+        }
+    }
+
+    String approvedStatus() {
+        return monitorStatus.getText() + " · " + notificationStatus.getText();
+    }
+
+    org.json.JSONObject approvedPreferences() throws org.json.JSONException {
+        return new org.json.JSONObject().put("jp", monitorSwitch.isChecked())
+                .put("notify", ScanWorker.notificationsRequested(this))
+                .put("wake", state.getBoolean(NotificationScreenWake.ENABLED, true))
+                .put("wifi", MarketNetwork.wifiOnly()).put("stop", !MarketNetwork.requested())
+                .put("motion", state.getBoolean("approved_ui_motion", true))
+                .put("keep", state.getBoolean("brand_signage_keep_awake", false));
+    }
+
+    void approvedAction(String name, org.json.JSONObject data) {
+        switch (name) {
+            case "preferences", "wizard" -> {
+                var edit = state.edit();
+                if (data.opt("motion") instanceof Boolean motion) edit.putBoolean("approved_ui_motion", motion);
+                if (data.opt("keep") instanceof Boolean keep) edit.putBoolean("brand_signage_keep_awake", keep);
+                if (data.opt("wake") instanceof Boolean wake) wakeScreen.setChecked(wake);
+                if (name.equals("wizard") && !MarketNetwork.noticeRequired(this)) {
+                    edit.putBoolean("brand_setup_confirmed", true);
+                }
+                edit.apply();
+                if (MarketNetwork.noticeRequired(this)) return;
+                if (data.opt("notify") instanceof Boolean alerts) notificationSwitch.setChecked(alerts);
+                if (data.opt("jp") instanceof Boolean jp) monitorSwitch.setChecked(jp);
+                if (data.opt("stop") instanceof Boolean stop && stop && MarketNetwork.requested()) {
+                    applyMarketNetworkPreference(false);
+                }
+                if (data.opt("wifi") instanceof Boolean wifi && MarketNetwork.wifiOnly() != wifi) wifiSwitch.performClick();
+                if (data.opt("stop") instanceof Boolean stop && !stop && !MarketNetwork.requested()) {
+                    applyMarketNetworkPreference(true);
+                }
+                render();
+            }
+            case "display" -> {
+                approvedSignage = data.optBoolean("sign") && data.optBoolean("keep");
+                int flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                if (approvedSignage) getWindow().addFlags(flag); else getWindow().clearFlags(flag);
+                int base = View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+                getWindow().getDecorView().setSystemUiVisibility(data.optBoolean("sign")
+                        ? base | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : base);
+            }
+            case "diagnostics" -> startActivity(new Intent(this, DebugDiagnosticsActivity.class));
+            case "history" -> startActivity(new Intent(this, RecentAlertsActivity.class));
+            case "settings" -> {
+                nativeVisible = true;
+                approvedUi.view.setVisibility(View.GONE);
+                nativeLayout.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                scrollToFocus("notifications");
+            }
+            case "notificationSettings" -> openAlertSettings();
+            case "battery" -> {
+                try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+                catch (android.content.ActivityNotFoundException unavailable) {
+                    startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+                }
+            }
+            default -> { }
+        }
     }
 
     private void renderDashboard() {

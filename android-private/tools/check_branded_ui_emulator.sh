@@ -95,14 +95,16 @@ import xml.etree.ElementTree as ET
 nodes = ET.parse("brand-ui-artifacts/window.xml").iter("node")
 app_nodes = [node for node in nodes if node.get("package") == "jp.valuehunter.privatewatch.diagnostic19"]
 for node in app_nodes:
-    if node.get("text") == "通信オフで使う":
+    if node.get("text") in {"通信オフで使う", "閉じる"} and node.get("clickable") == "true":
         bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
         if bounds:
             x1, y1, x2, y2 = map(int, bounds.groups())
             print(f"notice {(x1 + x2) // 2} {(y1 + y2) // 2}")
             break
 else:
-    if {"ホーム", "相場", "通知", "診断"} <= {node.get("text", "").split("  ")[-1] for node in app_nodes if node.get("clickable") == "true"}:
+    texts = {node.get("text", "") for node in app_nodes}
+    descriptions = {node.get("content-desc", "") for node in app_nodes}
+    if any("銘柄分析" in item for item in texts | descriptions) and any("割安判定" in item for item in texts):
         print("home")
 PY_SCREEN
     )
