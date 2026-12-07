@@ -22,3 +22,9 @@ Prototype 04が定義する4寸法で実装11画面と原本の同等画面を C
 WebViewはAPKの4アセットだけをローカル配信し、外部遷移とファイル・コンテンツアクセスを閉じる。既存Androidワーカーと記録の読み取り、既存設定に限った操作を接続した。WebViewで起動できない場合は端末の従来画面へ切り替える。株価取得、判定、通知配信、保存のワーカーは変更していない。
 
 fieldtest2 の証明書は `6038e2e251ff4c9c340ca0333504484afcc3195bb91f795d51ed65bf1dc3a284`。その鍵を利用できる構成が確認できなかったため、今回の配布対象は既存データ領域から独立した fieldtest3。fieldtest2 を削除する操作は不要。
+
+## 署名付きAPKと検査記録
+
+[Build 30 fieldtest3](https://github.com/osawamas/value-hunter-ai/actions/runs/47893026365/artifacts/16094170017) の保存期限は2026年12月15日03:39 JST。ソースは `009a0ba4103edc9cf1f8338c784b96c38f34ac85`。ダウンロードしたAPKのSHA-256は `80ca1cb4041a8c0d9ebe361c022fb497122341f2c09114e825a76b1effb97671`、証明書のSHA-256は `286e8b3ea21bc81b7a978ce5ced50534c5833ab4ce021c89c95cfedffd7d8b19`。署名、独立したパッケージ名、版番号、同梱エンブレム、同梱スプラッシュを照合済み。
+
+Android単体291件に合格。ブラウザ比較は4寸法×11画面、検索とウィザード保存の操作検査に合格。Android側の結果は [縦横UI CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47893037842) と [通知回帰CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47893038043) を参照。市場再取得を起動する関連PRジョブは停止した。追加費用0円。
