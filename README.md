@@ -1,0 +1,3 @@
+PR #162 の実機確認用。ソース fbd3508d。
+旧fieldtest3と異なるパッケージ名です。旧アプリと保存データを残したまま利用できます。
+APK SHA-256: dedb9ff5214c1fa7b4f2800875d858abbcbc1a5389316b48e5ebcf67be04bf64
