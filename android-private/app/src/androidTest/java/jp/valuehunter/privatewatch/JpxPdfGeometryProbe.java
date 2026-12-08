@@ -44,6 +44,7 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         var result = new Bundle();
         try {
             if (liveWatch) {
+                verifyJapaneseEraDates();
                 result.putString("stream", "\n" + runLiveWatch() + "\n");
                 finish(Activity.RESULT_OK, result);
                 return;
@@ -92,6 +93,16 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         } catch (Exception | AssertionError error) {
             result.putString("stream", "JPX_PDF_GEOMETRY_FAILED: " + error + "\n");
             finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+
+    private static void verifyJapaneseEraDates() {
+        if (!LocalDate.of(2019, 5, 1).equals(JpxAnnualSummary.documentDate("令和元年5月1日"))
+                || !LocalDate.of(2026, 12, 7).equals(JpxAnnualSummary.documentDate("令和8年12月7日"))
+                || !LocalDate.of(2019, 4, 30).equals(JpxAnnualSummary.documentDate("平成31年4月30日"))
+                || JpxAnnualSummary.documentDate("令和元年4月30日") != null
+                || JpxAnnualSummary.documentDate("平成31年5月1日") != null) {
+            throw new AssertionError("JPX filing dates must respect Japanese era boundaries");
         }
     }
 

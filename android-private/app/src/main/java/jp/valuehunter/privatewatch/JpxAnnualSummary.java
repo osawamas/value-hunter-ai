@@ -9,8 +9,6 @@ import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.time.chrono.JapaneseChronology;
-import java.time.chrono.JapaneseEra;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -219,10 +217,15 @@ final class JpxAnnualSummary {
                 Integer.parseInt(western.group(2)), Integer.parseInt(western.group(3)));
         var era = ERA_DATE.matcher(value);
         if (!era.matches()) return null;
-        var calendar = "令和".equals(era.group(1)) ? JapaneseEra.REIWA : JapaneseEra.HEISEI;
+        // Some Android 9 system images predate the Reiwa era update.
+        boolean reiwa = "令和".equals(era.group(1));
         int year = "元".equals(era.group(2)) ? 1 : Integer.parseInt(era.group(2));
-        return LocalDate.from(JapaneseChronology.INSTANCE.date(calendar, year,
-                Integer.parseInt(era.group(3)), Integer.parseInt(era.group(4))));
+        if (year < 1) return null;
+        var day = LocalDate.of((reiwa ? 2018 : 1988) + year,
+                Integer.parseInt(era.group(3)), Integer.parseInt(era.group(4)));
+        var transition = LocalDate.of(2019, 5, 1);
+        if (reiwa) return day.isBefore(transition) ? null : day;
+        return day.isBefore(LocalDate.of(1989, 1, 8)) || !day.isBefore(transition) ? null : day;
     }
 
     private static Element context(Element root, String id, String code, String member) {
