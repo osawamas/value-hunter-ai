@@ -1,6 +1,8 @@
 # Build30 判定可能率の検証引継ぎ
 
-2026年12月8日のJPX財務配信、fieldtest8、Android 9・15の実測は [最新の引継ぎ](design/jpx-finance-fieldtest8.md) を参照。
+2026年12月9日のAndroid 9和暦互換修正、fieldtest9、JPX実測は [最新の引継ぎ](design/jpx-finance-fieldtest9.md) を参照。
+
+2026年12月8日のJPX財務配信、fieldtest8、Android 9・15の実測は [引継ぎ](design/jpx-finance-fieldtest8.md) を参照。
 
 2026年11月27日（日本時間）。作業ブランチは `integration/valuehunter-flexible-coverage`。起点は #159 の `cfe8b6578972823843158f4336db0b3b2ec94d67`。#158、#160、#161 の公開HEADをローカルで統合し、Androidの修正と無関係なSGX履歴および同時期の資産更新は起点に揃えた。判定集計と通知の実装コミットは `bbd8bdde` と `5ffd69b9`。main と公開PRは未更新。
 
