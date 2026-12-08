@@ -235,13 +235,18 @@ final class JpxIssuerArchive {
         List<String> audited = new ArrayList<>();
         var session = new Session();
         boolean offline = false;
+        int requests = 0;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 20_000;
         for (String code : JpxDailyCheck.WATCH_CODES) {
             if (!rights.coveredCodes().contains(code)
                     || rights.firstChange(code, JpxReferenceFinancials.periodEnd(code), through) != null) continue;
             String key = code + "/" + since;
             String reviewed = cache.getString(key, "");
             String current = through.toString() + ":";
-            if (!reviewed.startsWith(current) && !offline) {
+            if (!reviewed.startsWith(current) && !offline && requests < 3
+                    && android.os.SystemClock.elapsedRealtime() < deadline
+                    && !Thread.currentThread().isInterrupted()) {
+                requests++;
                 try {
                     var page = session.archive(code);
                     boolean clear = page != null && page.clearSince(since.minusYears(1));
@@ -250,6 +255,8 @@ final class JpxIssuerArchive {
                 } catch (IOException failure) {
                     // Keep prior verified coverage. An unavailable site cannot certify a new session.
                     offline = true;
+                    DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "東証開示の補完を保留 · "
+                            + failure.getClass().getSimpleName() + " · " + failure.getMessage());
                 } catch (IllegalArgumentException | java.time.DateTimeException malformed) {
                     // A changed page format cannot certify a session.
                 }

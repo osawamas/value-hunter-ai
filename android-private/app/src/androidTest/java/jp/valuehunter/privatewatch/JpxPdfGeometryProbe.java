@@ -27,6 +27,7 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
     private String coverageDay;
     private boolean liveCoverage;
     private boolean annualParserProbe;
+    private boolean liveWatch;
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
@@ -34,6 +35,7 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         coverageDay = arguments == null ? null : arguments.getString("coverage_day");
         liveCoverage = arguments != null && "true".equals(arguments.getString("coverage_fetch"));
         annualParserProbe = arguments != null && "true".equals(arguments.getString("jpx_xml_probe"));
+        liveWatch = arguments != null && "true".equals(arguments.getString("jpx_live_watch"));
         start();
     }
 
@@ -41,6 +43,11 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
     public void onStart() {
         var result = new Bundle();
         try {
+            if (liveWatch) {
+                result.putString("stream", "\n" + runLiveWatch() + "\n");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (alertPhase != null) {
                 result.putString("stream", "\n" + NotificationDeliveryProbe.run(this, alertPhase) + "\n");
                 finish(Activity.RESULT_OK, result);
@@ -105,6 +112,39 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
                 throw new AssertionError("Android accepted an external DTD");
             }
         }
+    }
+
+    private JSONObject runLiveWatch() throws Exception {
+        var context = getTargetContext();
+        var state = ScanWorker.prefs(context);
+        state.edit().putBoolean("brand_setup_confirmed", true).commit();
+        MarketNetwork.initialize(context);
+        if (!MarketNetwork.setAllowed(context, true)) throw new IOException("Could not enable live monitoring");
+        context.startActivity(new android.content.Intent(context, MainActivity.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        long end = android.os.SystemClock.elapsedRealtime() + 360_000;
+        boolean overlap = false;
+        String log = "";
+        while (android.os.SystemClock.elapsedRealtime() < end) {
+            overlap |= MarketUpdate.JPX.display(state).startsWith("更新中")
+                    && MarketUpdate.US_FINANCE.display(state).startsWith("更新中");
+            log = DiagnosticLog.report(context);
+            if (MarketCoverage.JPX.available(state) && log.contains("集計保存完了")
+                    && log.contains("財務取得・株数照合を開始") && log.contains("照合用財務")
+                    && log.contains("財務の次回更新を予約")) break;
+            Thread.sleep(1000);
+        }
+        var view = MarketCoverage.JPX.summary(state);
+        var date = MarketCoverage.JPX.day(state);
+        boolean saved = date != null && MarketCoverage.JPX.available(state);
+        boolean financeStarted = log.contains("財務取得・株数照合を開始");
+        boolean scheduled = log.contains("財務の次回更新を予約");
+        boolean liveFinancialRows = java.util.regex.Pattern.compile("財務取得・株数照合を開始[^\n]*\n(?:[^\n]*\n){0,6}[^\n]*照合用財務 [1-9][0-9]*件")
+                .matcher(log).find();
+        return new JSONObject().put("api", android.os.Build.VERSION.SDK_INT)
+                .put("saved", saved).put("coverage", view).put("financeStarted", financeStarted)
+                .put("financeRowsObserved", liveFinancialRows).put("nextFinanceScheduled", scheduled)
+                .put("overlapWithUsFinance", overlap).put("diagnostics", DiagnosticLog.redact(log));
     }
 
     private JSONObject runCoverage(LocalDate day) throws Exception {

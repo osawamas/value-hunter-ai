@@ -63,7 +63,7 @@ public final class JpxWatchWorker extends Worker {
     private static final BigDecimal RAPID_THRESHOLD = BigDecimal.valueOf(8);
     private static final String PRICE_ALERT_PREFIX = "price-budget:";
     private static final Object STATE_LOCK = new Object();
-    private static final Object CHECK_LOCK = new Object();
+    private static final java.util.concurrent.locks.ReentrantLock CHECK_LOCK = new java.util.concurrent.locks.ReentrantLock();
 
     @FunctionalInterface
     interface ComparisonLoader {
@@ -208,7 +208,12 @@ public final class JpxWatchWorker extends Worker {
     }
 
     private Result runUpdate() {
-        synchronized (CHECK_LOCK) {
+        if (!CHECK_LOCK.tryLock()) {
+            DiagnosticLog.record(getApplicationContext(), DiagnosticLog.Area.JPX, "先行する東証更新が実行中 · 再試行");
+            return Result.retry();
+        }
+        long started = android.os.SystemClock.elapsedRealtime();
+        try {
             networkGeneration = MarketNetwork.generation();
             if (networkStopped()) return paused();
             if (getInputData().getBoolean("initial_coverage", false)
@@ -226,7 +231,15 @@ public final class JpxWatchWorker extends Worker {
             } finally {
                 MarketUpdate.JPX.finished();
             }
+        } finally {
+            CHECK_LOCK.unlock();
+            if (automaticFinance) stage("処理枠を解放", started);
         }
+    }
+
+    private void stage(String message, long started) {
+        DiagnosticLog.record(getApplicationContext(), DiagnosticLog.Area.JPX, message
+                + " · " + (android.os.SystemClock.elapsedRealtime() - started) + "ms");
     }
 
     private Result check() {
@@ -238,20 +251,31 @@ public final class JpxWatchWorker extends Worker {
         AlertOutcomes.recoverDeferred(context, AlertOutcomes.Market.JPX);
 
         LocalDate expected = expectedDay.get();
+        long started = android.os.SystemClock.elapsedRealtime();
+        String step = "通知保留確認";
         try {
             synchronized (STATE_LOCK) {
                 if (!token.equals(state.getString(TOKEN, ""))) return Result.success();
                 Result waiting = deliverPending(context, state, pendingAlerts(state), expected);
                 if (waiting != null) return waiting;
             }
+            step = "株式異動資料";
+            if (automaticFinance) stage(step + "を確認開始", started);
             var evidence = rights.apply(context);
+            if (automaticFinance) stage(evidence.status(), started);
             var rapidEvidence = automaticFinance ? JpxRapidEvidence.refresh() : JpxRapidEvidence.unavailable();
             String revision = automaticFinance ? evidence.revision() + "|" + rapidEvidence.revision() : evidence.revision();
             if (networkStopped()) return paused();
             String processedKey = ScanWorker.alertsEnabled(context) ? state.getString(PROCESSED, "") : "";
             if ((automaticFinance && getInputData().getBoolean(FINANCE_PASS, false))
                     || !state.contains(ValueAlertPreview.Market.JPX.key)) processedKey = "";
+            step = "日報取得・PDF解析";
+            if (automaticFinance) stage(step + "を開始", started);
             var comparison = comparisons.load(context, processedKey, revision);
+            if (automaticFinance && comparison != null) {
+                stage("日報確認 " + comparison.latest().date() + " · 価格行 "
+                        + comparison.latest().quotes().size() + "件", started);
+            }
             if (networkStopped()) return paused();
             if (comparison != null) {
                 synchronized (STATE_LOCK) {
@@ -263,9 +287,14 @@ public final class JpxWatchWorker extends Worker {
                     }
                 }
             }
-            var finance = automaticFinance && comparison != null
-                    ? JpxAutomaticFinance.refresh(context, comparison, evidence.rights(), this::networkStopped)
-                    : JpxAutomaticFinance.Batch.empty();
+            step = "財務取得・株数照合";
+            boolean financePass = getInputData().getBoolean(FINANCE_PASS, false);
+            if (automaticFinance && comparison != null) stage(step + (financePass ? "を開始" : " · 保存済み財務で先行集計"), started);
+            var finance = !automaticFinance || comparison == null ? JpxAutomaticFinance.Batch.empty()
+                    : financePass ? JpxAutomaticFinance.refresh(context, comparison, evidence.rights(), this::networkStopped)
+                    : JpxAutomaticFinance.cached(context, comparison.latest());
+            if (automaticFinance && comparison != null) stage("照合用財務 " + finance.entries().size() + "件", started);
+            step = "割安判定・集計・保存";
             synchronized (STATE_LOCK) {
                 if (networkStopped()) return paused();
                 if (!token.equals(state.getString(TOKEN, ""))) return Result.success();
@@ -284,6 +313,7 @@ public final class JpxWatchWorker extends Worker {
                     return Result.success();
                 }
                 var screen = comparison.screen(evidence.rights(), finance);
+                if (automaticFinance) stage("割安判定可能 " + screen.assessed() + "銘柄", started);
                 LocalDate date = comparison.latest().date();
                 var baseline = dateOrNull(state.getString(BASELINE, ""));
                 var last = dateOrNull(state.getString(LATEST, ""));
@@ -319,6 +349,7 @@ public final class JpxWatchWorker extends Worker {
                     } else {
                         preview.apply();
                     }
+                    if (automaticFinance) stage("当日分を保存 · 比較日待ち", started);
                     var phase = comparison.comparisonFailed() ? failedPhase() : MarketFreshness.Phase.COMPARISON;
                     return retryReport(state, partial.toString(), phase, priorDay != null ? priorDay : date);
                 }
@@ -400,11 +431,19 @@ public final class JpxWatchWorker extends Worker {
                 // Commit the alert payload with its comparison before attempting Android delivery.
                 update.putString(PROCESSED, pending.length() == 0 ? processed : "")
                         .putString(PENDING, pending.toString());
-                if (!MarketUpdate.JPX.completed(update).commit()) return Result.retry();
+                if (!MarketUpdate.JPX.completed(update).commit()) {
+                    stage("集計保存に失敗 · 再試行", started);
+                    return Result.retry();
+                }
+                if (automaticFinance) stage("集計保存完了 · 通知候補 " + pending.length() + "件", started);
                 long nextFinance = nextFinanceStart(System.currentTimeMillis(),
                         getInputData().getBoolean(FINANCE_PASS, false),
                         getInputData().getBoolean(PERIODIC_FINANCE, false), finance);
-                if (nextFinance > 0) scheduleFinance(WorkManager.getInstance(context), nextFinance);
+                if (automaticFinance && !financePass && financePending) nextFinance = System.currentTimeMillis();
+                if (nextFinance > 0) {
+                    scheduleFinance(WorkManager.getInstance(context), nextFinance);
+                    stage("財務の次回更新を予約", started);
+                }
                 Result waiting = deliverPending(context, state, pending, expected);
                 if (waiting != null) return waiting;
                 if (pending.length() == 0 && !state.edit().putString(PROCESSED, processed).commit()) {
@@ -414,7 +453,7 @@ public final class JpxWatchWorker extends Worker {
             return Result.success();
         } catch (IOException error) {
             if (networkStopped()) return paused();
-            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "日報の取得失敗: " + error.getClass().getSimpleName());
+            stage(step + "失敗 · " + error.getClass().getSimpleName() + " · " + error.getMessage(), started);
             synchronized (STATE_LOCK) {
                 if (networkStopped()) return paused();
                 if (!token.equals(state.getString(TOKEN, ""))) return Result.success();
