@@ -270,11 +270,12 @@ public final class UsSecFinanceWorker extends Worker {
 
             if (networkStopped()) return paused();
             var ledger = scan.optJSONObject("ledger");
-            if (!UsReferenceAlerts.hasTradeDateFx(ledger, day)
+            boolean rebuilt = !UsReferenceAlerts.hasTradeDateFx(ledger, day)
                     || ledger == null || !ledger.has("estimated_value")
                     || !UsDeviceFinancials.currentScreenVersion(ledger)
                     || scan.optJSONObject("valuation_evidence") == null
-                    || scan.optJSONObject("valuation_evidence").optInt("split_window_version",0)!=2) {
+                    || scan.optJSONObject("valuation_evidence").optInt("split_window_version",0)!=2;
+            if (rebuilt) {
                 var evidence = scan.optJSONObject("valuation_evidence");
                 if (evidence == null || evidence.optInt("split_window_version",0)!=2) {
                     var rates = new JSONArray(download.get(
@@ -312,7 +313,7 @@ public final class UsSecFinanceWorker extends Worker {
                 UsDailyWorker.writeSnapshot(checkpoint, scan);
             }
             var measured = ledger.getJSONObject("reference_screen").optJSONObject("diagnostics");
-            if (measured != null && measured.optInt("assessment_count_version") == UsDeviceFinancials.ASSESSMENT_COUNT_VERSION) {
+            if (rebuilt && measured != null && measured.optInt("assessment_count_version") == UsDeviceFinancials.ASSESSMENT_COUNT_VERSION) {
                 var scope = scan.optJSONArray("coverage_symbols");
                 DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                     "米国株判定可能数実測 · 取引日 " + day
@@ -325,9 +326,15 @@ public final class UsSecFinanceWorker extends Worker {
                     + " · 柔軟三段階内訳 " + measured.getJSONArray("flexible_tiers"));
             }
             var missingReasons = UsDeviceFinancials.fetchHoldCounts(scan);
-            if (!missingReasons.isEmpty()) DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+            if (rebuilt && !missingReasons.isEmpty()) DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                     "SEC財務未取得の理由別集計 · " + missingReasons);
-            var budget = prepareBudget(quote, ledger, directory, day, hash, preferences);
+            // The ledger and prior quote identify the work already published for this session.
+            // A delayed repair or another close-worker wake can enter the same checkpoint.
+            String budgetInput = latestSession ? priorBudgetInput(directory) : "";
+            boolean budgetCached = latestSession && !rebuilt && budgetCoolingDown(scan, budgetInput,
+                    System.currentTimeMillis());
+            var budget = latestSession && !budgetCached
+                    ? prepareBudget(quote, ledger, directory, day, hash, preferences) : null;
             synchronized (UsDailyWorker.QUOTE_LOCK) {
                 if (networkStopped()) return paused();
                 if (!hash.equals(UsReferenceAlerts.sha256(closeFile.readFully()))) {
@@ -342,12 +349,20 @@ public final class UsSecFinanceWorker extends Worker {
                 if (estimated != null) publishEstimated(context, preferences, estimated, day, latestSession, this::networkStopped);
                 if (!networkStopped()) {
                     UsDailyWorker.screenRepairProgress(preferences, quote, ledger, day);
-                    if (!applyBudget(context, preferences, day, budget)) return networkStopped() ? paused() : Result.retry();
+                    if (latestSession && !budgetCached
+                            && !applyBudget(context, preferences, day, budget)) return networkStopped() ? paused() : Result.retry();
                     if (budget != null && budget.retry() && getRunAttemptCount() < MAX_BUDGET_RETRIES) {
                         return Result.retry();
                     }
-                    if (budget != null && budget.official().more() && !budget.official().retry())
+                    if (budget != null && budget.official().more() && !budget.retry()) {
                         enqueue(context, ExistingWorkPolicy.APPEND_OR_REPLACE);
+                        return Result.success();
+                    }
+                    if (latestSession && !budgetCached) {
+                        scan.put("budget_input", budgetInput)
+                                .put("budget_retry_after", System.currentTimeMillis() + REPAIR_DELAY);
+                        UsDailyWorker.writeSnapshot(checkpoint, scan);
+                    }
                 }
             }
             if (networkStopped()) return paused();
@@ -456,6 +471,8 @@ public final class UsSecFinanceWorker extends Worker {
         scan.put("targets", repair).put("results", retained).put("cursor", 0).put("reused", retained.length())
                 .put("repair_round", scan.optInt("repair_round") + 1).remove("repair_after");
         scan.put("retained_ledger", scan.getJSONObject("ledger")).remove("ledger");
+        scan.remove("budget_input");
+        scan.remove("budget_retry_after");
         return true;
     }
 
@@ -613,6 +630,20 @@ public final class UsSecFinanceWorker extends Worker {
         var fx = UsScreen.readFx(rates, day);
         if (!day.equals(fx.date())) throw new JSONException("US financial screen is waiting for trade-date FX");
         return fx;
+    }
+
+    private static String priorBudgetInput(File directory) {
+        try {
+            var prior = new AtomicFile(new File(directory, UsDailyWorker.PREVIOUS_QUOTE_FILE));
+            return UsReferenceAlerts.sha256(UsDailyWorker.readQuote(prior));
+        } catch (IOException absent) {
+            return "prior-unavailable";
+        }
+    }
+
+    static boolean budgetCoolingDown(JSONObject scan, String priorInput, long now) {
+        return priorInput.equals(scan.optString("budget_input"))
+                && scan.optLong("budget_retry_after") > now;
     }
 
     private BudgetCheck prepareBudget(JSONObject quote, JSONObject ledger, File directory,

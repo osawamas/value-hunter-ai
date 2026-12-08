@@ -472,11 +472,14 @@ public final class MainActivity extends Activity {
 
     private void scheduleMarketChecks() {
         if (!MarketNetwork.requested()) return;
-        UsDailyWorker.schedule(this);
-        UsListingArchiveWorker.schedule(this);
         if (monitorSwitch.isChecked() || JpxWatchWorker.enabled(this)) {
             JpxWatchWorker.setEnabled(this, monitorSwitch.isChecked());
+            if (monitorSwitch.isChecked() && !MarketCoverage.JPX.available(state)) {
+                JpxWatchWorker.ensureInitialCheck(this);
+            }
         }
+        UsDailyWorker.schedule(this);
+        UsListingArchiveWorker.schedule(this);
     }
 
     @Override protected void onResume() {

@@ -135,12 +135,24 @@ public final class JpxWatchWorker extends Worker {
                 reset.apply();
                 work.cancelUniqueWork(WORK);
                 work.cancelUniqueWork(MANUAL);
+                work.cancelUniqueWork("jpx-initial-coverage");
                 work.cancelUniqueWork(FINANCE);
                 var notifications = context.getSystemService(NotificationManager.class);
                 notifications.cancel(NOTIFICATION_ID);
                 notifications.cancel(PRICE_NOTIFICATION_ID);
                 notifications.cancel(RAPID_NOTIFICATION_ID);
             }
+        }
+    }
+
+    /** Bootstrap persists independently of the Activity and respects WorkManager network constraints. */
+    static void ensureInitialCheck(Context context) {
+        synchronized (STATE_LOCK) {
+            if (!MarketNetwork.requested() || !enabled(context)
+                    || MarketCoverage.JPX.available(ScanWorker.prefs(context))) return;
+            var request = new OneTimeWorkRequest.Builder(JpxWatchWorker.class)
+                    .setConstraints(connected()).setInputData(new Data.Builder().putBoolean("initial_coverage", true).build()).build();
+            WorkManager.getInstance(context).enqueueUniqueWork("jpx-initial-coverage", ExistingWorkPolicy.KEEP, request);
         }
     }
 
@@ -199,6 +211,8 @@ public final class JpxWatchWorker extends Worker {
         synchronized (CHECK_LOCK) {
             networkGeneration = MarketNetwork.generation();
             if (networkStopped()) return paused();
+            if (getInputData().getBoolean("initial_coverage", false)
+                    && MarketCoverage.JPX.available(ScanWorker.prefs(getApplicationContext()))) return Result.success();
             MarketUpdate.JPX.started();
             try {
                 var result = check();

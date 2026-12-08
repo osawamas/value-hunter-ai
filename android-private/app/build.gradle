@@ -100,8 +100,8 @@ android {
             applicationIdSuffix '.diagnostic19'
             versionNameSuffix '-separate19'
             if (isolatedDeviceTest) {
-                applicationIdSuffix '.fieldtest4'
-                versionNameSuffix '-fieldtest4'
+                applicationIdSuffix '.fieldtest5'
+                versionNameSuffix '-fieldtest5'
             }
         }
     }
