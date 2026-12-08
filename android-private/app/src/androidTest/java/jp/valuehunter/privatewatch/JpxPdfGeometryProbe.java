@@ -129,8 +129,10 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
             overlap |= MarketUpdate.JPX.display(state).startsWith("更新中")
                     && MarketUpdate.US_FINANCE.display(state).startsWith("更新中");
             log = DiagnosticLog.report(context);
-            if (MarketCoverage.JPX.available(state) && log.contains("集計保存完了")
-                    && log.contains("財務取得・株数照合を開始") && log.contains("照合用財務")
+            int financeStart = log.lastIndexOf("財務取得・株数照合を開始");
+            int financeResult = log.lastIndexOf("照合用財務 ");
+            if (MarketCoverage.JPX.available(state) && financeStart >= 0 && financeResult > financeStart
+                    && log.indexOf("集計保存完了", financeResult) > financeResult
                     && log.contains("財務の次回更新を予約")) break;
             Thread.sleep(1000);
         }

@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/android-jpx-live-watch.yml'
+      - 'android-private/app/src/androidTest/java/jp/valuehunter/privatewatch/JpxPdfGeometryProbe.java'
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/JpxWatchWorker.java'
 permissions:
   contents: read
