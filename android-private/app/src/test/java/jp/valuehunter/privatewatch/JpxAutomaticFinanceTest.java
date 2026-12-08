@@ -256,6 +256,26 @@ public class JpxAutomaticFinanceTest {
         assertNull(retried.previousAnnual());
     }
 
+    @Test public void cachedOfficialFilingCanBeReconciledWithoutIssuerAcquisition() throws Exception {
+        var store = new HashMap<String, Object>();
+        var state = preferences(store);
+        var pair = new JpxDailyCheck.Comparison(report(DAY, "600"), report(DAY.minusDays(1), "950"));
+        var rights = new JpxShareRights(Set.of(), Set.of(), List.of());
+        JpxAutomaticFinance.refresh(state, report(DAY.minusDays(1), "950"), DAY.minusDays(1),
+                sources(archive("決算短信〔日本基準〕(連結)", PATH), filing()), () -> false);
+        var cached = JpxAutomaticFinance.refresh(state, pair.latest(), DAY, null, () -> true);
+        assertEquals(1, cached.entries().size());
+        assertFalse(pair.screen(rights, cached).assessedCodes().contains(CODE));
+
+        String empty = "<div id=\"kaiji-date-1\">"
+                + DAY.format(java.time.format.DateTimeFormatter.ofPattern("uuuu年M月d日"))
+                + "</div>に開示された情報はありません";
+        var verified = JpxAutomaticFinance.refresh(state, pair.latest(), DAY, null, () -> false,
+                () -> 1L, System::nanoTime, url -> empty, null);
+        assertEquals(0, verified.fetched());
+        assertTrue(pair.screen(rights, verified).assessedCodes().contains(CODE));
+    }
+
     @Test public void tdnetRepairsOtherDaysWhenOneDateIsUnavailable() throws Exception {
         var cache = new HashMap<String, Object>();
         var latest = java.time.LocalDate.of(2026, 11, 17);

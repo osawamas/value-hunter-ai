@@ -344,6 +344,12 @@ final class JpxAutomaticFinance {
         return refresh(state, report, LocalDate.now(TOKYO).minusDays(2), null, () -> true);
     }
 
+    /** Check dated amendments for downloaded rows before starting issuer-by-issuer acquisition. */
+    static Batch reconcileCached(Context context, JpxDailyCheck.Report report, BooleanSupplier stopped) {
+        var state = context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE);
+        return refresh(state, report, LocalDate.now(TOKYO).minusDays(2), null, stopped);
+    }
+
     interface Sources {
         JpxIssuerArchive.Page archive(String code) throws IOException;
         String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException;

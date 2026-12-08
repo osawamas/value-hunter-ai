@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p jpx-live-watch
-app=jp.valuehunter.privatewatch.diagnostic19
+app=jp.valuehunter.privatewatch.fieldtest9
 adb install android-private/app/build/outputs/apk/debug/app-debug.apk
 adb install android-private/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 timeout 400 adb shell am instrument -w -e jpx_live_watch true \
@@ -12,6 +12,8 @@ if adb exec-out run-as "$app" cat shared_prefs/jpx-automatic-finance-v1.xml > "$
     python3 android-private/tools/export_jpx_finance_seed.py "$cache" jpx-live-watch/official-finance.json || true
 fi
 rm -f "$cache"
+adb exec-out run-as "$app" cat no_backup/jpx-assessment.json > jpx-live-watch/assessment.json || true
+adb logcat -d -s AndroidRuntime:E WM-WorkerWrapper:E > jpx-live-watch/worker-errors.txt
 adb shell am start -W -n "$app/jp.valuehunter.privatewatch.SplashActivity" >/dev/null
 sleep 20
 adb exec-out screencap -p > jpx-live-watch/dashboard.png
