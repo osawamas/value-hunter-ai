@@ -243,45 +243,86 @@ final class JpxAutomaticFinance {
                 comparison.previous() == null ? report.date() : comparison.previous().date());
     }
 
-    /** Import a signed build's official source rows. The normal date, TDnet and share checks still apply. */
-    static void importSeed(Context context) {
+    private static final String FEED_URL =
+            "https://raw.githubusercontent.com/osawamas/value-hunter-ai/jpx-finance-feed/finance.json";
+    private static final String FEED_CHECKED = "official-finance-feed-checked";
+    private static final int MAX_FEED_BYTES = 8_000_000;
+
+    /** Refresh derived official filings without bypassing the existing date or share-basis checks. */
+    static void refreshPublishedFinance(Context context, BooleanSupplier stopped) {
         var state = context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE);
-        try (var stream = context.getAssets().open("jpx-finance-seed.json")) {
-            byte[] buffer = new byte[8192];
-            var bytes = new java.io.ByteArrayOutputStream();
-            for (int count; (count = stream.read(buffer)) != -1;) {
-                if (bytes.size() + count > 8_000_000) throw new IOException("JPX seed exceeds limit");
-                bytes.write(buffer, 0, count);
+        long now = System.currentTimeMillis();
+        long checked = state.getLong(FEED_CHECKED, 0);
+        if (stopped.getAsBoolean() || checked <= now && now - checked < TimeUnit.MINUTES.toMillis(30)) return;
+        javax.net.ssl.HttpsURLConnection connection = null;
+        try {
+            connection = MarketNetwork.open(new java.net.URL(FEED_URL));
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(10000);
+            connection.setInstanceFollowRedirects(false);
+            String previousTag = state.getString("official-finance-feed-etag", "");
+            if (!previousTag.isEmpty()) connection.setRequestProperty("If-None-Match", previousTag);
+            int status = MarketNetwork.response(connection);
+            if (status == 304) {
+                if (!stopped.getAsBoolean()) state.edit().putLong(FEED_CHECKED, now).apply();
+                return;
             }
-            String digest = UsReferenceAlerts.sha256(bytes.toByteArray());
-            if (digest.equals(state.getString("verified-jpx-finance-seed", ""))) return;
-            var seed = new JSONObject(bytes.toString("UTF-8"));
-            if (seed.getInt("schema") != 1) throw new JSONException("Unknown JPX seed version");
-            var rows = seed.getJSONObject("rows");
-            if (rows.length() < 1 || rows.length() > 5000) throw new JSONException("Unexpected JPX seed size");
-            LocalDate through = LocalDate.now(TOKYO).minusDays(2);
+            if (status != 200) throw new IOException("HTTP " + status);
+            var bytes = new java.io.ByteArrayOutputStream();
+            try (var stream = MarketNetwork.input(connection)) {
+                byte[] buffer = new byte[8192];
+                for (int count; (count = stream.read(buffer)) != -1;) {
+                    if (stopped.getAsBoolean()) return;
+                    if (bytes.size() + count > MAX_FEED_BYTES) throw new IOException("JPX feed exceeds limit");
+                    bytes.write(buffer, 0, count);
+                }
+            }
+            var rows = publishedRows(bytes.toString("UTF-8"));
             var edit = state.edit();
+            LocalDate through = LocalDate.now(TOKYO).minusDays(2);
             int added = 0;
             for (var codes = rows.keys(); codes.hasNext();) {
+                if (stopped.getAsBoolean()) return;
                 String code = codes.next();
-                if (!code.matches("[0-9][0-9A-Z]{3}")) continue;
-                var row = rows.getJSONObject(code);
-                var incoming = decodeEntry(row, code, through);
+                var incoming = decodeEntry(rows.getJSONObject(code), code, through);
                 var current = read(state, code, LocalDate.MAX);
                 if (incoming == null || incoming.annual() == null || !incoming.hold().isEmpty()
                         || !incoming.annual().usable(through)
                         || incoming.parserVersion() != ANNUAL_PARSER_VERSION
-                        || current != null && !incoming.checkedThrough().isAfter(current.checkedThrough())) continue;
+                        || current != null && (!incoming.checkedThrough().isAfter(current.checkedThrough())
+                        || current.annual() != null && incoming.annual().released().isBefore(current.annual().released()))) continue;
                 edit.putString(PREFIX + code, encode(incoming).toString());
                 added++;
             }
-            if (!edit.putString("verified-jpx-finance-seed", digest).commit()) throw new IOException("JPX seed save failed");
-            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "署名同梱の公式財務を保存 " + added + "件");
-        } catch (java.io.FileNotFoundException noSeed) {
-            // Local debug builds may have no seed and still acquire filings directly.
+            if (stopped.getAsBoolean()) return;
+            String tag = MarketNetwork.header(connection, "ETag");
+            if (!edit.putString("official-finance-feed-etag", tag == null ? "" : tag)
+                    .putLong(FEED_CHECKED, now).commit()) throw new IOException("JPX feed save failed");
+            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "配信の公式財務を保存 " + added + "件");
         } catch (IOException | JSONException | IllegalArgumentException | java.time.DateTimeException failure) {
-            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "同梱財務の反映を保留 · " + failure.getClass().getSimpleName());
+            if (!stopped.getAsBoolean()) {
+                state.edit().putLong(FEED_CHECKED, now).apply();
+                DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "公式財務配信を保留 · "
+                        + failure.getClass().getSimpleName() + " · " + failure.getMessage());
+            }
+        } finally {
+            if (connection != null) MarketNetwork.close(connection);
         }
+    }
+
+    static JSONObject publishedRows(String body) throws JSONException {
+        var json = new JSONObject(body);
+        if (json.getInt("schema") != 1) throw new JSONException("Unknown JPX feed version");
+        var rows = json.getJSONObject("rows");
+        if (rows.length() < 1 || rows.length() > 5000) throw new JSONException("Unexpected JPX feed size");
+        for (var codes = rows.keys(); codes.hasNext();) {
+            String code = codes.next();
+            if (!code.matches("[0-9][0-9A-Z]{3}")) throw new JSONException("Invalid JPX issuer");
+            var row = rows.getJSONObject(code);
+            if (!JpxIssuerArchive.annualSource(row.getString("source"), code))
+                throw new JSONException("Invalid JPX filing source");
+        }
+        return rows;
     }
 
     private static String acquisitionFailure(IOException failure) {

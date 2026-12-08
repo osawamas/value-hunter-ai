@@ -22,6 +22,7 @@ for item in ET.parse(source).getroot().findall("string"):
         continue
     if not (date.fromisoformat(row["end"]) < date.fromisoformat(row["released"]) <= date.fromisoformat(row["checked"])):
         continue
+    row.pop("events", None)
     rows[code] = row
 
 if not 0 < len(rows) <= 5000:

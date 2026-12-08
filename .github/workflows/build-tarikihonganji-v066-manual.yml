@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       stable_fieldtest_signing:
-        description: Sign fieldtest7 with the owner-managed key and verify its pinned certificate
+        description: Sign fieldtest8 with the owner-managed key and verify its pinned certificate
         type: boolean
         default: false
       audit_only:
@@ -96,12 +96,6 @@ jobs:
           test "$(sha256sum brand_splash.webp | cut -c1-64)" = 52312e1f8f509829bc970ca667a2e2d65b036c7dac0141a255691510f9cd3ef2
           test "$(sha256sum brand_widget.webp | cut -c1-64)" = 3ba0f16b84454d30343546c03afe46affc7cce02c5c4afccbdc9c7b2ea0e74e6
           test "$(sha256sum launcher_original.png | cut -c1-64)" = 1bc34b1045c62b9fbe9879445891a11f8c4d5dfed9fcebb5f23074688e236be4
-      - name: Restore audited official JPX cache
-        if: github.event_name == 'pull_request' && github.head_ref == 'integration/valuehunter-flexible-coverage'
-        uses: actions/cache/restore@v4
-        with:
-          path: coverage-jpx-cache
-          key: build30-jpx-v2-2026-12-03-47536997818-1
       - name: Verify tests and build independent APK
         working-directory: android-private
         env:
@@ -109,10 +103,6 @@ jobs:
         run: |
           options=()
           if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then options+=(-PisolatedDeviceTest=true); fi
-          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$ISOLATED_DEVICE_TEST" == true ]]; then
-            python3 tools/export_jpx_finance_seed.py ../coverage-jpx-cache/jpx-automatic-finance-v1.xml "$RUNNER_TEMP/jpx-finance-seed.json"
-            options+=("-PjpxFinanceSeedFile=$RUNNER_TEMP/jpx-finance-seed.json")
-          fi
           gradle --no-daemon "${options[@]}" :app:testDebugUnitTest :app:assembleDebug
       - name: Verify generated debug APK and launcher assets
         run: |
@@ -181,7 +171,7 @@ jobs:
           "$buildtools/apksigner" verify --verbose --print-certs "$apk"
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
           suffix=diagnostic19
-          if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=fieldtest7; fi
+          if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=fieldtest8; fi
           grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='30'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
@@ -192,7 +182,7 @@ jobs:
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ (inputs.isolated_device_test || (github.event_name == 'pull_request' && github.head_ref == 'integration/valuehunter-flexible-coverage')) && 'tarikihonganji-v0624-build30-fieldtest7-apk' || 'tarikihonganji-v0624-build30-diagnostic19-ui-fixed-apk' }}
+          name: ${{ (inputs.isolated_device_test || (github.event_name == 'pull_request' && github.head_ref == 'integration/valuehunter-flexible-coverage')) && 'tarikihonganji-v0624-build30-fieldtest8-apk' || 'tarikihonganji-v0624-build30-diagnostic19-ui-fixed-apk' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt

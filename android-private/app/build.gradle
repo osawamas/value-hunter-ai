@@ -55,12 +55,6 @@ def syncPrivateAssets = tasks.register('syncPrivateAssets', Sync) {
             rename { 'us-monitor-universe.json' }
         }
     }
-    def financeSeed = providers.gradleProperty('jpxFinanceSeedFile').orNull
-    if (financeSeed != null) {
-        def seed = file(financeSeed)
-        if (!seed.isFile()) throw new GradleException("JPX finance seed is missing")
-        from(seed) { rename { 'jpx-finance-seed.json' } }
-    }
     into(privateAssets)
 }
 
@@ -106,8 +100,8 @@ android {
             applicationIdSuffix '.diagnostic19'
             versionNameSuffix '-separate19'
             if (isolatedDeviceTest) {
-                applicationIdSuffix '.fieldtest7'
-                versionNameSuffix '-fieldtest7'
+                applicationIdSuffix '.fieldtest8'
+                versionNameSuffix '-fieldtest8'
             }
         }
     }

@@ -293,7 +293,7 @@ public final class JpxWatchWorker extends Worker {
             step = "財務取得・株数照合";
             boolean financePass = getInputData().getBoolean(FINANCE_PASS, false);
             if (automaticFinance && comparison != null) stage(step + (financePass ? "を開始" : " · 保存済み財務で先行集計"), started);
-            if (automaticFinance && comparison != null) JpxAutomaticFinance.importSeed(context);
+            if (automaticFinance && comparison != null) JpxAutomaticFinance.refreshPublishedFinance(context, this::networkStopped);
             var finance = !automaticFinance || comparison == null ? JpxAutomaticFinance.Batch.empty()
                     : financePass ? JpxAutomaticFinance.refresh(context, comparison, evidence.rights(), this::networkStopped)
                     : JpxAutomaticFinance.cached(context, comparison.latest());
