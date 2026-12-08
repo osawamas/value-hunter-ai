@@ -12,3 +12,5 @@
 [署名付きfieldtest5 Build 30](https://github.com/osawamas/value-hunter-ai/actions/runs/47991455226/artifacts/16136512536) は2026年12月15日14:06 JSTまで保存。ソース `013f35b677e4e75e9da4188efa8c0c0150769e44`、APK SHA-256 `af6bc465b03e58b1a2219b78b32a47582085a94bcdff43a42f710e9b5a0660d2`、証明書SHA-256 `d06f546a5b0b1aee8afa83482355305768842dc981e11bbc3e01b1e41b33b420`。取得した成果物から照合済み。アプリIDは `jp.valuehunter.privatewatch.fieldtest5`、最低APIは26。旧版は削除・初期化せず並行利用できる。
 
 単体テスト291件に合格。米国の比較終値変更、待機期限、財務再確認での期限リセットを模擬検証。承認済みWebView素材、エンブレム、スプラッシュ、2×1のAPK内バイトは一致。[通知回帰CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47991461167) と [起動・画面CI](https://github.com/osawamas/value-hunter-ai/actions/runs/47991461134) の対象はエミュレーター。次は実機で新規起動から東証の集計保存、米国の同一日再処理、通信停止と端末再起動後の復帰、消灯時の通知を順に確認する。追加費用0円。
+
+CI確認時点ではAPI 35の画面・通知回帰とも合格。API 28の画面検査は横画面用の採取画像が320×640だったため不合格。API 28の通知総合検査はしきい値ダイアログの保存ボタンをアクセシビリティ操作できず停止した。実機で同じ問題が起きるかは確認が必要。
