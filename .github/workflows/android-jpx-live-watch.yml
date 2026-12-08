@@ -26,9 +26,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+      - name: Restore audited official JPX cache
+        if: github.event_name == 'pull_request' && github.head_ref == 'integration/valuehunter-flexible-coverage'
+        uses: actions/cache/restore@v4
+        with:
+          path: coverage-jpx-cache
+          key: build30-jpx-v2-2026-12-03-47536997818-1
       - name: Build app and instrumentation
         working-directory: android-private
-        run: gradle --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
+        run: |
+          python3 tools/export_jpx_finance_seed.py ../coverage-jpx-cache/jpx-automatic-finance-v1.xml "$RUNNER_TEMP/jpx-finance-seed.json"
+          gradle --no-daemon --max-workers=2 "-PjpxFinanceSeedFile=$RUNNER_TEMP/jpx-finance-seed.json" :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

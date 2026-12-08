@@ -509,7 +509,13 @@ public final class UsDailyWorker extends Worker {
                     state.getLong(ScanWorker.FINANCIAL_ALERT_GENERATION, 0));
             if (previous != null && day.equals(previous.day())
                     && !hasPendingFinancialAlert(state)
-                    && screenReceipt.equals(state.getString(PRIVATE_SCREEN_RECEIPT, ""))) return true;
+                    && screenReceipt.equals(state.getString(PRIVATE_SCREEN_RECEIPT, ""))) {
+                if (day.equals(MarketFreshness.US_FINANCE.day(state))
+                        && MarketFreshness.US_FINANCE.phase(state) == MarketFreshness.Phase.FINANCE) {
+                    return MarketFreshness.US_FINANCE.waiting(state.edit(), null, day).commit();
+                }
+                return true;
+            }
             status += " · 参考判定 " + screen.rows().size() + "銘柄";
             long count = 0;
             for (var observation : screen.rows().values()) if (observation.candidate()) count++;

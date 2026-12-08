@@ -233,7 +233,10 @@ public final class JpxWatchWorker extends Worker {
             }
         } finally {
             CHECK_LOCK.unlock();
-            if (automaticFinance) stage("処理枠を解放", started);
+            if (automaticFinance) stage(isStopped()
+                    ? "処理枠を解放 · WorkManager停止理由 " + getStopReason()
+                    : MarketNetwork.interrupted(networkGeneration)
+                            ? "処理枠を解放 · 通信条件が変更" : "処理枠を解放", started);
         }
     }
 
@@ -290,6 +293,7 @@ public final class JpxWatchWorker extends Worker {
             step = "財務取得・株数照合";
             boolean financePass = getInputData().getBoolean(FINANCE_PASS, false);
             if (automaticFinance && comparison != null) stage(step + (financePass ? "を開始" : " · 保存済み財務で先行集計"), started);
+            if (automaticFinance && comparison != null) JpxAutomaticFinance.importSeed(context);
             var finance = !automaticFinance || comparison == null ? JpxAutomaticFinance.Batch.empty()
                     : financePass ? JpxAutomaticFinance.refresh(context, comparison, evidence.rights(), this::networkStopped)
                     : JpxAutomaticFinance.cached(context, comparison.latest());

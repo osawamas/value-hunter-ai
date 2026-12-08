@@ -243,6 +243,47 @@ final class JpxAutomaticFinance {
                 comparison.previous() == null ? report.date() : comparison.previous().date());
     }
 
+    /** Import a signed build's official source rows. The normal date, TDnet and share checks still apply. */
+    static void importSeed(Context context) {
+        var state = context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE);
+        try (var stream = context.getAssets().open("jpx-finance-seed.json")) {
+            byte[] buffer = new byte[8192];
+            var bytes = new java.io.ByteArrayOutputStream();
+            for (int count; (count = stream.read(buffer)) != -1;) {
+                if (bytes.size() + count > 8_000_000) throw new IOException("JPX seed exceeds limit");
+                bytes.write(buffer, 0, count);
+            }
+            String digest = UsReferenceAlerts.sha256(bytes.toByteArray());
+            if (digest.equals(state.getString("verified-jpx-finance-seed", ""))) return;
+            var seed = new JSONObject(bytes.toString("UTF-8"));
+            if (seed.getInt("schema") != 1) throw new JSONException("Unknown JPX seed version");
+            var rows = seed.getJSONObject("rows");
+            if (rows.length() < 1 || rows.length() > 5000) throw new JSONException("Unexpected JPX seed size");
+            LocalDate through = LocalDate.now(TOKYO).minusDays(2);
+            var edit = state.edit();
+            int added = 0;
+            for (var codes = rows.keys(); codes.hasNext();) {
+                String code = codes.next();
+                if (!code.matches("[0-9][0-9A-Z]{3}")) continue;
+                var row = rows.getJSONObject(code);
+                var incoming = decodeEntry(row, code, through);
+                var current = read(state, code, LocalDate.MAX);
+                if (incoming == null || incoming.annual() == null || !incoming.hold().isEmpty()
+                        || !incoming.annual().usable(through)
+                        || incoming.parserVersion() != ANNUAL_PARSER_VERSION
+                        || current != null && !incoming.checkedThrough().isAfter(current.checkedThrough())) continue;
+                edit.putString(PREFIX + code, encode(incoming).toString());
+                added++;
+            }
+            if (!edit.putString("verified-jpx-finance-seed", digest).commit()) throw new IOException("JPX seed save failed");
+            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "署名同梱の公式財務を保存 " + added + "件");
+        } catch (java.io.FileNotFoundException noSeed) {
+            // Local debug builds may have no seed and still acquire filings directly.
+        } catch (IOException | JSONException | IllegalArgumentException | java.time.DateTimeException failure) {
+            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "同梱財務の反映を保留 · " + failure.getClass().getSimpleName());
+        }
+    }
+
     private static String acquisitionFailure(IOException failure) {
         return failure instanceof JpxIssuerArchive.HttpFailure http ? "http_" + http.status
                 : failure.getClass().getSimpleName();
@@ -642,17 +683,21 @@ final class JpxAutomaticFinance {
         if (saved == null || saved.isEmpty()) return null;
         try {
             var json = new JSONObject(saved);
-            LocalDate checked = LocalDate.parse(json.getString("checked"));
-            if (checked.isAfter(through)) return null;
-            String hold = json.getString("hold");
-            var annual = decodeAnnual(json, code);
-            var previous = json.optJSONObject("previous");
-            return new Entry(checked, annual, hold, previous == null ? null : decodeAnnual(previous, code),
-                    JpxDisclosureEvidence.decode(code, json.optJSONArray("events"), checked),
-                    json.optInt("parser_version"));
+            return decodeEntry(json, code, through);
         } catch (JSONException | IllegalArgumentException | java.time.DateTimeException invalid) {
             return null;
         }
+    }
+
+    private static Entry decodeEntry(JSONObject json, String code, LocalDate through) throws JSONException {
+    LocalDate checked = LocalDate.parse(json.getString("checked"));
+    if (checked.isAfter(through)) return null;
+    String hold = json.getString("hold");
+    var annual = decodeAnnual(json, code);
+    var previous = json.optJSONObject("previous");
+    return new Entry(checked, annual, hold, previous == null ? null : decodeAnnual(previous, code),
+            JpxDisclosureEvidence.decode(code, json.optJSONArray("events"), checked),
+            json.optInt("parser_version"));
     }
 
     private static JpxAnnualSummary.Annual decodeAnnual(JSONObject object, String code) throws JSONException {
