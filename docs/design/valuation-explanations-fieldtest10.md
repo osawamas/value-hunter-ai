@@ -17,3 +17,5 @@
 最終コミットのAndroid単体テスト292件と米国株の保存データ再生・開発プローブは合格。日本株全体の実市場検証は説明表示の実装コミットで行い、最終コミットは同じ行形式の生成をAndroid非依存にした。株式一覧や通知の判定値・通知キーは維持。fieldtest9とのAPK比較では、表示連携のJavaScript 2本のみがassets・resの204ファイルの中で変更された。画像の変更なし。
 
 [通知回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48194916468) はAPI 28・35合格。API 34は通信プラン・推奨回線の警告文の検査が失敗した。[画面スモーク](https://github.com/osawamas/value-hunter-ai/actions/runs/48194916795) のAPI 35は合格、API 28の初回は横画面キャプチャが縦寸法で失敗した。Huawei・OUKITELにおける文字切れと実際の通知表示は実機未検証。
+
+API 28の画面スモークは失敗ジョブだけを再実行し、横画面キャプチャを含めて合格した。API 35と合わせて画面スモークは合格。
