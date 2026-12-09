@@ -29,13 +29,18 @@ final class ValueAlertPreview {
         }
     }
 
-    record Row(ValueAlertMeter.Score score, int shares) {}
+    record Row(ValueAlertMeter.Score score, int shares, String name) {
+        Row(ValueAlertMeter.Score score, int shares) { this(score, shares, ""); }
+    }
     record Session(LocalDate day, String source, Map<String, Row> rows) {}
     record History(Session latest, Session previous) {}
-    record Entry(String code, int shares, int level, int points) {
+    record Entry(String code, int shares, int level, int points, String name, String evidence) {
+        Entry(String code, int shares, int level, int points) { this(code, shares, level, points, "", ""); }
         String key() { return receiptKey(code, level); }
         String summary() {
-            return code + " · " + shares + "株 · " + ValueAlertMeter.LABELS.get(level) + " · " + points + "点";
+            return code + (name.isEmpty() ? "" : " (" + name + ")") + " · " + shares + "株 · "
+                    + ValueAlertMeter.LABELS.get(level) + " · " + points + "点"
+                    + (evidence.isEmpty() ? "" : " · " + evidence);
         }
     }
 
@@ -57,7 +62,7 @@ final class ValueAlertPreview {
             if (level == 0) continue;
             boolean delivered = false;
             for (int rank = level; rank <= 3; rank++) delivered |= sent.contains(receiptKey(code,rank));
-            if (!delivered) found.add(new Entry(code,row.shares(),level,row.score().points()));
+            if (!delivered) found.add(new Entry(code,row.shares(),level,row.score().points(),row.name(),row.score().evidence()));
         }
         found.sort(java.util.Comparator.comparingInt(Entry::shares).reversed()
             .thenComparing(java.util.Comparator.comparingInt(Entry::level).reversed()).thenComparing(Entry::code));
@@ -132,7 +137,7 @@ final class ValueAlertPreview {
             if (level == 0 || sent.contains(code)) continue;
             boolean alreadySent = false;
             for (int rank = level; rank <= 3; rank++) alreadySent |= sent.contains(receiptKey(code, rank));
-            if (!alreadySent) entries.add(new Entry(code, row.shares(), level, row.score().points()));
+            if (!alreadySent) entries.add(new Entry(code, row.shares(), level, row.score().points(), row.name(), row.score().evidence()));
         }
         entries.sort(java.util.Comparator.comparingInt(Entry::shares).reversed()
                 .thenComparing(java.util.Comparator.comparingInt(Entry::level).reversed()).thenComparing(Entry::code));
@@ -197,7 +202,12 @@ final class ValueAlertPreview {
     }
 
     static JSONArray encode(ValueAlertMeter.Score score, int shares) {
-        return new JSONArray().put(score.points()).put(score.ceiling()).put(score.confirmed()).put(shares);
+        return encode(score, shares, "");
+    }
+
+    static JSONArray encode(ValueAlertMeter.Score score, int shares, String name) {
+        var values = new JSONArray().put(score.points()).put(score.ceiling()).put(score.confirmed()).put(shares);
+        return score.evidence().isEmpty() && name.isEmpty() ? values : values.put(score.evidence()).put(name);
     }
 
     static History history(SharedPreferences state, Market market) {
@@ -257,14 +267,14 @@ final class ValueAlertPreview {
             while (keys.hasNext()) {
                 var key = keys.next();
                 var values = data.optJSONArray(key);
-                if (values == null || values.length() != 4) continue;
+                if (values == null || values.length() != 4 && values.length() != 6) continue;
                 int points = values.optInt(0, -1);
                 int cap = values.optInt(1, -1);
                 int confirmed = values.optInt(2, -1);
                 int shares = values.optInt(3, -1);
                 if (points < 0 || points > 100 || cap < 0 || cap > 3 || confirmed < 0 || confirmed > 6
                         || (shares != 0 && shares != 1 && shares != 100)) continue;
-                rows.put(key, new Row(new ValueAlertMeter.Score(points, cap, confirmed), shares));
+                rows.put(key, new Row(new ValueAlertMeter.Score(points, cap, confirmed, values.optString(4, "")), shares, values.optString(5, "")));
             }
             return new Session(day, source, Map.copyOf(rows));
         } catch (JSONException | java.time.DateTimeException invalid) {

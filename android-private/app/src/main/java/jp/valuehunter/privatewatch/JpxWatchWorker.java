@@ -496,7 +496,7 @@ public final class JpxWatchWorker extends Worker {
                 String code = item.getKey();
                 var row = meter.rows().optJSONArray(code);
                 String reason = screen.assessedCodes().contains(code) ? "厳格判定"
-                        : row != null && row.length() == 4 && row.optInt(2, 0) >= 2 ? "柔軟判定"
+                        : row != null && (row.length() == 4 || row.length() == 6) && row.optInt(2, 0) >= 2 ? "柔軟判定"
                         : report.close(code) == null ? "終値なし" : holds.getOrDefault(code, item.getValue().hold());
                 if (reason.isEmpty()) reason = "正式判定の根拠不足";
                 financeReasons.put(code, reason);
@@ -542,6 +542,9 @@ public final class JpxWatchWorker extends Worker {
                 if (entries.values().stream().anyMatch(item -> item.level() == 3)) {
                     detail.append("\n超割安は2期黒字・大幅減益なし・低PER/PBRによる簡易判定。CF・同業比較は未確認。");
                 }
+                long unnamed = entries.values().stream().filter(entry -> entry.name().isEmpty()).count();
+                if (unnamed > 0) DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
+                        "割安通知の会社名未取得 " + unnamed + "件 · 開示原本・TDnetの次回確認を待機");
                 for (var entry : entries.values()) detail.append("\n").append(entry.summary());
                 queueAlert(pending, date, NOTIFICATION_ID, ValueAlertPreview.title("東証", entries).replace("新規・昇格", "発掘・昇格"),
                         detail, List.copyOf(entries.keySet()), "割安度の無音通知を送信できなかった",
@@ -617,7 +620,7 @@ public final class JpxWatchWorker extends Worker {
             closes++;
             boolean isStrict = screen.assessedCodes().contains(code);
             var row = meter.optJSONArray(code);
-            boolean hasScore = row != null && row.length() == 4 && row.optInt(2, 0) >= (isStrict ? 1 : 2);
+            boolean hasScore = row != null && (row.length() == 4 || row.length() == 6) && row.optInt(2, 0) >= (isStrict ? 1 : 2);
             if (isStrict) strict++;
             if (hasScore) assessed++;
             if (hasScore && !isStrict) flexible++;

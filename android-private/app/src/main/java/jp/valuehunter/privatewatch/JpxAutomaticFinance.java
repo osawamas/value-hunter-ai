@@ -722,7 +722,7 @@ final class JpxAutomaticFinance {
         return new JpxAnnualSummary.Annual(annual.end(), annual.released(), annual.eps(), annual.bps(),
                 annual.source(), List.copyOf(adjustments), annual.reportingBasis(),
                 page.disclosures().stream().anyMatch(d -> d.day().isAfter(annual.end()) && !d.day().isAfter(through)
-                        && JpxIssuerArchive.dilutiveEvent(d.title())) ? null : annual.operating());
+                        && JpxIssuerArchive.dilutiveEvent(d.title())) ? null : annual.operating(), annual.name());
     }
 
     private static Entry read(SharedPreferences state, String code, LocalDate through) {
@@ -762,7 +762,7 @@ final class JpxAutomaticFinance {
         return new JpxAnnualSummary.Annual(LocalDate.parse(object.getString("end")),
                 LocalDate.parse(object.getString("released")), new BigDecimal(object.getString("eps")),
                 object.isNull("bps") ? null : new BigDecimal(object.getString("bps")), source, List.copyOf(adjustments),
-                object.optString("reporting_basis"), decodeOperating(object.optJSONArray("operating")));
+                object.optString("reporting_basis"), decodeOperating(object.optJSONArray("operating")), object.optString("company_name", ""));
     }
 
     private static JpxAnnualSummary.OperatingFacts decodeOperating(JSONArray row) {
@@ -822,6 +822,7 @@ final class JpxAutomaticFinance {
             destination.put("operating", row);
         }
         if (!annual.reportingBasis().isEmpty()) destination.put("reporting_basis", annual.reportingBasis());
+        if (!annual.name().isEmpty()) destination.put("company_name", annual.name());
         return destination.put("end", annual.end().toString()).put("released", annual.released().toString())
                 .put("eps", annual.eps().toPlainString()).put("bps", annual.bps()==null ? JSONObject.NULL : annual.bps().toPlainString())
                 .put("source", annual.source());

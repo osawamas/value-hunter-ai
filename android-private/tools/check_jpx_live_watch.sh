@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p jpx-live-watch
-app=jp.valuehunter.privatewatch.fieldtest9
+app=jp.valuehunter.privatewatch.fieldtest10
 adb install android-private/app/build/outputs/apk/debug/app-debug.apk
 adb install android-private/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 timeout 400 adb shell am instrument -w -e jpx_live_watch true \

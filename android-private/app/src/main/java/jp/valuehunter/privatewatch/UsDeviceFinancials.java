@@ -586,7 +586,7 @@ final class UsDeviceFinancials {
                 observations.put(new JSONObject().put("symbol",symbol).put("exchange",exchange)
                     .put("cik",row.getInt("cik")).put("status","partial_assessed").put("quantity",quantity==0?1:quantity));
                 meter.put(UsReferenceAlerts.meterKey(exchange,row.getInt("cik"),symbol),
-                    new JSONArray().put(score.points()).put(score.ceiling()).put(score.confirmed()).put(quantity));
+                    ValueAlertPreview.encode(score, quantity));
                 continue;
             }
             if (needsAlternative) fusion.record(symbol, inputsForFusion, fusionAdverse);
@@ -627,8 +627,7 @@ final class UsDeviceFinancials {
                 strictEligible++; strictTiers[score.level(ValueAlertMeter.DEFAULT)]++;
             }
             meter.put(UsReferenceAlerts.meterKey(exchange, row.getInt("cik"), symbol),
-                    new JSONArray().put(score.points()).put(score.ceiling()).put(score.confirmed())
-                            .put("outside_budget".equals(status) ? 0 : quantity));
+                    ValueAlertPreview.encode(score, "outside_budget".equals(status) ? 0 : quantity));
         }
         for (var item : marketPrices.entrySet()) {
             String symbol = item.getKey();
@@ -691,7 +690,7 @@ final class UsDeviceFinancials {
             observations.put(new JSONObject().put("symbol", symbol).put("exchange", exchange).put("cik", cik)
                     .put("status", "partial_assessed").put("quantity", quantity == 0 ? 1 : quantity));
             meter.put(UsReferenceAlerts.meterKey(exchange, cik, symbol),
-                    new JSONArray().put(score.points()).put(score.ceiling()).put(score.confirmed()).put(quantity));
+                    ValueAlertPreview.encode(score, quantity));
         }
         for (var entry : pending.entrySet()) {
             switch (entry.getValue()) {

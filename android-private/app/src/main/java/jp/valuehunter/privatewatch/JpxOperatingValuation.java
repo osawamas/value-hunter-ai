@@ -27,6 +27,10 @@ final class JpxOperatingValuation {
                     || !atLeast(facts.revenue(), marketCap, "2")
                     || !atLeast(annual.onShareBasis(day, profit, false), marketCap, "0.15")) return null;
             var bookPerShare = annual.onShareBasis(day, annual.bps(), false);
+            String evidence = String.format(java.util.Locale.ROOT, "営業利益利回り %.1f%% · 売上高に対する時価総額 %.2f倍",
+                    annual.onShareBasis(day, profit, false).divide(marketCap, java.math.MathContext.DECIMAL64)
+                            .movePointRight(2).doubleValue(),
+                    marketCap.divide(facts.revenue(), java.math.MathContext.DECIMAL64).doubleValue());
             if (profit.compareTo(prior) <= 0) {
                 // Flat earnings may support tier one only with a deeper book discount
                 // and independently sufficient yields in both fiscal periods.
@@ -34,7 +38,7 @@ final class JpxOperatingValuation {
                         && atLeast(facts.netAssets(), facts.assets(), "0.60")
                         && atLeast(annual.onShareBasis(day, prior, false), marketCap, "0.20")
                         && atLeast(annual.onShareBasis(day, profit, false), marketCap, "0.20")
-                        ? new ValueAlertMeter.Score(64, 1, 4) : null;
+                        ? new ValueAlertMeter.Score(64, 1, 4, evidence) : null;
             }
             // A deep discount to reported parent equity can corroborate two years of
             // operating earnings when no usable operating cash flow was disclosed.
@@ -42,15 +46,18 @@ final class JpxOperatingValuation {
                     && atLeast(facts.netAssets(), facts.assets(), "0.60")
                     && atLeast(annual.onShareBasis(day, prior, false), marketCap, "0.15")
                     && atLeast(annual.onShareBasis(day, profit, false), marketCap, "0.20")) {
-                return new ValueAlertMeter.Score(80, 2, 4);
+                return new ValueAlertMeter.Score(80, 2, 4, evidence);
             }
-            return new ValueAlertMeter.Score(65, 1, 4);
+            return new ValueAlertMeter.Score(65, 1, 4, evidence);
         }
         if (!soundBalance || weakParentEquity || !atLeast(cashFlow, marketCap, "0.08")
                 || !atLeast(revenue, marketCap, "1")) {
             return new ValueAlertMeter.Score(0, 0, 3);
         }
 
+        String evidence = String.format(java.util.Locale.ROOT, "営業CF利回り %.1f%% · 売上高に対する時価総額 %.2f倍",
+                cashFlow.divide(marketCap, java.math.MathContext.DECIMAL64).movePointRight(2).doubleValue(),
+                marketCap.divide(revenue, java.math.MathContext.DECIMAL64).doubleValue());
         var profit = facts.operatingProfit();
         var previous = facts.priorProfit();
         boolean profitable = profit != null && profit.signum() > 0;
@@ -64,12 +71,12 @@ final class JpxOperatingValuation {
         if ((improving || sustainedCash) && atLeast(profit, facts.revenue(), "0.05")
                 && atLeast(facts.netAssets(), facts.assets(), "0.50")
                 && atLeast(cashFlow, marketCap, "0.20") && atLeast(revenue, marketCap, "2.5")) {
-            return new ValueAlertMeter.Score(93, 3, 4);
+            return new ValueAlertMeter.Score(93, 3, 4, evidence);
         }
         if (profitable && (previous == null || profit.compareTo(previous) >= 0)
                 && atLeast(facts.netAssets(), facts.assets(), "0.40")
                 && atLeast(cashFlow, marketCap, "0.14") && atLeast(revenue, marketCap, "1.5")) {
-            return new ValueAlertMeter.Score(82, 2, improving ? 4 : 3);
+            return new ValueAlertMeter.Score(82, 2, improving ? 4 : 3, evidence);
         }
         // A firm with an operating loss can only enter the first tier with
         // both materially stronger cash generation and improving operating results.
@@ -77,7 +84,7 @@ final class JpxOperatingValuation {
                 || !atLeast(cashFlow, marketCap, "0.14"))) {
             return new ValueAlertMeter.Score(0, 0, 3);
         }
-        return new ValueAlertMeter.Score(69, 1, improving ? 4 : 3);
+        return new ValueAlertMeter.Score(69, 1, improving ? 4 : 3, evidence);
     }
 
     static ValueAlertMeter.Score assessRecoverableBook(BigDecimal close, BigDecimal currentBook,

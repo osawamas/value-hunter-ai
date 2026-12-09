@@ -9,6 +9,7 @@ on:
       - '.github/workflows/android-jpx-live-watch.yml'
       - 'android-private/app/src/androidTest/java/jp/valuehunter/privatewatch/JpxPdfGeometryProbe.java'
       - 'android-private/app/src/main/java/jp/valuehunter/privatewatch/JpxWatchWorker.java'
+      - 'android-private/tools/check_jpx_live_watch.sh'
 permissions:
   contents: read
 concurrency:

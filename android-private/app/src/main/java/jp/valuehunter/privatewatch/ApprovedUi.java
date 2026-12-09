@@ -194,11 +194,12 @@ final class ApprovedUi {
                         .put("summary", market.summary(state)).put("date", date == null ? "" : date.toString()));
             }
             var stocks = new JSONArray();
-            var seenUs = new java.util.HashSet<String>();
+            var seenUs = new java.util.HashMap<String, JSONObject>();
+            var usNames = UsCompanyNames.read(activity);
             for (int i = 0; i < candidates.length(); i++) {
                 var row = candidates.getJSONObject(i);
                 stocks.put(row);
-                seenUs.add(row.getString("code"));
+                seenUs.put(row.getString("code"), row);
             }
             var counts = new int[3];
             boolean hasSession = false;
@@ -213,9 +214,19 @@ final class ApprovedUi {
                     if (rank >= 0 && row.shares() > 0) counts[rank]++;
                     String key = member.getKey();
                     String code = market == ValueAlertPreview.Market.US ? key.substring(key.lastIndexOf(':') + 1) : key;
-                    if (row.shares() > 0 && (market != ValueAlertPreview.Market.US || seenUs.add(code))) {
-                        stocks.put(new JSONObject().put("code", code).put("n", code)
-                                .put("m", market.name()).put("r", rank).put("date", saved.day().toString()));
+                    if (row.shares() <= 0) continue;
+                    boolean usMarket = market == ValueAlertPreview.Market.US;
+                    String name = usMarket ? usNames.getOrDefault(code, row.name()) : row.name();
+                    var stock = usMarket ? seenUs.get(code) : null;
+                    if (stock != null) {
+                        if (code.equals(stock.optString("n")) && !name.isEmpty()) stock.put("n", name);
+                        if (saved.day().toString().equals(stock.optString("date"))) {
+                            stock.put("r", rank).put("evidence", row.score().evidence());
+                        }
+                    } else {
+                        stocks.put(new JSONObject().put("code", code).put("n", name.isEmpty() ? code : name)
+                                .put("m", market.name()).put("r", rank).put("date", saved.day().toString())
+                                .put("evidence", row.score().evidence()));
                     }
                 }
             }

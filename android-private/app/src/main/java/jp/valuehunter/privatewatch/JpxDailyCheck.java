@@ -369,7 +369,7 @@ final class JpxDailyCheck {
                 if (annual != null && close != null && JpxAutomaticFinance.SHARE_BASIS_HOLD.equals(entry.hold())) {
                     var score = unresolvedShareBasisScore(code, entry, annual, day, close, finance, rights, history);
                     if (score != null) rows.put(code, ValueAlertPreview.encode(
-                            JpxDisclosureEvidence.adjust(score, entry.events(), day), budgetQuantity(close)));
+                            JpxDisclosureEvidence.adjust(score, entry.events(), day), budgetQuantity(close), companyName(code, day, annual, finance)));
                     continue;
                 }
                 if(entry.annual()==null || annual==null || close==null
@@ -401,7 +401,7 @@ final class JpxDailyCheck {
                 }
                 if (score != null) {
                     score = JpxDisclosureEvidence.adjust(score, entry.events(), day);
-                    rows.put(code, ValueAlertPreview.encode(score, budgetQuantity(close)));
+                    rows.put(code, ValueAlertPreview.encode(score, budgetQuantity(close), companyName(code, day, annual, finance)));
                 }
             }
             return rows;
@@ -600,9 +600,18 @@ final class JpxDailyCheck {
                         annual.onShareBasis(day, annual.eps(), false), annual.onShareBasis(day, annual.bps(), false),
                         recentEps(code, entry, annual, day, rights));
                 if (entry != null) score = JpxDisclosureEvidence.adjust(score, entry.events(), day);
-                if (score != null && score.confirmed() > 0) rows.put(code, ValueAlertPreview.encode(score, shares));
+                if (score != null && score.confirmed() > 0) rows.put(code, ValueAlertPreview.encode(score, shares, companyName(code, day, annual, finance)));
             }
             return rows;
+        }
+
+        private static String companyName(String code, LocalDate day, JpxAnnualSummary.Annual annual,
+                                          JpxAutomaticFinance.Batch finance) {
+            if (annual != null && !annual.name().isEmpty()) return annual.name();
+            return finance.updates().entrySet().stream()
+                    .filter(item -> !item.getKey().isAfter(day) && item.getValue().names().containsKey(code))
+                    .max(Map.Entry.comparingByKey())
+                    .map(item -> item.getValue().names().get(code)).orElse("");
         }
 
         private List<BigDecimal> recentEps(String code, JpxAutomaticFinance.Entry entry,

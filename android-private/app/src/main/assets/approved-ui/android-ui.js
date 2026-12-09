@@ -10,7 +10,7 @@ function eventRows(day) {
     const color = rc[e.rank] || '#a6c5dc';
     return `<div class="event" style="--c:${color}"><span>${esc(e.time)}</span>
       <i class="point"></i><span class="type">${esc(labels[e.rank] || '通知')}</span>
-      <span>${esc(e.title)}</span>${day == null ? '' : '<small class="monitor-text">'+esc(e.detail)+'</small>'}</div>`;
+      <span>${esc(e.title)}</span>${'<small class="monitor-text">'+esc(day == null ? (e.detail.split('\n').find(line=>line.includes(' · ') && line.includes('株 · ')) || '') : e.detail)+'</small>'}</div>`;
   }).slice(0, day == null ? 3 : undefined).join('') || '<p>表示できる通知履歴はありません。</p>';
 }
 

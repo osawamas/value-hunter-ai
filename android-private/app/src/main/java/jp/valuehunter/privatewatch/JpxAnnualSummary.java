@@ -24,7 +24,11 @@ final class JpxAnnualSummary {
 
     record Annual(LocalDate end, LocalDate released, BigDecimal eps, BigDecimal bps, String source,
                   List<JpxShareRights.Adjustment> adjustments, String reportingBasis,
-                  OperatingFacts operating) {
+                  OperatingFacts operating, String name) {
+        Annual(LocalDate end, LocalDate released, BigDecimal eps, BigDecimal bps, String source,
+               List<JpxShareRights.Adjustment> adjustments, String reportingBasis, OperatingFacts operating) {
+            this(end, released, eps, bps, source, adjustments, reportingBasis, operating, "");
+        }
         Annual(LocalDate end, LocalDate released, BigDecimal eps, BigDecimal bps, String source,
                List<JpxShareRights.Adjustment> adjustments, String reportingBasis) {
             this(end, released, eps, bps, source, adjustments, reportingBasis, null);
@@ -121,7 +125,7 @@ final class JpxAnnualSummary {
             }
             var operating = "NetIncomePerShare".equals(epsTag)
                     ? operatingFacts(root, code, member, duration, instant, start, end) : null;
-            return new Annual(end, released, eps, bps, source, List.of(), member + "/" + epsTag, operating);
+            return new Annual(end, released, eps, bps, source, List.of(), member + "/" + epsTag, operating, optionalCompanyName(root));
         } catch (Exception invalid) {
             // A changed taxonomy, incomplete filing or ambiguous financials cannot enter the screen.
             return null;
@@ -280,6 +284,18 @@ final class JpxAnnualSummary {
             throw new IllegalArgumentException("Invalid numeric format");
         }
         return new BigDecimal(sign + magnitude.replace(",", ""));
+    }
+
+    private static String optionalCompanyName(Element root) {
+        for (String tag : List.of("CompanyName", "CompanyNameCoverPage")) {
+            try {
+                var name = uniqueFact(root, "nonNumeric", tag, "CurrentYearInstant").strip();
+                if (name.length() <= 120 && !name.isEmpty() && name.chars().noneMatch(Character::isISOControl)) return name;
+            } catch (IllegalArgumentException absent) {
+                // Older disclosures may omit the name fact.
+            }
+        }
+        return "";
     }
 
     private static String uniqueFact(Element root, String type, String name, String context) {

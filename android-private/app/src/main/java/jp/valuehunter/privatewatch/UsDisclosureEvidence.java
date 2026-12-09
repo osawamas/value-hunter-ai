@@ -337,13 +337,12 @@ final class UsDisclosureEvidence {
                 for (int j = 0; j < items.length(); j++) {
                     String item = items.optString(j);
                     if ("1.03".equals(item)) {
-                        return new ValueAlertMeter.Score(Math.max(0, score.points() - 10), 0, score.confirmed());
+                        return score.adjusted(Math.max(0, score.points() - 10), 0);
                     }
                     if (List.of("2.04", "2.06", "4.02").contains(item)) risk = true;
                 }
             } catch(JSONException | java.time.DateTimeException invalid) { }
         }
-        return risk ? new ValueAlertMeter.Score(Math.max(0, score.points() - 10),
-                Math.min(2, score.ceiling()), score.confirmed()) : score;
+        return risk ? score.adjusted(Math.max(0, score.points() - 10), Math.min(2, score.ceiling())) : score;
     }
 }

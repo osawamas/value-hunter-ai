@@ -123,11 +123,11 @@ final class JpxDisclosureEvidence {
         var kinds = new HashSet<String>();
         for (var e : events) if (e.day().isBefore(session) && !e.day().isBefore(session.minusDays(30))) kinds.add(e.kind());
         if (kinds.contains("distress")) {
-            return new ValueAlertMeter.Score(Math.max(0, score.points() - 10), 0, score.confirmed());
+            return score.adjusted(Math.max(0, score.points() - 10), 0);
         }
         // One contribution per category; title-only positives cannot lift the existing evidence ceiling.
         int delta = kinds.contains("risk") ? -10 : Math.min(6, (kinds.contains("buyback") ? 3 : 0)
                 + (kinds.contains("order") ? 2 : 0) + (kinds.contains("patent") ? 1 : 0));
-        return new ValueAlertMeter.Score(Math.max(0,Math.min(100,score.points()+delta)),score.ceiling(),score.confirmed());
+        return score.adjusted(Math.max(0,Math.min(100,score.points()+delta)),score.ceiling());
     }
 }

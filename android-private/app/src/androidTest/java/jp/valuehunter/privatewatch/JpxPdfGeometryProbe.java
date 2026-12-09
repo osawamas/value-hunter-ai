@@ -154,7 +154,12 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         boolean scheduled = log.contains("財務の次回更新を予約");
         boolean liveFinancialRows = java.util.regex.Pattern.compile("財務取得・株数照合を開始[^\n]*\n(?:[^\n]*\n){0,6}[^\n]*照合用財務 [1-9][0-9]*件")
                 .matcher(log).find();
+        var target = ValueAlertPreview.history(state, ValueAlertPreview.Market.JPX).latest();
+        var sample = target == null ? null : target.rows().get("9421");
         return new JSONObject().put("api", android.os.Build.VERSION.SDK_INT)
+                .put("issuer9421", sample == null ? JSONObject.NULL : new JSONObject()
+                        .put("company", sample.name()).put("evidence", sample.score().evidence())
+                        .put("tier", sample.score().level(ValueAlertMeter.DEFAULT)))
                 .put("saved", saved).put("coverage", view).put("financeStarted", financeStarted)
                 .put("financeRowsObserved", liveFinancialRows).put("nextFinanceScheduled", scheduled)
                 .put("overlapWithUsFinance", overlap).put("diagnostics", DiagnosticLog.redact(log));
