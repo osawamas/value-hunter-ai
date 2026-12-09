@@ -206,8 +206,7 @@ final class ValueAlertPreview {
     }
 
     static JSONArray encode(ValueAlertMeter.Score score, int shares, String name) {
-        var values = new JSONArray().put(score.points()).put(score.ceiling()).put(score.confirmed()).put(shares);
-        return score.evidence().isEmpty() && name.isEmpty() ? values : values.put(score.evidence()).put(name);
+        return score.encode(shares, name);
     }
 
     static History history(SharedPreferences state, Market market) {

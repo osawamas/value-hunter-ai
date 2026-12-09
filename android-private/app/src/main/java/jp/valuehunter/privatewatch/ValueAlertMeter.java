@@ -40,6 +40,10 @@ final class ValueAlertMeter {
         Score(int points, int ceiling, int confirmed) { this(points, ceiling, confirmed, ""); }
         Score withEvidence(String detail) { return new Score(points, ceiling, confirmed, detail); }
         Score adjusted(int newPoints, int newCeiling) { return new Score(newPoints, newCeiling, confirmed, evidence); }
+        org.json.JSONArray encode(int shares, String name) {
+            var values = new org.json.JSONArray().put(points).put(ceiling).put(confirmed).put(shares);
+            return evidence.isEmpty() && name.isEmpty() ? values : values.put(evidence).put(name);
+        }
         int level(Thresholds thresholds) { return Math.min(ceiling, thresholds.level(points)); }
     }
 
