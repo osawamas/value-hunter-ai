@@ -79,10 +79,12 @@ capture_opening landscape 1
 set_rotation 0
 # Wait for the actual home screen, including the first-run communication choice.
 home_ready=false
-for attempt in {1..15}; do
+# UIAutomator can return a null root while WebView or rotation is settling.
+# Keep the actual home-screen assertion; do not treat a failed dump as success.
+for attempt in {1..25}; do
     remote=/data/local/tmp/vh-window.xml
     adb shell rm -f "$remote"
-    if ! timeout 8 adb shell uiautomator dump "$remote" >/dev/null ||
+    if ! timeout 12 adb shell uiautomator dump "$remote" >/dev/null ||
             ! adb exec-out cat "$remote" >brand-ui-artifacts/window.xml 2>/dev/null ||
             ! grep -q '</hierarchy>' brand-ui-artifacts/window.xml; then
         sleep 1
@@ -121,6 +123,8 @@ done
 if [[ "$home_ready" != true ]]; then
     echo "Home navigation did not appear after launch" >&2
     adb exec-out screencap -p > "brand-ui-artifacts/home-unverified-${PROBE_API}.png"
+    adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity' || true
+    adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
     adb logcat -d -s 'AndroidRuntime:E' 'chromium:E' 'VhCinematic:I'
     exit 1
 fi
