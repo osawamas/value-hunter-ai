@@ -152,7 +152,8 @@ public final class EdinetBackgroundWorker extends Worker {
                 // Successful bounded batches are not network failures. Start a fresh
                 // delayed successor so repeated progress does not inflate retry backoff.
                 if ("directory_pending".equals(progress.status())
-                        || "recent_directory_pending".equals(progress.status())) {
+                        || "recent_directory_pending".equals(progress.status())
+                        || "documents_pending".equals(progress.status())) {
                     var next = new OneTimeWorkRequest.Builder(EdinetBackgroundWorker.class)
                             .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
                             .setInitialDelay(30, TimeUnit.MINUTES)
