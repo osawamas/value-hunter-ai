@@ -149,11 +149,18 @@ public final class EdinetBackgroundWorker extends Worker {
                         + " · 書類一覧 " + progress.days() + "/" + progress.requiredDays()
                         + " · 財務保存済み " + progress.cached() + " · 今回 " + progress.downloaded());
                 if (stopped()) return MarketNetwork.pausedWork(generation);
-                // Continue the bounded initial directory build even if no new JPX
-                // finance pass is scheduled. WorkManager enforces the backoff.
+                // Successful bounded batches are not network failures. Start a fresh
+                // delayed successor so repeated progress does not inflate retry backoff.
                 if ("directory_pending".equals(progress.status())
-                        || "recent_directory_pending".equals(progress.status()))
-                    return Result.retry();
+                        || "recent_directory_pending".equals(progress.status())) {
+                    var next = new OneTimeWorkRequest.Builder(EdinetBackgroundWorker.class)
+                            .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
+                            .setInitialDelay(30, TimeUnit.MINUTES)
+                            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
+                            .build();
+                    WorkManager.getInstance(context).enqueueUniqueWork(WORK,
+                            ExistingWorkPolicy.APPEND_OR_REPLACE, next);
+                }
                 return Result.success();
             }
         } catch (EdinetClient.Status status) {
