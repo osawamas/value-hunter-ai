@@ -209,4 +209,36 @@ public final class EdinetCsvFactsTest {
         var noticed = new JpxShareRights(codes,months,java.util.List.of(notice));
         assertEquals("unverified_share_basis",EdinetCsvFacts.independentShareBasisHold(facts,filing(),"1234",day,noticed));
     }
+
+    @Test public void independentDisclosureRequiresEveryDayAndKnownDilution() {
+        var day = LocalDate.of(2026,6,26);
+        var empty = new JpxDisclosureCalendar.Day(java.util.Set.of(),java.util.Set.of(),java.util.Set.of());
+        var updates = new java.util.HashMap<LocalDate,JpxDisclosureCalendar.Day>();
+        updates.put(day.minusDays(1),empty);
+        updates.put(day,empty);
+        assertEquals("",EdinetCsvFacts.independentDisclosureHold(filing(),"1234",day,updates));
+        assertEquals("unverified_filing",EdinetCsvFacts.independentDisclosureHold(filing(),"9999",day,updates));
+        updates.remove(day.minusDays(1));
+        assertEquals("unverified_disclosure_window",EdinetCsvFacts.independentDisclosureHold(filing(),"1234",day,updates));
+        updates.put(day.minusDays(1),new JpxDisclosureCalendar.Day(java.util.Set.of(),java.util.Set.of(),null));
+        assertEquals("unverified_disclosure_window",EdinetCsvFacts.independentDisclosureHold(filing(),"1234",day,updates));
+    }
+
+    @Test public void independentDisclosureBlocksRelevantEventsIncludingSubmissionDay() {
+        var day = LocalDate.of(2026,6,26);
+        var none = java.util.Set.<String>of();
+        var issuer = java.util.Set.of("1234");
+        var empty = new JpxDisclosureCalendar.Day(none,none,none);
+        for (var eventDay : java.util.List.of(day.minusDays(1),day)) {
+            var updates = new java.util.HashMap<LocalDate,JpxDisclosureCalendar.Day>();
+            updates.put(day.minusDays(1),empty);
+            updates.put(day,empty);
+            updates.put(eventDay,new JpxDisclosureCalendar.Day(issuer,none,none));
+            assertEquals("share_basis_review_required",EdinetCsvFacts.independentDisclosureHold(filing(),"1234",day,updates));
+            updates.put(eventDay,new JpxDisclosureCalendar.Day(none,none,issuer));
+            assertEquals("share_basis_review_required",EdinetCsvFacts.independentDisclosureHold(filing(),"1234",day,updates));
+            updates.put(eventDay,new JpxDisclosureCalendar.Day(none,issuer,none));
+            assertEquals("new_annual_review_required",EdinetCsvFacts.independentDisclosureHold(filing(),"1234",day,updates));
+        }
+    }
 }
