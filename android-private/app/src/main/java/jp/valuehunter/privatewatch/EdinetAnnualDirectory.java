@@ -35,6 +35,15 @@ final class EdinetAnnualDirectory {
         for (int i = 0; i < rows.length(); i++) {
             var row = rows.getJSONObject(i);
             String kind = row.optString("docTypeCode", "");
+            // A withdrawal or a correction with incomplete identifying fields can still
+            // invalidate an original by document ID. Preserve this as a blocker only.
+            String rawId = row.optString("docID", "");
+            String parentId = row.optString("parentDocID", "");
+            boolean withdrawn = "1".equals(row.optString("withdrawalStatus"));
+            if (withdrawn && rawId.matches("[A-Z0-9]{8}"))
+                found.add(blocker(rawId, requested));
+            if ("130".equals(kind) && parentId.matches("[A-Z0-9]{8}"))
+                found.add(blocker(parentId, requested));
             if (!"120".equals(kind) && !"130".equals(kind)) continue;
             String code = row.optString("secCode", "");
             String issuer = row.optString("edinetCode", "");
@@ -65,11 +74,16 @@ final class EdinetAnnualDirectory {
         return List.copyOf(found);
     }
 
+    private static Filing blocker(String target, LocalDate day) {
+        return new Filing("", "", "", target, day, day, day.atStartOfDay(), true, false, false);
+    }
+
     /** Conservative selection: a later correction blocks the original until resolved. */
     static Map<String, Filing> select(List<Filing> filings, LocalDate valuationDay) {
         var latest = new HashMap<String, Filing>();
         var ambiguous = new java.util.HashSet<String>();
         for (var filing : filings) {
+            if (filing.code().isEmpty()) continue; // ID-only blocker is never a candidate.
             if (!filing.submitted().toLocalDate().isBefore(valuationDay)
                     || filing.periodEnd().isBefore(valuationDay.minusMonths(16))) continue;
             var before = latest.get(filing.code());
