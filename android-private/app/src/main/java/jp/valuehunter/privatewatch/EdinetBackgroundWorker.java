@@ -89,6 +89,25 @@ public final class EdinetBackgroundWorker extends Worker {
             int fiscalReady = 0;
             int staged = 0;
             var reviewHolds = new java.util.TreeMap<String,Integer>();
+            var shadowHolds = new java.util.TreeMap<String,Integer>();
+            var shadowLevels = new java.util.TreeMap<String,Integer>();
+            var prices = new java.util.HashMap<String,java.math.BigDecimal>();
+            var duplicates = new HashSet<String>();
+            if (!edition.isEmpty()) {
+                for (String row : closes) {
+                    int split = row.indexOf('=');
+                    if (split <= 0) continue;
+                    String code = row.substring(0,split);
+                    if (!wanted.contains(code)) continue;
+                    try {
+                        var price = new java.math.BigDecimal(row.substring(split + 1));
+                        if (prices.putIfAbsent(code,price) != null) duplicates.add(code);
+                    } catch (NumberFormatException invalid) {
+                        duplicates.add(code);
+                    }
+                }
+                duplicates.forEach(prices::remove);
+            }
             var rights = JpxShareRights.cached(context);
             var updates = JpxDisclosureCalendar.cached(
                     context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE), day);
@@ -102,6 +121,14 @@ public final class EdinetBackgroundWorker extends Worker {
                 var review = EdinetValuationBridge.review(evidence, item.getKey(), day, rights, updates);
                 if (review.candidate() != null) staged++;
                 reviewHolds.merge(review.hold(),1,Integer::sum);
+                // Same-pass evidence was reselected against the cached directory by acquisition.
+                // This is a shadow result only; the entire publication window is not certified.
+                var shadow = EdinetIndependentReview.evaluate(item.getKey(), day,
+                        prices.get(item.getKey()), evidence.filing(), evidence.facts(),
+                        java.util.Map.of(item.getKey(), evidence.filing()), evidence.filing(),
+                        rights, updates, null, null, null);
+                if (shadow.hold().isEmpty()) shadowLevels.merge(shadow.level().name(),1,Integer::sum);
+                else shadowHolds.merge(shadow.hold(),1,Integer::sum);
             }
             synchronized (EdinetBackgroundWorker.class) {
                 if (stopped()) return MarketNetwork.pausedWork(generation);
@@ -113,6 +140,10 @@ public final class EdinetBackgroundWorker extends Worker {
                 DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
                         "EDINET接続準備（正式判定外・保存済み開示のみ） " + day
                         + " · 変換候補 " + staged + " · 照合保留内訳 " + reviewHolds);
+                DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
+                        "EDINET独立試算（正式判定外・今回のみ） " + day
+                        + " · 確認済み終値 " + prices.size()
+                        + " · 試算内訳 " + shadowLevels + " · 保留内訳 " + shadowHolds);
                 DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
                         "EDINET補完（判定未接続） " + progress.status()
                         + " · 書類一覧 " + progress.days() + "/" + progress.requiredDays()
