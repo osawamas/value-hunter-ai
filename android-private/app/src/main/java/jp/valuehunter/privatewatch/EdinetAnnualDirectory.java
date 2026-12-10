@@ -99,15 +99,20 @@ final class EdinetAnnualDirectory {
         }
         // A correction can concern an older parent document without repeating its
         // accounting period. Never select a report whose document ID is corrected.
-        var correctedParents = new java.util.HashSet<String>();
-        for (var filing : filings) {
-            if (filing.correction() && filing.submitted().toLocalDate().isBefore(valuationDay)
-                    && filing.parentId().matches("[A-Z0-9]{8}")) correctedParents.add(filing.parentId());
-        }
+        var correctedParents = blockedDocumentIds(filings, valuationDay);
         latest.values().removeIf(f -> correctedParents.contains(f.documentId()));
         latest.keySet().removeAll(ambiguous);
         latest.values().removeIf(f -> f.correction() || !f.csv() && !f.xbrl());
         return Map.copyOf(latest);
+    }
+
+    static java.util.Set<String> blockedDocumentIds(List<Filing> filings, LocalDate valuationDay) {
+        var blocked = new java.util.HashSet<String>();
+        for (var filing : filings) {
+            if (filing.correction() && filing.submitted().toLocalDate().isBefore(valuationDay)
+                    && filing.parentId().matches("[A-Z0-9]{8}")) blocked.add(filing.parentId());
+        }
+        return java.util.Set.copyOf(blocked);
     }
 
     private EdinetAnnualDirectory() {}
