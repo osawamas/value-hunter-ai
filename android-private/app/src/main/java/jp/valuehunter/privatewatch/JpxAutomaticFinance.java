@@ -40,6 +40,9 @@ final class JpxAutomaticFinance {
     private static final String ANNUAL_PARSE_HOLD = "通期EPS・BPSを照合できなかった";
     private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
     private static final String SHARE_REVIEW_PREFIX = "official-share-review-v1:";
+    // Local date-parser migration is separate from the compatible finance-feed schema.
+    private static final String SHARE_DATE_REVIEW_PREFIX = "share-date-review:";
+    private static final String SHARE_DATE_REVIEW_VERSION = "1";
     private static final String PREFIX = "annual-";
     private static final String RETRY_PREFIX = "retry-after-";
     private static final String MISSING_RETRY_PREFIX = "repair-after-";
@@ -425,7 +428,8 @@ final class JpxAutomaticFinance {
             var entry = entries.get(code);
             if (entry == null || entry.annual() == null || !SHARE_BASIS_HOLD.equals(entry.hold())) continue;
             var revision = sources.shareAdjustmentRevision(code, entry.annual().end());
-            if (!revision.isEmpty() && !revision.equals(state.getString(SHARE_REVIEW_PREFIX + code, ""))) {
+            if (shareDateReviewDue(state.getString(SHARE_DATE_REVIEW_PREFIX + code, ""))
+                    || !revision.isEmpty() && !revision.equals(state.getString(SHARE_REVIEW_PREFIX + code, ""))) {
                 newShareReviews.put(code, revision);
             }
         }
@@ -494,6 +498,8 @@ final class JpxAutomaticFinance {
                 var edit = state.edit().putString(PREFIX + code, encode(entry).toString()).remove(RETRY_PREFIX + code);
                 var review = newShareReviews.get(code);
                 if (review != null) edit.putString(SHARE_REVIEW_PREFIX + code, review);
+                // Record only completed acquisition attempts, never interrupted or HTTP failures.
+                edit.putString(SHARE_DATE_REVIEW_PREFIX + code, SHARE_DATE_REVIEW_VERSION);
                 if (entry.annual() == null || !entry.hold().isEmpty()) {
                     edit.putLong(MISSING_RETRY_PREFIX + code, now + SAME_DAY_RECHECK);
                 } else {
@@ -587,6 +593,10 @@ final class JpxAutomaticFinance {
             }
         }
         return List.copyOf(result);
+    }
+
+    static boolean shareDateReviewDue(String savedVersion) {
+        return !SHARE_DATE_REVIEW_VERSION.equals(savedVersion);
     }
 
     private static boolean needsPriorityReview(Entry entry, String code, Sources sources) {
