@@ -38,6 +38,15 @@ final class EdinetAcquisition {
                 return new Progress("paused",progress.present(),progress.required(),0,0,0);
             evidence.invalidateDocument(documentId);
         }
+        var activeIds = new java.util.HashSet<String>();
+        for (var filing : filings) {
+            if (cancelled.getAsBoolean())
+                return new Progress("paused",progress.present(),progress.required(),0,0,0);
+            if (filing.documentId().matches("[A-Z0-9]{8}")) activeIds.add(filing.documentId());
+        }
+        evidence.pruneOutside(activeIds, cancelled);
+        if (cancelled.getAsBoolean())
+            return new Progress("paused",progress.present(),progress.required(),0,0,0);
         var selected = EdinetAnnualDirectory.select(filings,valuationDay);
         var queue = new ArrayList<EdinetAnnualDirectory.Filing>();
         for (var filing : selected.values()) {
