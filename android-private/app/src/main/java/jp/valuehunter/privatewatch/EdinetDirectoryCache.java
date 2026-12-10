@@ -108,6 +108,12 @@ final class EdinetDirectoryCache {
 
     synchronized Progress advance(LocalDate first, LocalDate last, int budget, Loader loader,
                                   BooleanSupplier stopped) throws IOException, JSONException {
+        return advance(first,last,budget,loader,stopped,() -> false);
+    }
+
+    synchronized Progress advance(LocalDate first, LocalDate last, int budget, Loader loader,
+                                  BooleanSupplier stopped, BooleanSupplier timeExhausted)
+            throws IOException, JSONException {
         if (budget < 0 || budget > 30) throw new IllegalArgumentException("Invalid EDINET request budget");
         var days = days(first, last);
         pruneBefore(first, stopped);
@@ -121,7 +127,7 @@ final class EdinetDirectoryCache {
                 present++;
                 continue;
             }
-            if (fetched >= budget) continue;
+            if (fetched >= budget || timeExhausted.getAsBoolean()) continue;
             var data = loader.load(day);
             if (stopped.getAsBoolean()) return new Progress(days.size(), present, fetched, false);
             save(day, data);

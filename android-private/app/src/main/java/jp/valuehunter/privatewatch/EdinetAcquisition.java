@@ -12,7 +12,8 @@ import java.util.function.BooleanSupplier;
 /** Optional evidence acquisition, deliberately not a source of formal valuation yet. */
 final class EdinetAcquisition {
     private static final int LOOKBACK_DAYS = 490;
-    private static final int DIRECTORY_BUDGET = 8;
+    private static final int DIRECTORY_BUDGET = 16;
+    private static final long DIRECTORY_TIME_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(90);
     private static final int DOCUMENT_BUDGET = 2;
     record Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded,
                     java.util.Map<String, ConfirmedEvidence> confirmedEvidence) {
@@ -40,7 +41,9 @@ final class EdinetAcquisition {
         var evidence = new EdinetEvidenceCache(context);
         LocalDate last = valuationDay.minusDays(1);
         LocalDate first = last.minusDays(LOOKBACK_DAYS - 1);
-        var progress = index.advance(first,last,DIRECTORY_BUDGET,client::directory,cancelled);
+        long directoryStarted = System.nanoTime();
+        var progress = index.advance(first,last,DIRECTORY_BUDGET,client::directory,cancelled,
+                () -> directoryTimeExhausted(directoryStarted,System.nanoTime()));
         if (!progress.complete() || cancelled.getAsBoolean())
             return new Progress("directory_pending",progress.present(),progress.required(),0,0,0);
         var filings = index.filings(first,last,cancelled);
@@ -180,6 +183,11 @@ final class EdinetAcquisition {
             return new Progress("paused",progress.present(),progress.required(),queue.size(),cached,downloaded);
         return new Progress("evidence_only",progress.present(),progress.required(),queue.size(),cached,downloaded,
                 confirmedEvidence);
+    }
+
+    // Monotonic elapsed time; an in-flight request may finish after the soft limit.
+    static boolean directoryTimeExhausted(long started, long now) {
+        return now - started >= DIRECTORY_TIME_NANOS;
     }
 
     private EdinetAcquisition() {}

@@ -65,6 +65,18 @@ public final class EdinetEvidenceCacheTest {
         }
     }
 
+    @Test public void directorySoftTimeBudgetUsesMonotonicElapsedTime() {
+        long start = 123456789L;
+        long limit = java.util.concurrent.TimeUnit.SECONDS.toNanos(90);
+        assertFalse(EdinetAcquisition.directoryTimeExhausted(start,start));
+        assertFalse(EdinetAcquisition.directoryTimeExhausted(start,start+limit-1));
+        assertTrue(EdinetAcquisition.directoryTimeExhausted(start,start+limit));
+        assertTrue(EdinetAcquisition.directoryTimeExhausted(start,start+limit+1));
+        long wrap = Long.MAX_VALUE - 100;
+        assertFalse(EdinetAcquisition.directoryTimeExhausted(wrap,wrap+limit-1));
+        assertTrue(EdinetAcquisition.directoryTimeExhausted(wrap,wrap+limit));
+    }
+
     @Test public void capacityRejectsMissingDirectory() throws Exception {
         var dir = java.nio.file.Files.createTempDirectory("edinet-missing");
         java.nio.file.Files.delete(dir);
