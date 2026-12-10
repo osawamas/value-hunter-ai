@@ -16,6 +16,22 @@ final class EdinetCsvFacts {
     record Facts(BigDecimal eps, BigDecimal bps, BigDecimal revenue, BigDecimal cash,
                  BigDecimal assets, BigDecimal netAssets, BigDecimal shares) {}
 
+    /** Structural eligibility only; publication, accounting basis and share rights
+     * must be independently established before these facts enter formal valuation. */
+    static String structuralHold(Facts facts) {
+        if (facts == null || facts.eps() == null || facts.bps() == null)
+            return "missing_per_share_facts";
+        if (facts.shares() == null || facts.shares().signum() <= 0
+                || facts.shares().stripTrailingZeros().scale() > 0)
+            return "unverified_issued_shares";
+        if (facts.assets() != null && facts.assets().signum() <= 0)
+            return "invalid_assets";
+        if (facts.assets() != null && facts.netAssets() != null
+                && facts.netAssets().compareTo(facts.assets()) > 0)
+            return "inconsistent_net_assets";
+        return "";
+    }
+
     static Facts read(byte[] archive, EdinetAnnualDirectory.Filing filing) throws IOException {
         EdinetClient.requireZip(archive);
         if (filing == null || filing.correction() || !filing.csv()) throw new IOException("Ineligible filing");
