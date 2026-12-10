@@ -241,4 +241,43 @@ public final class EdinetCsvFactsTest {
             assertEquals("new_annual_review_required",EdinetCsvFacts.independentDisclosureHold(filing(),"1234",day,updates));
         }
     }
+
+    @Test public void archiveBridgeRequiresIssuerCoverageAndNoMaterialEvents() {
+        var start = LocalDate.of(2026,6,25);
+        var through = start.plusDays(2);
+        var review = new JpxIssuerArchive.Review(start,through);
+        var empty = new JpxIssuerArchive.Page(java.util.List.of());
+        assertEquals("",EdinetCsvFacts.independentArchiveHold(filing(),"1234",through,"1234",empty,review));
+        assertEquals("unverified_filing",EdinetCsvFacts.independentArchiveHold(filing(),"1234",through,"9999",empty,review));
+        assertEquals("unverified_disclosure_window",EdinetCsvFacts.independentArchiveHold(
+                filing(),"1234",through,"1234",empty,new JpxIssuerArchive.Review(start.plusDays(1),through)));
+        for (String title : java.util.List.of("株式分割のお知らせ","第三者割当増資のお知らせ","決算短信の訂正")) {
+            var page = new JpxIssuerArchive.Page(java.util.List.of(
+                    new JpxIssuerArchive.Disclosure(start,title,null,null,false)));
+            String expected = title.contains("決算短信") ? "new_annual_review_required" : "share_basis_review_required";
+            assertEquals(expected,EdinetCsvFacts.independentArchiveHold(filing(),"1234",through,"1234",page,review));
+        }
+    }
+
+    @Test public void combinedDisclosureRequiresContiguousCoverageAndHonorsOverlappingEvents() {
+        var start = LocalDate.of(2026,6,25);
+        var day = start.plusDays(35);
+        var boundary = day.minusDays(29);
+        var none = java.util.Set.<String>of();
+        var empty = new JpxDisclosureCalendar.Day(none,none,none);
+        var updates = new java.util.HashMap<LocalDate,JpxDisclosureCalendar.Day>();
+        for (var date = boundary; !date.isAfter(day); date = date.plusDays(1)) updates.put(date,empty);
+        var archive = new JpxIssuerArchive.Page(java.util.List.of());
+        var review = new JpxIssuerArchive.Review(start,boundary.minusDays(1));
+        assertEquals("",EdinetCsvFacts.independentCombinedDisclosureHold(filing(),"1234",day,updates,"1234",archive,review));
+        assertEquals("unverified_disclosure_window",EdinetCsvFacts.independentCombinedDisclosureHold(
+                filing(),"1234",day,updates,"1234",archive,new JpxIssuerArchive.Review(start,boundary.minusDays(2))));
+        updates.put(start,new JpxDisclosureCalendar.Day(none,java.util.Set.of("1234"),none));
+        assertEquals("new_annual_review_required",EdinetCsvFacts.independentCombinedDisclosureHold(
+                filing(),"1234",day,updates,"1234",archive,review));
+        updates.remove(start);
+        updates.remove(day);
+        assertEquals("unverified_disclosure_window",EdinetCsvFacts.independentCombinedDisclosureHold(
+                filing(),"1234",day,updates,"1234",archive,review));
+    }
 }
