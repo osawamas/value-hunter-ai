@@ -315,7 +315,7 @@ final class JpxDailyCheck {
                     ParallelValuation.activity(inputs, activity);
                     if (annual != null && annual.bps() != null
                             && entry.evidenceFailure(code, day, finance.updates()).isEmpty()
-                            && rights.adjustments().containsAll(annual.adjustments())
+                            && rights.confirmsAdjustments(annual.adjustments())
                             && rights.firstUnadjustedChange(code, annual.end(), day, annual.adjustments()) == null) {
                         ParallelValuation.book(inputs, close, bookPerTradingShare(annual, day), 89);
                     }
@@ -374,7 +374,7 @@ final class JpxDailyCheck {
                 }
                 if(entry.annual()==null || annual==null || close==null
                     || !entry.evidenceFailure(code,day,finance.updates()).isEmpty()
-                    || !rights.adjustments().containsAll(annual.adjustments())
+                    || !rights.confirmsAdjustments(annual.adjustments())
                     || rights.firstUnadjustedChange(code,annual.end(),day,annual.adjustments())!=null) continue;
                 var score = partialEarningsScore(code, entry, annual, day, rights, close);
                 if (score == null && (annual.bps() == null || annual.bps().signum() <= 0
@@ -462,7 +462,7 @@ final class JpxDailyCheck {
                         || Math.abs(java.time.temporal.ChronoUnit.DAYS.between(annual.end(), facts.end())) > 92
                         || !entry.evidenceFailure(peer, day, finance.updates()).isEmpty()
                         || !operatingShareCountVerified(peer, entry.checkedThrough(), day, finance.updates())
-                        || !rights.adjustments().containsAll(facts.adjustments())
+                        || !rights.confirmsAdjustments(facts.adjustments())
                         || rights.firstUnadjustedChange(peer, facts.end(), day, facts.adjustments()) != null) continue;
                 var multiples = operatingMultiples(facts, day, price);
                 if (multiples == null) continue;
@@ -530,7 +530,7 @@ final class JpxDailyCheck {
                         || !annual.reportingBasis().equals(facts.reportingBasis())
                         || Math.abs(java.time.temporal.ChronoUnit.DAYS.between(annual.end(), facts.end())) > 92
                         || !entry.evidenceFailure(peer, day, finance.updates()).isEmpty()
-                        || !rights.adjustments().containsAll(facts.adjustments())
+                        || !rights.confirmsAdjustments(facts.adjustments())
                         || rights.firstUnadjustedChange(peer, facts.end(), day, facts.adjustments()) != null) continue;
                 peers.add(facts.onShareBasis(day, price, true).divide(
                         facts.onShareBasis(day, facts.eps(), false), java.math.MathContext.DECIMAL64));
@@ -621,7 +621,7 @@ final class JpxDailyCheck {
             long gap = java.time.temporal.ChronoUnit.DAYS.between(prior.end(), annual.end());
             boolean distinctBasis = !prior.reportingBasis().isEmpty() && !annual.reportingBasis().isEmpty()
                     && !prior.reportingBasis().equals(annual.reportingBasis());
-            if (distinctBasis || gap < 350 || gap > 380 || !rights.adjustments().containsAll(prior.adjustments())
+            if (distinctBasis || gap < 350 || gap > 380 || !rights.confirmsAdjustments(prior.adjustments())
                     || rights.firstUnadjustedChange(code, prior.end(), day, prior.adjustments()) != null) {
                 return List.of(annual.eps());
             }
@@ -674,7 +674,7 @@ final class JpxDailyCheck {
             if (!reason.isEmpty()) return new ReferenceChange(held, held, reason);
             var annual = entry.annualFor(latest.date());
             if (annual.bps()==null) return new ReferenceChange(held,held,"BPS未取得・柔軟判定経路");
-            if (!rights.adjustments().containsAll(annual.adjustments())) {
+            if (!rights.confirmsAdjustments(annual.adjustments())) {
                 return new ReferenceChange(held, held, "JPX分割比率の再確認待ち");
             }
             var notice = rights.firstUnadjustedChange(code, annual.end(), latest.date(), annual.adjustments());
@@ -685,7 +685,7 @@ final class JpxDailyCheck {
             }
             var previousAnnual = entry.annualFor(previous.date());
             if (previousAnnual == null) return new ReferenceChange(held, now, "比較日時点の通期決算なし");
-            if (!rights.adjustments().containsAll(previousAnnual.adjustments())) {
+            if (!rights.confirmsAdjustments(previousAnnual.adjustments())) {
                 return new ReferenceChange(held, now, "比較日のJPX分割比率の再確認待ち");
             }
             var previousNotice = rights.firstUnadjustedChange(
