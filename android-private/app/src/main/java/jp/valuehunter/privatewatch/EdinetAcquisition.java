@@ -33,12 +33,10 @@ final class EdinetAcquisition {
         if (!progress.complete() || cancelled.getAsBoolean())
             return new Progress("directory_pending",progress.present(),progress.required(),0,0,0);
         var filings = index.filings(first,last,cancelled);
-        for (var filing : filings) {
+        for (String documentId : EdinetAnnualDirectory.blockedDocumentIds(filings, valuationDay)) {
             if (cancelled.getAsBoolean())
                 return new Progress("paused",progress.present(),progress.required(),0,0,0);
-            if (filing.correction() && filing.submitted().toLocalDate().isBefore(valuationDay)
-                    && filing.parentId().matches("[A-Z0-9]{8}"))
-                evidence.invalidateDocument(filing.parentId());
+            evidence.invalidateDocument(documentId);
         }
         var selected = EdinetAnnualDirectory.select(filings,valuationDay);
         var queue = new ArrayList<EdinetAnnualDirectory.Filing>();
