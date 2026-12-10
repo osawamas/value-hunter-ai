@@ -249,6 +249,9 @@ public final class UsDailyWorker extends Worker {
             String provider = key.isEmpty() ? UsDoltCloses.SOURCE : MASSIVE;
             var file = new AtomicFile(new File(context.getNoBackupFilesDir(), "us-daily-closes.json"));
             LocalDate previous = cachedDate(file, state, provider);
+            if (archived == null) DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                    "終値の取得対象取引日: " + target + " · 保存済み取引日: "
+                            + (previous == null ? "未確認" : previous));
             if (archived != null) {
                 if (key.isEmpty() && previous != null && archived.equals(previous.toString())) {
                     supplementCloses(state, file, previous);
@@ -301,6 +304,7 @@ public final class UsDailyWorker extends Worker {
                     writeSnapshot(file, snapshot);
                     var update = state.edit().putString(DATE, day.toString()).putInt(COUNT, closes.length())
                             .putString(PROVIDER, provider).putString(STATUS, "終値の自動取得に成功");
+                    MarketFreshness.US_CLOSE.verified(update, day, closes.length(), 0, "");
                     MarketFreshness.US_FINANCE.waiting(update, MarketFreshness.Phase.FINANCE, day);
                     markQuoteFreshness(update, day, target).apply();
                 }
@@ -869,10 +873,13 @@ public final class UsDailyWorker extends Worker {
             String storedProvider = snapshot.getString("source");
             var update = state.edit().putString(DATE, date.toString()).putString(PROVIDER, storedProvider)
                     .putInt(COUNT, snapshot.getJSONArray("closes").length());
+            MarketFreshness.US_CLOSE.verified(update, date, snapshot.getJSONArray("closes").length(), 0, "");
             closeRepairProgress(state, update, snapshot, date).apply();
             return provider.equals(storedProvider) ? date : null;
         } catch (IOException | JSONException | DateTimeParseException e) {
-            state.edit().remove(DATE).remove(COUNT).remove(PROVIDER).apply();
+            var reset = state.edit().remove(DATE).remove(COUNT).remove(PROVIDER);
+            MarketFreshness.US_CLOSE.clear(reset);
+            reset.apply();
             return null;
         }
     }
