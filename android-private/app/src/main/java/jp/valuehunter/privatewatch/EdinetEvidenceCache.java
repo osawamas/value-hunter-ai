@@ -77,6 +77,7 @@ final class EdinetEvidenceCache {
         put(out, "revenue", facts.revenue()); put(out, "cash", facts.cash());
         put(out, "assets", facts.assets()); put(out, "net_assets", facts.netAssets());
         put(out, "shares", facts.shares());
+        out.put("reporting_scope", facts.reportingScope());
         return out;
     }
 
@@ -89,7 +90,15 @@ final class EdinetEvidenceCache {
                 || !f.periodEnd().toString().equals(in.optString("end"))
                 || !f.submitted().toString().equals(in.optString("submitted"))) return null;
         return new EdinetCsvFacts.Facts(number(in,"eps"),number(in,"bps"),number(in,"revenue"),
-                number(in,"cash"),number(in,"assets"),number(in,"net_assets"),number(in,"shares"));
+                number(in,"cash"),number(in,"assets"),number(in,"net_assets"),number(in,"shares"),scope(in));
+    }
+
+    private static String scope(JSONObject in) throws JSONException {
+        if (!in.has("reporting_scope")) return ""; // Legacy evidence has unknown scope.
+        String value = in.getString("reporting_scope");
+        if (!value.equals("") && !value.equals("consolidated") && !value.equals("standalone"))
+            throw new JSONException("Invalid EDINET reporting scope");
+        return value;
     }
 
     private static void put(JSONObject out, String name, BigDecimal n) throws JSONException {
