@@ -39,6 +39,15 @@ public class UsDailyClosesTest {
                 UsDailyCloses.mostRecentEligibleDay(Instant.parse("2026-07-14T04:00:00Z")));
     }
 
+    @Test public void fieldtest10JapanMorningUsesPriorNewYorkSessionUntilMidnight() {
+        assertEquals(LocalDate.of(2026, 12, 8),
+                UsDailyWorker.targetDay(null, Instant.parse("2026-12-10T01:05:00Z")));
+        assertEquals(LocalDate.of(2026, 12, 8),
+                UsDailyWorker.targetDay(null, Instant.parse("2026-12-10T04:59:59Z")));
+        assertEquals(LocalDate.of(2026, 12, 9),
+                UsDailyWorker.targetDay(null, Instant.parse("2026-12-10T05:00:00Z")));
+    }
+
     @Test public void thanksgivingIsSkippedButTheEarlyCloseIsStillASession() {
         var thanksgiving = LocalDate.of(2026, 11, 26);
         var friday = thanksgiving.plusDays(1);
