@@ -55,6 +55,9 @@ final class EdinetCsvFacts {
                 || !verifiedBasis.equals("ConsolidatedMember/NetIncomePerShare")
                 && !verifiedBasis.equals("NonConsolidatedMember/NetIncomePerShare"))
             return "unverified_reporting_basis";
+        String expectedScope = verifiedBasis.startsWith("ConsolidatedMember/")
+                ? "consolidated" : "standalone";
+        if (!expectedScope.equals(facts.reportingScope())) return "unverified_reporting_scope";
         // Do not equate raw numbers across an adjusted share basis.
         if (annual.adjustments() == null || !annual.adjustments().isEmpty())
             return "share_basis_review_required";
