@@ -32,7 +32,15 @@ final class EdinetAcquisition {
         var progress = index.advance(first,last,DIRECTORY_BUDGET,client::directory,cancelled);
         if (!progress.complete() || cancelled.getAsBoolean())
             return new Progress("directory_pending",progress.present(),progress.required(),0,0,0);
-        var selected = EdinetAnnualDirectory.select(index.filings(first,last,cancelled),valuationDay);
+        var filings = index.filings(first,last,cancelled);
+        for (var filing : filings) {
+            if (cancelled.getAsBoolean())
+                return new Progress("paused",progress.present(),progress.required(),0,0,0);
+            if (filing.correction() && filing.submitted().toLocalDate().isBefore(valuationDay)
+                    && filing.parentId().matches("[A-Z0-9]{8}"))
+                evidence.invalidateDocument(filing.parentId());
+        }
+        var selected = EdinetAnnualDirectory.select(filings,valuationDay);
         var queue = new ArrayList<EdinetAnnualDirectory.Filing>();
         for (var filing : selected.values()) {
             if (wanted.contains(filing.code()) && filing.csv()) queue.add(filing);
