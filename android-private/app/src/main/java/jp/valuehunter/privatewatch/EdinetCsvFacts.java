@@ -75,6 +75,26 @@ final class EdinetCsvFacts {
         return "";
     }
 
+    /** A dated, complete disclosure window is required after the EDINET submission.
+     * Same-day notices are ambiguous without intraday reconciliation; fail closed. */
+    static String independentDisclosureHold(EdinetAnnualDirectory.Filing filing, String code,
+            LocalDate day, Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
+        if (filing == null || day == null || updates == null || !filing.code().equals(code)
+                || !filing.submitted().toLocalDate().isBefore(day))
+            return "unverified_filing";
+        LocalDate start = filing.submitted().toLocalDate();
+        if (start.isBefore(day.minusMonths(16))) return "unverified_disclosure_window";
+        for (LocalDate date = start; !date.isAfter(day); date = date.plusDays(1)) {
+            var update = updates.get(date);
+            if (update == null || update.rights() == null || update.annual() == null
+                    || update.dilution() == null) return "unverified_disclosure_window";
+            if (update.rights().contains(code) || update.dilution().contains(code))
+                return "share_basis_review_required";
+            if (update.annual().contains(code)) return "new_annual_review_required";
+        }
+        return "";
+    }
+
     /** Cross-source corroboration only. Never infers a reporting basis from matching values.
      * The EDINET basis and issuer match must be independently established by the caller. */
     static String corroborationHold(Facts facts, EdinetAnnualDirectory.Filing filing,
