@@ -71,4 +71,16 @@ public final class EdinetEvidenceCacheTest {
         assertThrows(java.io.IOException.class,
                 () -> EdinetDirectoryCache.requireSpace(dir.toFile(), 1, 16));
     }
+
+    @Test public void scopeRoundTripAndLegacyVersionRejection() throws Exception {
+        var f = filing("1234","E12345","S100AAAA",false);
+        var facts = new EdinetCsvFacts.Facts(BigDecimal.ONE,BigDecimal.TEN,
+                null,null,null,null,BigDecimal.TEN,"consolidated");
+        var saved = EdinetEvidenceCache.encode(f,facts);
+        assertEquals(facts,EdinetEvidenceCache.decode(saved,f));
+        saved.put("reporting_scope","unexpected");
+        assertThrows(org.json.JSONException.class,()->EdinetEvidenceCache.decode(saved,f));
+        saved.put("version",1);
+        assertNull(EdinetEvidenceCache.decode(saved,f));
+    }
 }
