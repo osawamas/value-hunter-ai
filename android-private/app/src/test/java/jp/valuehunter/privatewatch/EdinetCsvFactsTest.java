@@ -60,4 +60,26 @@ public final class EdinetCsvFactsTest {
         assertThrows(IOException.class, () -> EdinetCsvFacts.read(zip(NAME.replace("E12345","E54321"),HEADER),filing()));
         assertThrows(IOException.class, () -> EdinetCsvFacts.read(new byte[]{1,2,3,4},filing()));
     }
+
+    @Test public void structuralEligibilityRejectsMissingOrInconsistentFacts() {
+        var one = BigDecimal.ONE;
+        var zero = BigDecimal.ZERO;
+        assertEquals("missing_per_share_facts", EdinetCsvFacts.structuralHold(null));
+        assertEquals("missing_per_share_facts", EdinetCsvFacts.structuralHold(
+                new EdinetCsvFacts.Facts(one,null,null,null,null,null,one)));
+        for (var shares : new BigDecimal[]{null,zero,one.negate(),new BigDecimal("1.5")}) {
+            assertEquals("unverified_issued_shares", EdinetCsvFacts.structuralHold(
+                    new EdinetCsvFacts.Facts(one,one,null,null,null,null,shares)));
+        }
+        assertEquals("invalid_assets", EdinetCsvFacts.structuralHold(
+                new EdinetCsvFacts.Facts(one,one,null,null,zero,null,one)));
+        assertEquals("inconsistent_net_assets", EdinetCsvFacts.structuralHold(
+                new EdinetCsvFacts.Facts(one,one,null,null,one,BigDecimal.TEN,one)));
+    }
+
+    @Test public void structuralEligibilityDoesNotConfuseLossWithInvalidData() {
+        assertEquals("", EdinetCsvFacts.structuralHold(new EdinetCsvFacts.Facts(
+                BigDecimal.ONE.negate(), BigDecimal.ZERO, null, null,
+                BigDecimal.TEN, BigDecimal.ONE.negate(), new BigDecimal("100.00"))));
+    }
 }
