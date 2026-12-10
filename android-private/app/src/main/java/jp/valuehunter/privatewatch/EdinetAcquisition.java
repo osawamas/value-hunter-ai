@@ -66,6 +66,7 @@ final class EdinetAcquisition {
                 var fresh = EdinetAnnualDirectory.parse(freshDirectory, submissionDay);
                 var confirmed = EdinetAnnualDirectory.select(fresh,valuationDay).get(filing.code());
                 if (!filing.equals(confirmed)) {
+                    evidence.invalidate(filing);
                     if (stored != null) cached--;
                     retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                     continue;
@@ -83,6 +84,7 @@ final class EdinetAcquisition {
                 cached++;
             } catch (EdinetClient.Status status) {
                 if (status.code != 404 && status.code != 410) throw status;
+                evidence.invalidate(filing);
                 if (stored != null) cached--;
                 retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
             } catch (IOException | JSONException invalid) {
