@@ -35,14 +35,24 @@ final class EdinetAcquisition {
         for (var filing : selected.values()) {
             if (wanted.contains(filing.code()) && filing.csv()) queue.add(filing);
         }
-        queue.sort(Comparator.comparing(EdinetAnnualDirectory.Filing::code));
+        // Snapshot locally stored facts once; count them independently of network budget.
+        var storedFacts = new java.util.HashMap<String, EdinetCsvFacts.Facts>();
+        for (var filing : queue) {
+            if (stopped.getAsBoolean()) return new Progress("paused",progress.present(),progress.required(),queue.size(),0,0);
+            var facts = evidence.load(filing);
+            if (facts != null) storedFacts.put(filing.documentId(),facts);
+        }
         int cached = 0, downloaded = 0, attempted = 0;
         // Avoid one malformed or oversized document permanently starving the queue.
         var retry = context.getSharedPreferences("edinet-retry-v1",Context.MODE_PRIVATE);
         long now = System.currentTimeMillis();
+        // Oldest due time first prevents alphabetical starvation; new documents have due time zero.
+        queue.sort(Comparator.comparingLong((EdinetAnnualDirectory.Filing f) -> retry.getLong(f.documentId(),0))
+                .thenComparing(EdinetAnnualDirectory.Filing::code));
+        cached = storedFacts.size();
         for (var filing : queue) {
             if (stopped.getAsBoolean()) break;
-            var stored = evidence.load(filing);
+            var stored = storedFacts.get(filing.documentId());
             // A stored fact is not proof of current publication eligibility.
             // Rotate successful checks using the same bounded retry queue.
             if (attempted >= DOCUMENT_BUDGET || retry.getLong(filing.documentId(),0) > now) continue;
@@ -56,12 +66,12 @@ final class EdinetAcquisition {
                 var fresh = EdinetAnnualDirectory.parse(freshDirectory, submissionDay);
                 var confirmed = EdinetAnnualDirectory.select(fresh,valuationDay).get(filing.code());
                 if (!filing.equals(confirmed)) {
+                    if (stored != null) cached--;
                     retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                     continue;
                 }
                 if (stopped.getAsBoolean()) break;
                 if (stored != null) {
-                    cached++;
                     retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                     continue;
                 }
@@ -70,8 +80,10 @@ final class EdinetAcquisition {
                 evidence.save(filing,facts);
                 retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                 downloaded++;
+                cached++;
             } catch (EdinetClient.Status status) {
                 if (status.code != 404 && status.code != 410) throw status;
+                if (stored != null) cached--;
                 retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
             } catch (IOException | JSONException invalid) {
                 if (stopped.getAsBoolean()) break;
