@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 final class EdinetEvidenceCache {
     private static final int VERSION = 1;
     private static final int LIMIT = 8192;
+    private static final long TOTAL_LIMIT = 64L * 1024 * 1024;
     private final File directory;
 
     EdinetEvidenceCache(Context context) {
@@ -47,6 +48,7 @@ final class EdinetEvidenceCache {
         var target = file(filing);
         byte[] bytes = encode(filing, facts).toString().getBytes(StandardCharsets.UTF_8);
         if (bytes.length > LIMIT) throw new IOException("EDINET evidence exceeds cache limit");
+        EdinetDirectoryCache.requireSpace(directory, bytes.length, TOTAL_LIMIT);
         var out = target.startWrite();
         try {
             out.write(bytes);
