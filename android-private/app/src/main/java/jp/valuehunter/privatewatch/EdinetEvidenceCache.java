@@ -40,6 +40,10 @@ final class EdinetEvidenceCache {
         }
     }
 
+    synchronized void invalidate(EdinetAnnualDirectory.Filing filing) {
+        file(filing).delete();
+    }
+
     synchronized void save(EdinetAnnualDirectory.Filing filing, EdinetCsvFacts.Facts facts)
             throws IOException, JSONException {
         if (!eligible(filing) || facts == null) throw new IllegalArgumentException("Ineligible EDINET evidence");
