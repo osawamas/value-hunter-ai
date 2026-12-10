@@ -16,6 +16,7 @@ import java.util.function.BooleanSupplier;
 final class EdinetDirectoryCache {
     private static final int LIMIT = 16 * 1024 * 1024;
     private static final int MAX_DAYS = 500;
+    private static final long TOTAL_LIMIT = 256L * 1024 * 1024;
     private final File directory;
 
     interface Loader {
@@ -49,6 +50,7 @@ final class EdinetDirectoryCache {
         if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory())
             throw new IOException("Cannot create EDINET directory cache");
         var target = file(day);
+        requireSpace(directory, bytes.length, TOTAL_LIMIT);
         var out = target.startWrite();
         try {
             out.write(bytes);
@@ -56,6 +58,19 @@ final class EdinetDirectoryCache {
         } catch (IOException | RuntimeException failure) {
             target.failWrite(out);
             throw failure;
+        }
+    }
+
+    static void requireSpace(File directory, long incoming, long limit) throws IOException {
+        if (incoming < 0 || limit < 0 || incoming > limit) throw new IOException("EDINET cache capacity exceeded");
+        File[] entries = directory.listFiles();
+        if (entries == null) throw new IOException("Cannot inspect EDINET cache capacity");
+        long remaining = limit - incoming;
+        for (File entry : entries) {
+            if (!entry.isFile()) continue;
+            long size = entry.length();
+            if (size > remaining) throw new IOException("EDINET cache capacity exceeded");
+            remaining -= size;
         }
     }
 
