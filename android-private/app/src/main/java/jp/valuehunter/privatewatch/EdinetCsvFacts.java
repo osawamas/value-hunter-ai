@@ -1,0 +1,131 @@
+package jp.valuehunter.privatewatch;
+
+import java.io.*;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.zip.ZipInputStream;
+
+/** Conservative extraction of standard Japanese-GAAP summary facts; not yet a valuation input. */
+final class EdinetCsvFacts {
+    private static final int MAX_EXPANDED = 48 * 1024 * 1024;
+    private static final int MAX_ENTRIES = 128;
+    private static final String PREFIX = "jpcrp_cor:";
+    private static final List<String> HEADER = List.of("要素ID","項目名","コンテキストID","相対年度",
+            "連結・個別","期間・時点","ユニットID","単位","値");
+    record Facts(BigDecimal eps, BigDecimal bps, BigDecimal revenue, BigDecimal cash,
+                 BigDecimal assets, BigDecimal netAssets, BigDecimal shares) {}
+
+    static Facts read(byte[] archive, EdinetAnnualDirectory.Filing filing) throws IOException {
+        EdinetClient.requireZip(archive);
+        if (filing == null || filing.correction() || !filing.csv()) throw new IOException("Ineligible filing");
+        var values = new HashMap<String, BigDecimal>();
+        var conflicts = new HashSet<String>();
+        int count = 0, total = 0, matched = 0;
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                if (++count > MAX_ENTRIES) throw new IOException("Too many EDINET entries");
+                String name = entry.getName();
+                boolean target = !entry.isDirectory() && name.startsWith("XBRL_TO_CSV/")
+                        && name.substring("XBRL_TO_CSV/".length()).matches(
+                        "jpcrp030000-asr-[A-Za-z0-9_-]+\\.csv")
+                        && name.contains("_" + filing.edinetCode() + "-")
+                        && name.contains("_" + filing.periodEnd() + "_");
+                byte[] bytes = EdinetClient.boundedRead(zip, Math.max(1, MAX_EXPANDED - total));
+                total += bytes.length;
+                if (total > MAX_EXPANDED) throw new IOException("EDINET archive exceeds limit");
+                if (target) {
+                    if (++matched != 1) throw new IOException("Ambiguous annual CSV");
+                    parse(bytes, values, conflicts);
+                }
+                zip.closeEntry();
+            }
+        }
+        if (matched != 1) throw new IOException("Annual CSV unavailable");
+        for (String key : conflicts) values.remove(key);
+        return new Facts(values.get("eps"), values.get("bps"), values.get("revenue"), values.get("cash"),
+                values.get("assets"), values.get("netAssets"), values.get("shares"));
+    }
+
+    private static void parse(byte[] bytes, Map<String, BigDecimal> values, Set<String> conflicts) throws IOException {
+        if ((bytes.length & 1) != 0) throw new IOException("Invalid UTF-16 data");
+        String body;
+        try {
+            body = StandardCharsets.UTF_16LE.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        } catch (java.nio.charset.CharacterCodingException invalid) {
+            throw new IOException("Invalid EDINET encoding");
+        }
+        if (body.startsWith("\uFEFF")) body = body.substring(1);
+        try (var reader = new PushbackReader(new StringReader(body), 1)) {
+            if (!HEADER.equals(row(reader))) throw new IOException("Unexpected EDINET CSV header");
+            int rows = 0;
+            for (var cells = row(reader); cells != null; cells = row(reader)) {
+                if (++rows > 300000 || cells.size() != 9) throw new IOException("Invalid EDINET CSV row");
+                String tag = cells.get(0), context = cells.get(2), unit = cells.get(6);
+                if (!tag.startsWith(PREFIX)) continue;
+                String key = switch (tag.substring(PREFIX.length())) {
+                    case "BasicEarningsLossPerShareSummaryOfBusinessResults" -> "eps";
+                    case "NetAssetsPerShareSummaryOfBusinessResults" -> "bps";
+                    case "NetSalesSummaryOfBusinessResults" -> "revenue";
+                    case "NetCashProvidedByUsedInOperatingActivitiesSummaryOfBusinessResults" -> "cash";
+                    case "TotalAssetsSummaryOfBusinessResults" -> "assets";
+                    case "NetAssetsSummaryOfBusinessResults" -> "netAssets";
+                    case "TotalNumberOfIssuedSharesSummaryOfBusinessResults" -> "shares";
+                    default -> "";
+                };
+                if (key.isEmpty()) continue;
+                boolean duration = Set.of("eps","revenue","cash").contains(key);
+                String expected = duration ? "CurrentYearDuration" : "CurrentYearInstant";
+                if ("shares".equals(key)) {
+                    if (!context.equals(expected + "_NonConsolidatedMember")) continue;
+                    if (!"shares".equals(unit)) continue;
+                } else {
+                    if (!context.equals(expected)) continue;
+                    if (Set.of("eps","bps").contains(key)) {
+                        if (!"JPYPerShare".equals(unit)) continue;
+                    } else if (!"JPY".equals(unit)) continue;
+                }
+                String raw = cells.get(8);
+                BigDecimal number;
+                if ("-".equals(raw)) number = BigDecimal.ZERO;
+                else {
+                    if (!raw.matches("-?[0-9]{1,24}(?:\\.[0-9]{1,10})?")) continue;
+                    number = new BigDecimal(raw);
+                }
+                var previous = values.putIfAbsent(key, number);
+                if (previous != null && previous.compareTo(number) != 0) conflicts.add(key);
+            }
+        }
+    }
+
+    // Quoted TSV supports embedded newlines, tabs and doubled quotation marks.
+    static List<String> row(PushbackReader reader) throws IOException {
+        var cells = new ArrayList<String>();
+        int ch = reader.read();
+        if (ch == -1) return null;
+        while (true) {
+            if (ch != '"') throw new IOException("Expected quoted EDINET field");
+            var field = new StringBuilder();
+            while (true) {
+                ch = reader.read();
+                if (ch == -1) throw new IOException("Unclosed EDINET field");
+                if (ch == '"') {
+                    ch = reader.read();
+                    if (ch != '"') break;
+                }
+                if (field.length() >= 120000) throw new IOException("EDINET field exceeds limit");
+                field.append((char) ch);
+            }
+            cells.add(field.toString());
+            if (cells.size() > 9) throw new IOException("Too many EDINET columns");
+            if (ch == '\t') { ch = reader.read(); continue; }
+            if (ch == '\r') {
+                if (reader.read() != '\n') throw new IOException("Invalid EDINET line ending");
+                return cells;
+            }
+            if (ch == '\n' || ch == -1) return cells;
+            throw new IOException("Invalid EDINET delimiter");
+        }
+    }
+    private EdinetCsvFacts() {}
+}
