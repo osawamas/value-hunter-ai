@@ -444,9 +444,18 @@ final class NotificationDeliveryProbe {
         try {
             require(await(() -> findDialogText(instrumentation, "通信量について") != null, 12_000),
                     "First-open communication notice was not visible for " + choice);
-            require(await(() -> findDialogText(instrumentation, "従量制のモバイル回線") != null
-                    && findDialogText(instrumentation, "データ無制限") != null),
-                    "The warning did not describe affected plans and recommended networks");
+            boolean warningVisible = await(() -> findDialogText(instrumentation, "従量制のモバイル回線") != null
+                    && findDialogText(instrumentation, "データ無制限") != null, 12_000);
+            if (!warningVisible) {
+                boolean metered = findDialogText(instrumentation, "従量制のモバイル回線") != null;
+                boolean unlimited = findDialogText(instrumentation, "データ無制限") != null;
+                boolean title = findDialogText(instrumentation, "通信量について") != null;
+                boolean buttonVisible = findDialogText(instrumentation, choice) != null;
+                require(false, "The warning did not describe affected plans and recommended networks"
+                        + " [api=" + android.os.Build.VERSION.SDK_INT
+                        + ", choice=" + choice + ", title=" + title + ", metered=" + metered
+                        + ", unlimited=" + unlimited + ", button=" + buttonVisible + "]");
+            }
             var button = findDialogText(instrumentation, choice);
             require(button != null && button.performAction(AccessibilityNodeInfo.ACTION_CLICK),
                     "Could not select " + choice);
