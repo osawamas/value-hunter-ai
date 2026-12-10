@@ -33,9 +33,15 @@ final class EdinetDirectoryCache {
         return new AtomicFile(new File(directory, day.toString() + ".json"));
     }
 
-    JSONObject load(LocalDate day) {
+    private JSONObject readRaw(LocalDate day) throws IOException, JSONException {
         try (var in = file(day).openRead()) {
-            var result = new JSONObject(new String(EdinetClient.boundedRead(in, LIMIT), StandardCharsets.UTF_8));
+            return new JSONObject(new String(EdinetClient.boundedRead(in, LIMIT), StandardCharsets.UTF_8));
+        }
+    }
+
+    JSONObject load(LocalDate day) {
+        try {
+            var result = readRaw(day);
             EdinetAnnualDirectory.parse(result, day);
             return result;
         } catch (IOException | JSONException | RuntimeException unavailable) {
@@ -132,12 +138,18 @@ final class EdinetDirectoryCache {
         var found = new ArrayList<EdinetAnnualDirectory.Filing>();
         for (var day : days(first, last)) {
             if (stopped.getAsBoolean()) throw new IOException("EDINET index interrupted");
-            var data = load(day);
-            if (data == null) {
+            List<EdinetAnnualDirectory.Filing> daily;
+            try {
+                // Parsing also validates metadata, row count and annual document IDs.
+                // Avoid repeating that validation and allocating the same filing list twice.
+                daily = EdinetAnnualDirectory.parse(readRaw(day), day);
+            } catch (IOException | JSONException | RuntimeException unavailable) {
+                if (stopped.getAsBoolean()) throw new IOException("EDINET index interrupted", unavailable);
                 file(day).delete(); // force reacquisition on the next bounded pass
-                throw new IOException("EDINET index incomplete");
+                throw new IOException("EDINET index incomplete", unavailable);
             }
-            found.addAll(EdinetAnnualDirectory.parse(data, day));
+            if (stopped.getAsBoolean()) throw new IOException("EDINET index interrupted");
+            found.addAll(daily);
             if (found.size() > 50000) throw new IOException("EDINET annual index exceeds limit");
         }
         return List.copyOf(found);
