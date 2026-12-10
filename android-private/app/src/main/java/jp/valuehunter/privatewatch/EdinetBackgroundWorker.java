@@ -24,15 +24,20 @@ public final class EdinetBackgroundWorker extends Worker {
         synchronized (EdinetBackgroundWorker.class) {
             String prior = state.getString("day", "");
             if (prior.compareTo(day.toString()) > 0) return;
+            boolean changed = !prior.equals(day.toString())
+                    || !wanted.equals(state.getStringSet("wanted", java.util.Set.of()));
             if (!state.edit().putString("day", day.toString())
                     .putStringSet("wanted", new HashSet<>(wanted)).commit()) return;
+            // Empty scope invalidates earlier work without scheduling a new acquisition.
+            if (wanted.isEmpty()) return;
+            var request = new OneTimeWorkRequest.Builder(EdinetBackgroundWorker.class)
+                    .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES).build();
+            // KEEP can discard a changed scope while the preceding worker is finishing.
+            // Serialize submission with scope publication; replace only changed scopes.
+            WorkManager.getInstance(context).enqueueUniqueWork(WORK,
+                    changed ? ExistingWorkPolicy.REPLACE : ExistingWorkPolicy.KEEP, request);
         }
-        // Empty scope invalidates earlier work without scheduling a new acquisition.
-        if (wanted.isEmpty()) return;
-        var request = new OneTimeWorkRequest.Builder(EdinetBackgroundWorker.class)
-                .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES).build();
-        WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.KEEP, request);
     }
 
     private boolean stopped() {
