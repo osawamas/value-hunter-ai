@@ -930,13 +930,7 @@ final class UsDeviceFinancials {
                 budget++;
                 if (assessed.containsKey(symbol)) budgetAssessed++;
             }
-            String reason;
-            if (price == null) reason = "missing_close";
-            else if (splitHolds.contains(symbol)) reason = "split_hold";
-            else if (financial != null && nonPositiveFinancials(financial)) reason = "non_positive_financials";
-            else if (financial != null && !financial.optBoolean("market_only")) reason = "insufficient_valuation_evidence";
-            else reason = holds == null ? "financial_or_identity_unavailable"
-                    : holds.optString(symbol, "financial_or_identity_unavailable");
+            String reason = scopedHoldReason(symbol, price, financial, splitHolds, holds);
             if (!assessed.containsKey(symbol)) {
                 reasonCounts.merge(reason, 1, Integer::sum);
                 if (auditConditions) {
@@ -1024,6 +1018,24 @@ final class UsDeviceFinancials {
                 .put("unassessed_reasons", new JSONObject(reasonCounts))
                 .put("legacy_history_outcomes", new JSONObject(legacyHistoryOutcomes))
                 .put("adaptive_history_outcomes", new JSONObject(adaptiveHistoryOutcomes));
+    }
+
+    // Keep the specific acquisition barrier for partial evidence instead of hiding it
+    // behind a generic valuation failure. No additional network requests are needed.
+    static String scopedHoldReason(String symbol, BigDecimal price, JSONObject financial,
+                                  Set<String> splitHolds, JSONObject holds) {
+        if (price == null) return "missing_close";
+        if (splitHolds.contains(symbol)) return "split_hold";
+        if (financial != null && nonPositiveFinancials(financial)) return "non_positive_financials";
+        String reason = holds == null ? "" : holds.optString(symbol, "");
+        if (financial != null) {
+            if (financial.optBoolean("partial_value") || financial.optBoolean("market_only")) {
+                if (reason.isEmpty()) reason = financial.optString("strict_hold", "");
+                if (!reason.isEmpty()) return reason;
+            }
+            if (!financial.optBoolean("market_only")) return "insufficient_valuation_evidence";
+        }
+        return reason.isEmpty() ? "financial_or_identity_unavailable" : reason;
     }
 
     private static void recordHistoryOutcome(Map<String, Integer> counts, JSONObject confirmed,
