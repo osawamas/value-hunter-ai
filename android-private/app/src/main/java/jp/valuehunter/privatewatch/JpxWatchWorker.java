@@ -346,7 +346,8 @@ public final class JpxWatchWorker extends Worker {
                     var meter = saveMeter(state, preview, comparison, screen, finance, evidence.rights(), JpxHistoryReference.load(getApplicationContext()));
                     recordAssessment(comparison, screen, meter, finance, null);
                     MarketCoverage.JPX.track(state, preview, coverage(comparison.latest(), screen,
-                            automaticFinance ? JpxAutomaticFinance.failedAcquisitions(context) : Set.of()), true);
+                            automaticFinance ? JpxAutomaticFinance.failedAcquisitions(context) : Set.of(),
+                            meter == null ? null : meter.rows()), true);
                     if (automaticFinance && state.getBoolean(ValueAlertPreview.LIVE, true)
                             && (last == null || !date.isBefore(last))
                             && (expected == null || !date.isBefore(expected))
@@ -429,15 +430,16 @@ public final class JpxWatchWorker extends Worker {
                 var phase = expected != null && date.isBefore(expected) ? MarketFreshness.Phase.PUBLICATION
                         : financePending ? MarketFreshness.Phase.FINANCE : null;
                 MarketFreshness.JPX.waiting(update, phase, phase == MarketFreshness.Phase.PUBLICATION ? expected : date);
+                var meter = saveMeter(state, update, comparison, screen, finance, evidence.rights(), JpxHistoryReference.load(getApplicationContext()));
                 var coverage = coverage(comparison.latest(), screen,
-                        automaticFinance ? JpxAutomaticFinance.failedAcquisitions(context) : Set.of());
+                        automaticFinance ? JpxAutomaticFinance.failedAcquisitions(context) : Set.of(),
+                        meter == null ? null : meter.rows());
                 MarketCoverage.JPX.track(state, update, coverage, true);
                 if (screen.assessed() > 0) {
                     String candidates = screen.candidates().stream().map(JpxDailyCheck.Candidate::summary)
                             .collect(Collectors.joining("\n"));
                     MarketFreshness.JPX.verified(update, date, screen.assessed(), screen.candidates().size(), candidates);
                 }
-                var meter = saveMeter(state, update, comparison, screen, finance, evidence.rights(), JpxHistoryReference.load(getApplicationContext()));
                 recordAssessment(comparison, screen, meter, finance, exclusions);
                 var pending = pendingAlerts(state);
                 queueAlerts(pending, date, added, budgetAdded, rapidAdded, alertGeneration, financialGeneration);
@@ -804,6 +806,11 @@ public final class JpxWatchWorker extends Worker {
 
     static MarketCoverage.Snapshot coverage(JpxDailyCheck.Report report, JpxDailyCheck.Screening screen,
                                             Set<String> failed) {
+        return coverage(report, screen, failed, null);
+    }
+
+    static MarketCoverage.Snapshot coverage(JpxDailyCheck.Report report, JpxDailyCheck.Screening screen,
+                                            Set<String> failed, JSONObject meter) {
         var universe = report.universe();
         var scope = universe == null ? report.quotes().keySet() : universe.codes();
         var closes = new HashSet<String>();
@@ -824,8 +831,17 @@ public final class JpxWatchWorker extends Worker {
                 reasons.putIfAbsent(hold.code(), MarketCoverage.Reason.CORPORATE_ACTION);
             }
         }
+        var formal = new HashSet<>(screen.assessedCodes());
+        if (meter != null) {
+            for (String code : closes) {
+                var row = meter.optJSONArray(code);
+                if (row != null && (row.length() == 4 || row.length() == 6) && row.optInt(2, 0) >= 2) {
+                    formal.add(code);
+                }
+            }
+        }
         return MarketCoverage.build(report.date(), universe == null ? report.date() : universe.asOf(),
-                scope, closes, screen.assessedCodes(), reasons);
+                scope, closes, formal, reasons);
     }
 
     static String displayFreshness(SharedPreferences state) {
