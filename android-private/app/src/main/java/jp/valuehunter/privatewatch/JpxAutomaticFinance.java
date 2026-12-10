@@ -755,7 +755,10 @@ final class JpxAutomaticFinance {
                     sources.shareBasisHold(code, adjustment == null ? "unmatched_official_adjustment" : "invalid_ex_day");
                     return null;
                 }
-                if (!adjustments.contains(adjustment)) adjustments.add(adjustment);
+                if (!mergeShareAdjustment(adjustments, adjustment, code)) {
+                    sources.shareBasisHold(code, "conflicting_official_adjustments");
+                    return null;
+                }
             } else {
                 var date = sources.effective(disclosure);
                 if (date == null || date.isBefore(disclosure.day()) || date.isAfter(annual.end())) {
@@ -768,6 +771,26 @@ final class JpxAutomaticFinance {
                 annual.source(), List.copyOf(adjustments), annual.reportingBasis(),
                 page.disclosures().stream().anyMatch(d -> d.day().isAfter(annual.end()) && !d.day().isAfter(through)
                         && JpxIssuerArchive.dilutiveEvent(d.title())) ? null : annual.operating(), annual.name());
+    }
+
+    // One economic event must never be multiplied twice, even when equivalent
+    // exchange ratios use different decimal scales or share units.
+    static boolean mergeShareAdjustment(List<JpxShareRights.Adjustment> applied,
+                                        JpxShareRights.Adjustment incoming, String code) {
+        if (!code.equals(incoming.code()) || incoming.oldShares().signum() <= 0
+                || incoming.newShares().signum() <= 0
+                || incoming.oldShares().compareTo(incoming.newShares()) == 0
+                || incoming.exDay().isAfter(incoming.recordDay())) return false;
+        boolean duplicate = false;
+        for (var prior : applied) {
+            if (!prior.exDay().equals(incoming.exDay())) continue;
+            if (!prior.code().equals(incoming.code()) || !prior.recordDay().equals(incoming.recordDay())
+                    || prior.oldShares().multiply(incoming.newShares()).compareTo(
+                            incoming.oldShares().multiply(prior.newShares())) != 0) return false;
+            duplicate = true;
+        }
+        if (!duplicate) applied.add(incoming);
+        return true;
     }
 
     private static Entry read(SharedPreferences state, String code, LocalDate through) {
