@@ -17,6 +17,11 @@ public final class EdinetBackgroundWorker extends Worker {
     }
 
     static void enqueue(Context context, LocalDate day, java.util.Set<String> wanted) {
+        enqueue(context, day, wanted, "", java.util.Set.of());
+    }
+
+    static void enqueue(Context context, LocalDate day, java.util.Set<String> wanted,
+                        String edition, java.util.Set<String> closes) {
         if (!MarketNetwork.requested() || !JpxWatchWorker.enabled(context)) return;
         if (EdinetCredentials.load(context).isEmpty()) return;
         // WorkManager Data has a 10KB ceiling. Save the scope separately.
@@ -25,9 +30,13 @@ public final class EdinetBackgroundWorker extends Worker {
             String prior = state.getString("day", "");
             if (prior.compareTo(day.toString()) > 0) return;
             boolean changed = !prior.equals(day.toString())
-                    || !wanted.equals(state.getStringSet("wanted", java.util.Set.of()));
+                    || !wanted.equals(state.getStringSet("wanted", java.util.Set.of()))
+                    || !edition.equals(state.getString("edition", ""))
+                    || !closes.equals(state.getStringSet("closes", java.util.Set.of()));
             if (!state.edit().putString("day", day.toString())
-                    .putStringSet("wanted", new HashSet<>(wanted)).commit()) return;
+                    .putStringSet("wanted", new HashSet<>(wanted))
+                    .putString("edition", edition)
+                    .putStringSet("closes", new HashSet<>(closes)).commit()) return;
             // Empty scope invalidates earlier work without scheduling a new acquisition.
             if (wanted.isEmpty()) return;
             var request = new OneTimeWorkRequest.Builder(EdinetBackgroundWorker.class)
@@ -53,14 +62,20 @@ public final class EdinetBackgroundWorker extends Worker {
         try {
             LocalDate day;
             HashSet<String> wanted;
+            String edition;
+            HashSet<String> closes;
             synchronized (EdinetBackgroundWorker.class) {
                 day = LocalDate.parse(state.getString("day", ""));
                 wanted = new HashSet<>(state.getStringSet("wanted", java.util.Set.of()));
+                edition = state.getString("edition", "");
+                closes = new HashSet<>(state.getStringSet("closes", java.util.Set.of()));
             }
             superseded = () -> {
                 synchronized (EdinetBackgroundWorker.class) {
                     return !day.toString().equals(state.getString("day", ""))
-                            || !wanted.equals(state.getStringSet("wanted", java.util.Set.of()));
+                            || !wanted.equals(state.getStringSet("wanted", java.util.Set.of()))
+                            || !edition.equals(state.getString("edition", ""))
+                            || !closes.equals(state.getStringSet("closes", java.util.Set.of()));
                 }
             };
             if (wanted.isEmpty()) return Result.success();
