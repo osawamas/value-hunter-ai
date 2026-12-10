@@ -18,7 +18,7 @@ final class EdinetAnnualDirectory {
                   LocalDate periodStart, LocalDate periodEnd, LocalDateTime submitted,
                   boolean correction, boolean csv, boolean xbrl) {}
 
-    private static final DateTimeFormatter SUBMITTED = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
+    private static final DateTimeFormatter SUBMITTED = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm[:ss]")
             .withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     static List<Filing> parse(JSONObject response, LocalDate requested) throws JSONException {
