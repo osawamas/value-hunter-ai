@@ -322,7 +322,13 @@ public final class JpxWatchWorker extends Worker {
                         if (item.getValue().annual() == null && comparison.latest().close(item.getKey()) != null)
                             wanted.add(item.getKey());
                     }
-                    EdinetBackgroundWorker.enqueue(context, comparison.latest().date(), wanted);
+                    var closes = new java.util.HashSet<String>();
+                    for (String code : wanted) {
+                        var close = comparison.latest().close(code);
+                        if (close != null) closes.add(code + "=" + close.toPlainString());
+                    }
+                    EdinetBackgroundWorker.enqueue(context, comparison.latest().date(), wanted,
+                            comparison.latest().edition(), closes);
                 } catch (RuntimeException unavailable) {
                     DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "EDINET補完予約を保留");
                 }
