@@ -97,6 +97,8 @@ final class EdinetAcquisition {
                 .thenComparing(EdinetAnnualDirectory.Filing::code));
         cached = storedFacts.size();
         var confirmedEvidence = new java.util.HashMap<String, ConfirmedEvidence>();
+        // Reuse only successfully validated and persisted lists within this pass.
+        var refreshedDays = new java.util.HashMap<LocalDate, java.util.List<EdinetAnnualDirectory.Filing>>();
         for (var filing : queue) {
             if (cancelled.getAsBoolean()) break;
             if (blockedIds.contains(filing.documentId())) continue;
@@ -107,11 +109,15 @@ final class EdinetAcquisition {
             attempted++;
             try {
                 var submissionDay = filing.submitted().toLocalDate();
-                var freshDirectory = client.directory(submissionDay);
-                // Persist changed publication flags even when the document is rejected.
-                if (cancelled.getAsBoolean()) break;
-                index.save(submissionDay, freshDirectory);
-                var fresh = EdinetAnnualDirectory.parse(freshDirectory, submissionDay);
+                var fresh = refreshedDays.get(submissionDay);
+                if (fresh == null) {
+                    var freshDirectory = client.directory(submissionDay);
+                    // Persist changed publication flags even when the document is rejected.
+                    if (cancelled.getAsBoolean()) break;
+                    index.save(submissionDay, freshDirectory);
+                    fresh = EdinetAnnualDirectory.parse(freshDirectory, submissionDay);
+                    refreshedDays.put(submissionDay, fresh);
+                }
                 // A refreshed list can invalidate a different queued issuer's original.
                 for (String id : EdinetAnnualDirectory.blockedDocumentIds(fresh, valuationDay)) {
                     if (blockedIds.add(id)) {
