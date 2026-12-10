@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-trap 'timeout 15 adb logcat -b crash -d -t 150 AndroidRuntime:E "*:S" || true' ERR
+# Preserve diagnostics before the emulator runner tears down the device.
+# ERR must propagate into functions; marker failures are failures too.
+set -E
+trap 'rc=$?; echo "Notification probe failed: phase=${current_phase:-setup} line=$LINENO status=$rc" >&2; timeout 15 adb logcat -b crash -d -t 150 || true; timeout 15 adb logcat -d -t 350 -s AndroidRuntime ActivityManager ActivityTaskManager TestRunner || true; exit "$rc"' ERR
 
 app=${APP_PACKAGE:-jp.valuehunter.privatewatch.diagnostic19}
 runner="$app.test/jp.valuehunter.privatewatch.JpxPdfGeometryProbe"
@@ -14,7 +17,13 @@ grant_notifications() {
 
 run_phase() {
   local phase=$1 file=$2
+  current_phase=$phase
+  echo "Starting notification probe: $phase"
   timeout 150 adb shell am instrument -w -e alert_phase "$phase" "$runner" | tee "$RUNNER_TEMP/$file"
+  if grep -Eq 'INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|shortMsg=|JPX_PDF_GEOMETRY_FAILED' "$RUNNER_TEMP/$file"; then
+    echo "Instrumentation reported failure in $phase" >&2
+    return 1
+  fi
 }
 
 reboot_emulator() {
