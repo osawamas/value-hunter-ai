@@ -155,6 +155,10 @@ final class JpxAutomaticFinance {
                 }
             }
 
+            @Override public void shareBasisHold(String code, String reason) {
+                if (audit != null) audit.record(code, "share_basis", JpxIssuerArchive.archiveEndpoint(), reason);
+            }
+
             @Override public void exploration(String code, String outcome) {
                 if (audit != null) audit.record(code, "exploration", JpxIssuerArchive.archiveEndpoint(), outcome);
             }
@@ -355,6 +359,7 @@ final class JpxAutomaticFinance {
         String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException;
         default boolean verifyActivity(JpxDisclosureEvidence.Event event) { return false; }
         default void exploration(String code, String outcome) {}
+        default void shareBasisHold(String code, String reason) {}
         default LocalDate historyCheckpoint(String code) { return null; }
         default boolean hasShareAdjustments(String code) { return false; }
         default String shareAdjustmentRevision(String code, LocalDate basisEnd) { return ""; }
@@ -715,20 +720,39 @@ final class JpxAutomaticFinance {
         var since = annual.end().minusYears(1);
         var relevant = page.disclosures().stream().filter(d -> !d.day().isBefore(since) && !d.day().isAfter(through)
                 && JpxIssuerArchive.shareChange(d.title())).distinct().collect(Collectors.toUnmodifiableList());
-        if (relevant.size() > 6) return null;
+        if (relevant.size() > 6) {
+            sources.shareBasisHold(code, "too_many_share_events");
+            return null;
+        }
         for (var disclosure : relevant) {
-            if (disclosure.pdfLink() == null || !JpxCorporateActionDate.supported(disclosure.title())) return null;
-            if (disclosure.day().isAfter(annual.end()) && !disclosure.day().isAfter(annual.released())) return null;
+            if (disclosure.pdfLink() == null) {
+                sources.shareBasisHold(code, "missing_original_pdf");
+                return null;
+            }
+            if (!JpxCorporateActionDate.supported(disclosure.title())) {
+                sources.shareBasisHold(code, "unsupported_share_event");
+                return null;
+            }
+            if (disclosure.day().isAfter(annual.end()) && !disclosure.day().isAfter(annual.released())) {
+                sources.shareBasisHold(code, "event_between_period_end_and_release");
+                return null;
+            }
         }
         var adjustments = new ArrayList<JpxShareRights.Adjustment>();
         for (var disclosure : relevant) {
             if (disclosure.day().isAfter(annual.released())) {
                 var adjustment = sources.adjustment(code, disclosure);
-                if (adjustment == null || !disclosure.day().isBefore(adjustment.exDay())) return null;
+                if (adjustment == null || !disclosure.day().isBefore(adjustment.exDay())) {
+                    sources.shareBasisHold(code, adjustment == null ? "unmatched_official_adjustment" : "invalid_ex_day");
+                    return null;
+                }
                 if (!adjustments.contains(adjustment)) adjustments.add(adjustment);
             } else {
                 var date = sources.effective(disclosure);
-                if (date == null || date.isBefore(disclosure.day()) || date.isAfter(annual.end())) return null;
+                if (date == null || date.isBefore(disclosure.day()) || date.isAfter(annual.end())) {
+                    sources.shareBasisHold(code, date == null ? "unverified_effective_date" : "effective_date_outside_basis");
+                    return null;
+                }
             }
         }
         return new JpxAnnualSummary.Annual(annual.end(), annual.released(), annual.eps(), annual.bps(),
