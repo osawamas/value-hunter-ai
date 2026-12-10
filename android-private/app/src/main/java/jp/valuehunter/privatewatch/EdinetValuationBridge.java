@@ -11,12 +11,23 @@ final class EdinetValuationBridge {
     static Review review(EdinetAcquisition.ConfirmedEvidence evidence, String code,
                          LocalDate day, JpxShareRights rights,
                          Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
+        return review(evidence, code, day, rights, updates, null, null, null);
+    }
+
+    /** Historical coverage must be independently certified for the same issuer.
+     * A parsed archive or a share-rights-only review is not such a certificate. */
+    static Review review(EdinetAcquisition.ConfirmedEvidence evidence, String code,
+                         LocalDate day, JpxShareRights rights,
+                         Map<LocalDate, JpxDisclosureCalendar.Day> updates,
+                         String verifiedCode, JpxIssuerArchive.Page archive,
+                         JpxIssuerArchive.Review coverage) {
         if (evidence == null) return new Review("unverified_filing", null);
         var facts = evidence.facts();
         var filing = evidence.filing();
         String hold = EdinetCsvFacts.independentShareBasisHold(facts, filing, code, day, rights);
         if (!hold.isEmpty()) return new Review(hold, null);
-        hold = EdinetCsvFacts.independentDisclosureHold(filing, code, day, updates);
+        hold = EdinetCsvFacts.independentCombinedDisclosureHold(filing, code, day, updates,
+                verifiedCode, archive, coverage);
         if (!hold.isEmpty()) return new Review(hold, null);
         var annual = preview(facts, filing, code, day);
         // Same-pass confirmation does not certify the whole EDINET publication window.
