@@ -15,6 +15,7 @@ final class EdinetAcquisition {
     private static final int DIRECTORY_BUDGET = 16;
     private static final long DIRECTORY_TIME_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(90);
     private static final int DOCUMENT_BUDGET = 2;
+    private static final long RECENT_RECHECK_MILLIS = java.util.concurrent.TimeUnit.HOURS.toMillis(6);
     record Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded,
                     java.util.Map<String, ConfirmedEvidence> confirmedEvidence) {
         Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded) {
@@ -46,6 +47,33 @@ final class EdinetAcquisition {
                 () -> directoryTimeExhausted(directoryStarted,System.nanoTime()));
         if (!progress.complete() || cancelled.getAsBoolean())
             return new Progress("directory_pending",progress.present(),progress.required(),0,0,0);
+        // Recent cached lists can change even if the trading date has not advanced.
+        // Bound rechecks by the existing directory request and time budgets.
+        var recent = context.getSharedPreferences("edinet-recent-directory-v1", Context.MODE_PRIVATE);
+        long recheckNow = System.currentTimeMillis();
+        int remaining = DIRECTORY_BUDGET - progress.fetched();
+        var recentDays = java.util.List.of(last, last.minusDays(1));
+        for (var date : recentDays) {
+            if (cancelled.getAsBoolean())
+                return new Progress("paused",progress.present(),progress.required(),0,0,0);
+            if (!recentRecheckDue(recent.getLong(date.toString(),0L), recheckNow)) continue;
+            if (remaining <= 0 || directoryTimeExhausted(directoryStarted,System.nanoTime()))
+                return new Progress("recent_directory_pending",progress.present(),progress.required(),0,0,0);
+            var fresh = client.directory(date);
+            if (cancelled.getAsBoolean())
+                return new Progress("paused",progress.present(),progress.required(),0,0,0);
+            index.save(date, fresh);
+            remaining--;
+            if (!recent.edit().putLong(date.toString(),recheckNow).commit())
+                return new Progress("recent_directory_pending",progress.present(),progress.required(),0,0,0);
+        }
+        var cleanupRecent = recent.edit();
+        for (String keyName : recent.getAll().keySet()) {
+            if (keyName.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") &&
+                    recentDays.stream().noneMatch(date -> date.toString().equals(keyName)))
+                cleanupRecent.remove(keyName);
+        }
+        cleanupRecent.apply();
         var filings = index.filings(first,last,cancelled);
         for (String documentId : EdinetAnnualDirectory.blockedDocumentIds(filings, valuationDay)) {
             if (cancelled.getAsBoolean())
@@ -183,6 +211,10 @@ final class EdinetAcquisition {
             return new Progress("paused",progress.present(),progress.required(),queue.size(),cached,downloaded);
         return new Progress("evidence_only",progress.present(),progress.required(),queue.size(),cached,downloaded,
                 confirmedEvidence);
+    }
+
+    static boolean recentRecheckDue(long checkedAt, long now) {
+        return checkedAt <= 0 || checkedAt > now || now - checkedAt >= RECENT_RECHECK_MILLIS;
     }
 
     // Monotonic elapsed time; an in-flight request may finish after the soft limit.
