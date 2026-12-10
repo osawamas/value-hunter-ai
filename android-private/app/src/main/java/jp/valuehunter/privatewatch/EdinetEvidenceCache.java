@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 
 /** Document-keyed cache of extracted evidence. Never establishes current filing eligibility. */
 final class EdinetEvidenceCache {
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final int LIMIT = 8192;
     private static final long TOTAL_LIMIT = 64L * 1024 * 1024;
     private final File directory;
@@ -94,7 +94,7 @@ final class EdinetEvidenceCache {
     }
 
     private static String scope(JSONObject in) throws JSONException {
-        if (!in.has("reporting_scope")) return ""; // Legacy evidence has unknown scope.
+        if (!in.has("reporting_scope")) throw new JSONException("Missing EDINET reporting scope");
         String value = in.getString("reporting_scope");
         if (!value.equals("") && !value.equals("consolidated") && !value.equals("standalone"))
             throw new JSONException("Invalid EDINET reporting scope");
