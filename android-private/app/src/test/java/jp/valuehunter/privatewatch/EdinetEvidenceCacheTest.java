@@ -106,4 +106,16 @@ public final class EdinetEvidenceCacheTest {
         saved.remove("accounting_standard");
         assertThrows(org.json.JSONException.class,()->EdinetEvidenceCache.decode(saved,f));
     }
+
+    @Test public void expiredCacheNamesAreStrictlyRecognized() {
+        var active = java.util.Set.of("S100AAAA");
+        for (String suffix : java.util.List.of(".json",".json.new",".json.bak")) {
+            assertNull(EdinetEvidenceCache.expiredDocumentId("S100AAAA"+suffix,active));
+            assertEquals("S100AAAB",EdinetEvidenceCache.expiredDocumentId("S100AAAB"+suffix,active));
+            assertNull(EdinetEvidenceCache.expiredDocumentId("S100AAAB"+suffix,java.util.Set.of()));
+        }
+        for (String name : java.util.List.of("../S100AAAB.json","notes.json",
+                "s100aaab.json","S100AAAB.json.old","S100AAABX.json"))
+            assertNull(EdinetEvidenceCache.expiredDocumentId(name,active));
+    }
 }
