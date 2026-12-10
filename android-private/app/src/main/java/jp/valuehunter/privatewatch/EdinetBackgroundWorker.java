@@ -148,7 +148,13 @@ public final class EdinetBackgroundWorker extends Worker {
                         "EDINET補完（判定未接続） " + progress.status()
                         + " · 書類一覧 " + progress.days() + "/" + progress.requiredDays()
                         + " · 財務保存済み " + progress.cached() + " · 今回 " + progress.downloaded());
-                return stopped() ? MarketNetwork.pausedWork(generation) : Result.success();
+                if (stopped()) return MarketNetwork.pausedWork(generation);
+                // Continue the bounded initial directory build even if no new JPX
+                // finance pass is scheduled. WorkManager enforces the backoff.
+                if ("directory_pending".equals(progress.status())
+                        || "recent_directory_pending".equals(progress.status()))
+                    return Result.retry();
+                return Result.success();
             }
         } catch (EdinetClient.Status status) {
             synchronized (EdinetBackgroundWorker.class) {
