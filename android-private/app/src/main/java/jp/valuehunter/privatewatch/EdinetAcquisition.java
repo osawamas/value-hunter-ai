@@ -47,7 +47,11 @@ final class EdinetAcquisition {
             if (attempted >= DOCUMENT_BUDGET || retry.getLong(filing.documentId(),0) > now) continue;
             attempted++;
             try {
-                var fresh = client.filings(filing.submitted().toLocalDate());
+                var submissionDay = filing.submitted().toLocalDate();
+                var freshDirectory = client.directory(submissionDay);
+                // Persist changed publication flags even when the document is rejected.
+                index.save(submissionDay, freshDirectory);
+                var fresh = EdinetAnnualDirectory.parse(freshDirectory, submissionDay);
                 var confirmed = EdinetAnnualDirectory.select(fresh,valuationDay).get(filing.code());
                 if (!filing.equals(confirmed)) {
                     retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
