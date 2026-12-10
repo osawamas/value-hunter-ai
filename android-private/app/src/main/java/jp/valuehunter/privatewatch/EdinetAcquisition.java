@@ -62,6 +62,23 @@ final class EdinetAcquisition {
         int cached = 0, downloaded = 0, attempted = 0;
         // Avoid one malformed or oversized document permanently starving the queue.
         var retry = context.getSharedPreferences("edinet-retry-v1",Context.MODE_PRIVATE);
+        // Keep retry history bounded by the same validated directory window.
+        // Preserve unrelated preference keys and avoid pruning from an empty index.
+        if (!activeIds.isEmpty()) {
+            var cleanup = retry.edit();
+            boolean changed = false;
+            for (String id : retry.getAll().keySet()) {
+                if (cancelled.getAsBoolean())
+                    return new Progress("paused",progress.present(),progress.required(),queue.size(),storedFacts.size(),0);
+                if (id.matches("[A-Z0-9]{8}") && !activeIds.contains(id)) {
+                    cleanup.remove(id);
+                    changed = true;
+                }
+            }
+            if (cancelled.getAsBoolean())
+                return new Progress("paused",progress.present(),progress.required(),queue.size(),storedFacts.size(),0);
+            if (changed) cleanup.apply();
+        }
         long now = System.currentTimeMillis();
         // Oldest due time first prevents alphabetical starvation; new documents have due time zero.
         queue.sort(Comparator.comparingLong((EdinetAnnualDirectory.Filing f) -> retry.getLong(f.documentId(),0))
