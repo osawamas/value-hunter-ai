@@ -59,6 +59,8 @@ final class EdinetCsvFacts {
                 || !verifiedBasis.equals("ConsolidatedMember/NetIncomePerShare")
                 && !verifiedBasis.equals("NonConsolidatedMember/NetIncomePerShare"))
             return "unverified_reporting_basis";
+        // Only Japanese-GAAP summary tags are currently extracted.
+        if (!"Japan GAAP".equals(facts.accountingStandard())) return "unverified_accounting_standard";
         String expectedScope = verifiedBasis.startsWith("ConsolidatedMember/")
                 ? "consolidated" : "standalone";
         if (!expectedScope.equals(facts.reportingScope())) return "unverified_reporting_scope";
