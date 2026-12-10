@@ -28,15 +28,15 @@ public final class EdinetAnnualDirectoryTest {
 
     @Test public void eligibleAnnualRequiresPriorPublicDate() throws Exception {
         var list = EdinetAnnualDirectory.parse(response(row("S100AAAA", "120", "E12345",
-                "2026-06-25 09:00:00")), DAY);
+                "2026-06-25 09:00")), DAY);
         assertEquals(1, list.size());
         assertTrue(EdinetAnnualDirectory.select(list, DAY).isEmpty());
         assertEquals("S100AAAA", EdinetAnnualDirectory.select(list, DAY.plusDays(1)).get("1234").documentId());
     }
 
     @Test public void correctionAndUnavailableDocumentBlockOriginal() throws Exception {
-        var original = row("S100AAAA", "120", "E12345", "2026-06-25 09:00:00");
-        var correction = row("S100AAAB", "130", "E12345", "2026-06-25 10:00:00")
+        var original = row("S100AAAA", "120", "E12345", "2026-06-25 09:00");
+        var correction = row("S100AAAB", "130", "E12345", "2026-06-25 10:00")
                 .put("parentDocID", "S100AAAA");
         assertTrue(EdinetAnnualDirectory.select(EdinetAnnualDirectory.parse(response(original, correction), DAY),
                 DAY.plusDays(1)).isEmpty());
@@ -46,14 +46,14 @@ public final class EdinetAnnualDirectoryTest {
     }
 
     @Test public void conflictingIssuerIdentityIsNotSelected() throws Exception {
-        var a = row("S100AAAA", "120", "E12345", "2026-06-25 09:00:00");
-        var b = row("S100AAAB", "120", "E54321", "2026-06-25 10:00:00");
+        var a = row("S100AAAA", "120", "E12345", "2026-06-25 09:00");
+        var b = row("S100AAAB", "120", "E54321", "2026-06-25 10:00");
         assertTrue(EdinetAnnualDirectory.select(EdinetAnnualDirectory.parse(response(a, b), DAY),
                 DAY.plusDays(1)).isEmpty());
     }
 
     @Test public void incompleteListIsRejected() throws Exception {
-        var data = response(row("S100AAAA", "120", "E12345", "2026-06-25 09:00:00"));
+        var data = response(row("S100AAAA", "120", "E12345", "2026-06-25 09:00"));
         data.getJSONObject("metadata").getJSONObject("resultset").put("count", 2);
         assertThrows(org.json.JSONException.class, () -> EdinetAnnualDirectory.parse(data, DAY));
     }
