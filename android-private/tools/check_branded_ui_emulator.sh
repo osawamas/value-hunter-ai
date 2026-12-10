@@ -124,10 +124,35 @@ if [[ "$home_ready" != true ]]; then
     adb logcat -d -s 'AndroidRuntime:E' 'chromium:E' 'VhCinematic:I'
     exit 1
 fi
-adb exec-out screencap -p > "brand-ui-artifacts/home-${PROBE_API}.png"
+# Configuration changes can recreate the activity. Do not photograph the
+# previous orientation while WindowManager is still applying the rotation.
+capture_home_orientation() {
+    local orientation=$1 file=$2
+    for ((attempt=0; attempt<20; attempt++)); do
+        if adb exec-out screencap -p > "$file" && python3 - "$file" "$orientation" <<'PY_ORIENTATION'
+import pathlib, struct, sys
+data = pathlib.Path(sys.argv[1]).read_bytes()
+if len(data) < 24 or data[:8] != b'\x89PNG\r\n\x1a\n':
+    sys.exit(1)
+w, h = struct.unpack('>II', data[16:24])
+sys.exit(0 if (w > h if sys.argv[2] == 'landscape' else h > w) else 1)
+PY_ORIENTATION
+        then
+            # Allow layout recreation to settle, then capture and recheck below.
+            sleep 1
+            adb exec-out screencap -p > "$file"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "Home did not rotate to $orientation" >&2
+    adb shell dumpsys window displays || true
+    adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity' || true
+    return 1
+}
+capture_home_orientation portrait "brand-ui-artifacts/home-${PROBE_API}.png"
 set_rotation 1
-sleep 2
-adb exec-out screencap -p > "brand-ui-artifacts/home-landscape-${PROBE_API}.png"
+capture_home_orientation landscape "brand-ui-artifacts/home-landscape-${PROBE_API}.png"
 # ImageView test and bundle hashes run separately in the notification emulator suite.
 python3 - <<'PY'
 import struct,pathlib
