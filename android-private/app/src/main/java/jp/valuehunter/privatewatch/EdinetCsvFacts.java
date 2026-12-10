@@ -74,6 +74,7 @@ final class EdinetCsvFacts {
                     default -> "";
                 };
                 if (key.isEmpty()) continue;
+                if (!"当期".equals(cells.get(3))) continue;
                 boolean duration = Set.of("eps","revenue","cash").contains(key);
                 String expected = duration ? "CurrentYearDuration" : "CurrentYearInstant";
                 if ("shares".equals(key)) {
@@ -87,7 +88,7 @@ final class EdinetCsvFacts {
                 }
                 String raw = cells.get(8);
                 BigDecimal number;
-                if ("-".equals(raw)) number = BigDecimal.ZERO;
+                if ("-".equals(raw)) continue; // Missing or inapplicable is not a verified zero.
                 else {
                     if (!raw.matches("-?[0-9]{1,24}(?:\\.[0-9]{1,10})?")) continue;
                     number = new BigDecimal(raw);
