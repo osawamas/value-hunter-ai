@@ -137,6 +137,7 @@ public final class JpxWatchWorker extends Worker {
                 work.cancelUniqueWork(MANUAL);
                 work.cancelUniqueWork("jpx-initial-coverage");
                 work.cancelUniqueWork(FINANCE);
+                work.cancelUniqueWork(EdinetBackgroundWorker.WORK);
                 var notifications = context.getSystemService(NotificationManager.class);
                 notifications.cancel(NOTIFICATION_ID);
                 notifications.cancel(PRICE_NOTIFICATION_ID);
@@ -313,6 +314,19 @@ public final class JpxWatchWorker extends Worker {
                     : JpxAutomaticFinance.reconcileCached(context, comparison.latest(), this::networkStopped);
             if (automaticFinance && comparison != null) stage("照合用財務 " + finance.entries().size() + "件 · TDnet確認済み日 "
                     + new java.util.TreeSet<>(finance.updates().keySet()), started);
+            if (automaticFinance && financePass && comparison != null && !networkStopped()) {
+                // Optional EDINET evidence job; never blocks the normal valuation or notifications.
+                try {
+                    var wanted = new java.util.HashSet<String>();
+                    for (var item : finance.entries().entrySet()) {
+                        if (item.getValue().annual() == null && comparison.latest().close(item.getKey()) != null)
+                            wanted.add(item.getKey());
+                    }
+                    EdinetBackgroundWorker.enqueue(context, comparison.latest().date(), wanted);
+                } catch (RuntimeException unavailable) {
+                    DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "EDINET補完予約を保留");
+                }
+            }
             step = "割安判定・集計・保存";
             synchronized (STATE_LOCK) {
                 if (networkStopped()) return paused();
