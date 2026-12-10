@@ -63,6 +63,18 @@ final class EdinetCsvFacts {
         return "";
     }
 
+    /** Do not infer an adjusted EDINET share basis from the exchange ratio alone. */
+    static String independentShareBasisHold(Facts facts, EdinetAnnualDirectory.Filing filing,
+                                            String code, LocalDate day, JpxShareRights rights) {
+        String hold = independentFactsHold(facts, filing, code, day);
+        if (!hold.isEmpty()) return hold;
+        if (rights == null || !rights.holdReason(code, filing.periodEnd(), day).isEmpty())
+            return "unverified_share_basis";
+        if (rights.firstUnadjustedChange(code, filing.periodEnd(), day, List.of()) != null)
+            return "share_basis_review_required";
+        return "";
+    }
+
     /** Cross-source corroboration only. Never infers a reporting basis from matching values.
      * The EDINET basis and issuer match must be independently established by the caller. */
     static String corroborationHold(Facts facts, EdinetAnnualDirectory.Filing filing,
