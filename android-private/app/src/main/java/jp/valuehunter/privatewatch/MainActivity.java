@@ -203,6 +203,8 @@ public final class MainActivity extends Activity {
         label(communication, SecAccess.validEmail(SecAccess.contact(this))
                 ? "SEC連絡先: 設定済み" : "SEC連絡先: 未設定（米国株財務の取得には設定が必要）",
                 13, MUTED, false, 5);
+        button(communication, "EDINET財務補完用APIキーを設定", PAGE, 5)
+                .setOnClickListener(view -> showEdinetSettings());
         button(communication, "通信量について", PAGE, 5).setOnClickListener(view -> showCommunicationNotice(false));
 
         var notifications = section(content, SURFACE, true);
@@ -421,6 +423,51 @@ public final class MainActivity extends Activity {
                     dialog.dismiss();
                     render();
                 });
+    }
+
+    private void showEdinetSettings() {
+        var field = new EditText(this);
+        field.setSingleLine(true);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        field.setSaveEnabled(false);
+        field.setHint("EDINET APIキー");
+        if (android.os.Build.VERSION.SDK_INT >= 26)
+            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        var dialog = new AlertDialog.Builder(this)
+                .setTitle("EDINET APIキー")
+                .setMessage((EdinetCredentials.load(this).isEmpty() ? "未設定" : "設定済み")
+                        + "。任意の財務補完用です。現在は取得機能を開発中です。")
+                .setView(field)
+                .setNegativeButton("キャンセル", null)
+                .setNeutralButton("削除", null)
+                .setPositiveButton("保存", null)
+                .create();
+        if (dialog.getWindow() != null)
+            dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+        if (dialog.getWindow() != null)
+            dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            String key = field.getText().toString().trim();
+            if (!EdinetCredentials.valid(key)) {
+                field.setError("APIキーの形式を確認してください");
+                return;
+            }
+            if (!EdinetCredentials.save(this, key)) {
+                field.setError("APIキーを保存できませんでした");
+                return;
+            }
+            field.setText("");
+            Toast.makeText(this, "APIキーを端末に保存しました", Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
+        });
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(button -> {
+            EdinetCredentials.clear(this);
+            field.setText("");
+            Toast.makeText(this, "APIキーを削除しました", Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
+        });
     }
 
     private void showEstimatedValue() {
