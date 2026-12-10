@@ -823,9 +823,11 @@ final class JpxAutomaticFinance {
         var adjustments = new ArrayList<JpxShareRights.Adjustment>();
         if (rows != null) for (int i = 0; i < rows.length(); i++) {
             var row = rows.getJSONArray(i);
-            adjustments.add(new JpxShareRights.Adjustment(code, LocalDate.parse(row.getString(0)),
-                    LocalDate.parse(row.getString(1)), new BigDecimal(row.getString(2)),
-                    new BigDecimal(row.getString(3))));
+            var adjustment = new JpxShareRights.Adjustment(code, LocalDate.parse(row.getString(0)),
+                    LocalDate.parse(row.getString(1)), decimal(row, 2), decimal(row, 3));
+            if (adjustment.oldShares() == null || adjustment.newShares() == null
+                    || !mergeShareAdjustment(adjustments, adjustment, code))
+                throw new JSONException("Conflicting or invalid cached JPX share adjustment");
         }
         return new JpxAnnualSummary.Annual(LocalDate.parse(object.getString("end")),
                 LocalDate.parse(object.getString("released")), new BigDecimal(object.getString("eps")),
