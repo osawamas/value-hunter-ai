@@ -42,6 +42,27 @@ final class EdinetCsvFacts {
         return "";
     }
 
+    /** Independent fiscal facts gate. Passing does not establish publication or share-rights eligibility. */
+    static String independentFactsHold(Facts facts, EdinetAnnualDirectory.Filing filing,
+                                       String expectedCode, LocalDate valuationDay) {
+        String structural = structuralHold(facts);
+        if (!structural.isEmpty()) return structural;
+        if (filing == null || valuationDay == null || filing.correction() || !filing.csv()
+                || !filing.code().equals(expectedCode)
+                || !filing.edinetCode().matches("E[0-9]{5}")
+                || !filing.documentId().matches("[A-Z0-9]{8}")
+                || !filing.submitted().toLocalDate().isBefore(valuationDay)
+                || filing.periodEnd().isAfter(filing.submitted().toLocalDate())
+                || filing.periodEnd().isBefore(valuationDay.minusMonths(16)))
+            return "unverified_filing";
+        long days = java.time.temporal.ChronoUnit.DAYS.between(filing.periodStart(),filing.periodEnd()) + 1;
+        if (days < 350 || days > 380) return "unmatched_period";
+        if (!"Japan GAAP".equals(facts.accountingStandard())) return "unverified_accounting_standard";
+        if (!"consolidated".equals(facts.reportingScope()) && !"standalone".equals(facts.reportingScope()))
+            return "unverified_reporting_scope";
+        return "";
+    }
+
     /** Cross-source corroboration only. Never infers a reporting basis from matching values.
      * The EDINET basis and issuer match must be independently established by the caller. */
     static String corroborationHold(Facts facts, EdinetAnnualDirectory.Filing filing,
