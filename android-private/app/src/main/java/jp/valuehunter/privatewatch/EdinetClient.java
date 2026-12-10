@@ -24,8 +24,15 @@ final class EdinetClient {
     }
 
     List<EdinetAnnualDirectory.Filing> filings(LocalDate day) throws IOException, JSONException {
+        return EdinetAnnualDirectory.parse(directory(day), day);
+    }
+
+    JSONObject directory(LocalDate day) throws IOException, JSONException {
         byte[] bytes = request("documents.json?date=" + day + "&type=2", MAX_LIST);
-        return EdinetAnnualDirectory.parse(new JSONObject(new String(bytes, StandardCharsets.UTF_8)), day);
+        var result = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+        // Validate before exposing the original rows to the durable directory cache.
+        EdinetAnnualDirectory.parse(result, day);
+        return result;
     }
 
     byte[] annualCsv(EdinetAnnualDirectory.Filing filing) throws IOException {
