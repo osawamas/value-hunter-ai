@@ -46,7 +46,7 @@ public final class EdinetCsvFactsTest {
                 filing());
         assertEquals(new BigDecimal("42.50"),data.eps());
         assertEquals(new BigDecimal("300"),data.bps());
-        assertEquals(BigDecimal.ZERO,data.cash());
+        assertNull(data.cash());
         assertNull(data.revenue());
     }
     @Test public void conflictingValuesAreNotSelected() throws Exception {
