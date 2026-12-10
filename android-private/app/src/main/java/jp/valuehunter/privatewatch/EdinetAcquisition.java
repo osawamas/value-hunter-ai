@@ -45,7 +45,9 @@ final class EdinetAcquisition {
         long directoryStarted = System.nanoTime();
         var progress = index.advance(first,last,DIRECTORY_BUDGET,client::directory,cancelled,
                 () -> directoryTimeExhausted(directoryStarted,System.nanoTime()));
-        if (!progress.complete() || cancelled.getAsBoolean())
+        if (cancelled.getAsBoolean())
+            return new Progress("paused",progress.present(),progress.required(),0,0,0);
+        if (!progress.complete())
             return new Progress("directory_pending",progress.present(),progress.required(),0,0,0);
         // Recent cached lists can change even if the trading date has not advanced.
         // Bound rechecks by the existing directory request and time budgets.
