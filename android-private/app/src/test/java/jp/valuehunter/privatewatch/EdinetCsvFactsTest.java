@@ -93,7 +93,7 @@ public final class EdinetCsvFactsTest {
 
     @Test public void corroborationRequiresMatchingBasisAndNumbers() {
         var facts = new EdinetCsvFacts.Facts(new BigDecimal("42.50"),new BigDecimal("300"),
-                null,null,null,null,new BigDecimal("100"),"consolidated");
+                null,null,null,null,new BigDecimal("100"),"consolidated","Japan GAAP");
         var day = LocalDate.of(2026,6,26);
         var annual = comparisonAnnual(new BigDecimal("42.500"),new BigDecimal("100.00"),
                 BASIS,java.util.List.of());
@@ -115,7 +115,7 @@ public final class EdinetCsvFactsTest {
 
     @Test public void corroborationHoldsAdjustedShareBasis() {
         var facts = new EdinetCsvFacts.Facts(new BigDecimal("42.50"),new BigDecimal("300"),
-                null,null,null,null,new BigDecimal("100"),"consolidated");
+                null,null,null,null,new BigDecimal("100"),"consolidated","Japan GAAP");
         var action = new JpxShareRights.Adjustment("1234",LocalDate.of(2026,6,1),
                 LocalDate.of(2026,6,3),BigDecimal.ONE,BigDecimal.TEN);
         var annual = comparisonAnnual(facts.eps(),facts.shares(),BASIS,java.util.List.of(action));
@@ -128,7 +128,7 @@ public final class EdinetCsvFactsTest {
         var annual = comparisonAnnual(new BigDecimal("42.50"),new BigDecimal("100"),BASIS,java.util.List.of());
         for (String scope : java.util.List.of("", "standalone")) {
             var facts = new EdinetCsvFacts.Facts(new BigDecimal("42.50"),new BigDecimal("300"),
-                    null,null,null,null,new BigDecimal("100"),scope);
+                    null,null,null,null,new BigDecimal("100"),scope,"Japan GAAP");
             assertEquals("unverified_reporting_scope",
                     EdinetCsvFacts.corroborationHold(facts,filing(),annual,BASIS,day));
         }
@@ -160,5 +160,16 @@ public final class EdinetCsvFactsTest {
                 standard("IFRS","FilingDateInstant")),filing()).accountingStandard());
         assertEquals("",EdinetCsvFacts.read(zip(NAME,HEADER+
                 standard("unknown","FilingDateInstant")),filing()).accountingStandard());
+    }
+
+    @Test public void unsupportedAccountingStandardsCannotCorroborate() {
+        var day = LocalDate.of(2026,6,26);
+        var annual = comparisonAnnual(new BigDecimal("42.50"),new BigDecimal("100"),BASIS,java.util.List.of());
+        for (String standard : java.util.List.of("", "IFRS", "US GAAP")) {
+            var facts = new EdinetCsvFacts.Facts(new BigDecimal("42.50"),new BigDecimal("300"),
+                    null,null,null,null,new BigDecimal("100"),"consolidated",standard);
+            assertEquals("unverified_accounting_standard",
+                    EdinetCsvFacts.corroborationHold(facts,filing(),annual,BASIS,day));
+        }
     }
 }
