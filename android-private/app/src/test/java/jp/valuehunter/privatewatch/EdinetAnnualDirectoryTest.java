@@ -52,6 +52,17 @@ public final class EdinetAnnualDirectoryTest {
                 DAY.plusDays(1)).isEmpty());
     }
 
+    @Test public void incompleteCorrectionAndWithdrawalBlockOriginalById() throws Exception {
+        var original = row("S100AAAA", "120", "E12345", "2026-06-25 09:00");
+        var correction = new JSONObject().put("docTypeCode","130")
+                .put("docID","S100AAAB").put("parentDocID","S100AAAA");
+        var withdrawal = new JSONObject().put("docID","S100AAAA").put("withdrawalStatus","1");
+        assertTrue(EdinetAnnualDirectory.select(EdinetAnnualDirectory.parse(response(original,correction),DAY),
+                DAY.plusDays(1)).isEmpty());
+        assertTrue(EdinetAnnualDirectory.select(EdinetAnnualDirectory.parse(response(original,withdrawal),DAY),
+                DAY.plusDays(1)).isEmpty());
+    }
+
     @Test public void incompleteListIsRejected() throws Exception {
         var data = response(row("S100AAAA", "120", "E12345", "2026-06-25 09:00"));
         data.getJSONObject("metadata").getJSONObject("resultset").put("count", 2);
