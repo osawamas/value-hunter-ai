@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 
 /** Document-keyed cache of extracted evidence. Never establishes current filing eligibility. */
 final class EdinetEvidenceCache {
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private static final int LIMIT = 8192;
     private static final long TOTAL_LIMIT = 64L * 1024 * 1024;
     private final File directory;
@@ -78,6 +78,7 @@ final class EdinetEvidenceCache {
         put(out, "assets", facts.assets()); put(out, "net_assets", facts.netAssets());
         put(out, "shares", facts.shares());
         out.put("reporting_scope", facts.reportingScope());
+        out.put("accounting_standard", facts.accountingStandard());
         return out;
     }
 
@@ -90,7 +91,14 @@ final class EdinetEvidenceCache {
                 || !f.periodEnd().toString().equals(in.optString("end"))
                 || !f.submitted().toString().equals(in.optString("submitted"))) return null;
         return new EdinetCsvFacts.Facts(number(in,"eps"),number(in,"bps"),number(in,"revenue"),
-                number(in,"cash"),number(in,"assets"),number(in,"net_assets"),number(in,"shares"),scope(in));
+                number(in,"cash"),number(in,"assets"),number(in,"net_assets"),number(in,"shares"),scope(in),standard(in));
+    }
+
+    private static String standard(JSONObject in) throws JSONException {
+        String value = in.getString("accounting_standard");
+        if (!java.util.Set.of("", "Japan GAAP", "IFRS", "US GAAP").contains(value))
+            throw new JSONException("Invalid EDINET accounting standard");
+        return value;
     }
 
     private static String scope(JSONObject in) throws JSONException {
