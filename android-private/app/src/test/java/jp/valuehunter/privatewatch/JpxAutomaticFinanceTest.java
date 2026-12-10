@@ -105,6 +105,29 @@ public class JpxAutomaticFinanceTest {
                 new JpxAutomaticFinance.Entry(DAY, annual, hold, null)));
     }
 
+    @Test public void oldShareDateParserHoldIsRetriedOnceDespiteRepairCooldown() {
+        var store = new HashMap<String,Object>();
+        var prefs = preferences(store);
+        var html = archive("決算短信〔日本基準〕(連結)", PATH)
+                .replace("自己株式の取得状況",
+                        "<a href=\"/disc/14200/140120261112000000.pdf\">株式分割に関するお知らせ</a>");
+        var network = sources(html, filing());
+        var quote = report(DAY,"890");
+        var first = JpxAutomaticFinance.refresh(prefs,quote,DAY,network,()->false,()->1L);
+        assertEquals(JpxAutomaticFinance.SHARE_BASIS_HOLD,first.entries().get(CODE).hold());
+        store.remove("share-date-review:"+CODE);
+        // HTTP retry limits must remain stronger than the local migration.
+        store.put("retry-after-"+CODE,10L);
+        assertEquals(0,JpxAutomaticFinance.refresh(prefs,quote,DAY,network,()->false,()->2L).fetched());
+        assertFalse(store.containsKey("share-date-review:"+CODE));
+        store.remove("retry-after-"+CODE);
+        var reviewed = JpxAutomaticFinance.refresh(prefs,quote,DAY,network,()->false,()->3L);
+        assertEquals(1,reviewed.fetched());
+        assertEquals(JpxAutomaticFinance.SHARE_BASIS_HOLD,reviewed.entries().get(CODE).hold());
+        assertEquals("1",store.get("share-date-review:"+CODE));
+        assertEquals(0,JpxAutomaticFinance.refresh(prefs,quote,DAY,network,()->false,()->4L).fetched());
+    }
+
     @Test public void newOfficialAdjustmentRetriesHeldIssuerOnceWithoutWaitingForBackoff() {
         var prefs = preferences(new HashMap<>());
         var html = archive("決算短信〔日本基準〕(連結)", PATH)
