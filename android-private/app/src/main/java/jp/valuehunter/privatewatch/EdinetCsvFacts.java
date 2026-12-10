@@ -15,7 +15,12 @@ final class EdinetCsvFacts {
     private static final List<String> HEADER = List.of("要素ID","項目名","コンテキストID","相対年度",
             "連結・個別","期間・時点","ユニットID","単位","値");
     record Facts(BigDecimal eps, BigDecimal bps, BigDecimal revenue, BigDecimal cash,
-                 BigDecimal assets, BigDecimal netAssets, BigDecimal shares) {}
+                 BigDecimal assets, BigDecimal netAssets, BigDecimal shares, String reportingScope) {
+        Facts(BigDecimal eps, BigDecimal bps, BigDecimal revenue, BigDecimal cash,
+              BigDecimal assets, BigDecimal netAssets, BigDecimal shares) {
+            this(eps,bps,revenue,cash,assets,netAssets,shares,"");
+        }
+    }
 
     /** Structural eligibility only; publication, accounting basis and share rights
      * must be independently established before these facts enter formal valuation. */
@@ -69,6 +74,7 @@ final class EdinetCsvFacts {
         if (filing == null || filing.correction() || !filing.csv()) throw new IOException("Ineligible filing");
         var values = new HashMap<String, BigDecimal>();
         var conflicts = new HashSet<String>();
+        var basis = new HashSet<String>();
         int count = 0, total = 0, matched = 0;
         try (var zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
@@ -84,7 +90,7 @@ final class EdinetCsvFacts {
                 if (total > MAX_EXPANDED) throw new IOException("EDINET archive exceeds limit");
                 if (target) {
                     if (++matched != 1) throw new IOException("Ambiguous annual CSV");
-                    parse(bytes, values, conflicts);
+                    parse(bytes, values, conflicts, basis);
                 }
                 zip.closeEntry();
             }
@@ -92,10 +98,12 @@ final class EdinetCsvFacts {
         if (matched != 1) throw new IOException("Annual CSV unavailable");
         for (String key : conflicts) values.remove(key);
         return new Facts(values.get("eps"), values.get("bps"), values.get("revenue"), values.get("cash"),
-                values.get("assets"), values.get("netAssets"), values.get("shares"));
+                values.get("assets"), values.get("netAssets"), values.get("shares"),
+                basis.size() == 1 && !conflicts.contains("eps") && !conflicts.contains("bps")
+                        && values.containsKey("eps") && values.containsKey("bps") ? basis.iterator().next() : "");
     }
 
-    private static void parse(byte[] bytes, Map<String, BigDecimal> values, Set<String> conflicts) throws IOException {
+    private static void parse(byte[] bytes, Map<String, BigDecimal> values, Set<String> conflicts, Set<String> basis) throws IOException {
         if ((bytes.length & 1) != 0) throw new IOException("Invalid UTF-16 data");
         String body;
         try {
@@ -140,6 +148,11 @@ final class EdinetCsvFacts {
                 else {
                     if (!raw.matches("-?[0-9]{1,24}(?:\\.[0-9]{1,10})?")) continue;
                     number = new BigDecimal(raw);
+                }
+                // Record explicit per-share row scope; do not infer the accounting standard from a tag.
+                if ("eps".equals(key) || "bps".equals(key)) {
+                    String scope = cells.get(4);
+                    basis.add("連結".equals(scope) ? "consolidated" : "個別".equals(scope) ? "standalone" : "");
                 }
                 var previous = values.putIfAbsent(key, number);
                 if (previous != null && previous.compareTo(number) != 0) conflicts.add(key);
