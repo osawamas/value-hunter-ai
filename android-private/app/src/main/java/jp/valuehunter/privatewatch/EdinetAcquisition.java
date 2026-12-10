@@ -22,15 +22,17 @@ final class EdinetAcquisition {
             return new Progress("paused",0,0,0,0,0);
         String key = EdinetCredentials.load(context);
         if (key.isEmpty()) return new Progress("not_configured",0,0,0,0,0);
+        BooleanSupplier cancelled = () -> stopped.getAsBoolean() || !MarketNetwork.allowed()
+                || !key.equals(EdinetCredentials.load(context));
         var client = new EdinetClient(key);
         var index = new EdinetDirectoryCache(context);
         var evidence = new EdinetEvidenceCache(context);
         LocalDate last = valuationDay.minusDays(1);
         LocalDate first = last.minusDays(LOOKBACK_DAYS - 1);
-        var progress = index.advance(first,last,DIRECTORY_BUDGET,client::directory,stopped);
-        if (!progress.complete() || stopped.getAsBoolean())
+        var progress = index.advance(first,last,DIRECTORY_BUDGET,client::directory,cancelled);
+        if (!progress.complete() || cancelled.getAsBoolean())
             return new Progress("directory_pending",progress.present(),progress.required(),0,0,0);
-        var selected = EdinetAnnualDirectory.select(index.filings(first,last,stopped),valuationDay);
+        var selected = EdinetAnnualDirectory.select(index.filings(first,last,cancelled),valuationDay);
         var queue = new ArrayList<EdinetAnnualDirectory.Filing>();
         for (var filing : selected.values()) {
             if (wanted.contains(filing.code()) && filing.csv()) queue.add(filing);
@@ -38,7 +40,7 @@ final class EdinetAcquisition {
         // Snapshot locally stored facts once; count them independently of network budget.
         var storedFacts = new java.util.HashMap<String, EdinetCsvFacts.Facts>();
         for (var filing : queue) {
-            if (stopped.getAsBoolean()) return new Progress("paused",progress.present(),progress.required(),queue.size(),0,0);
+            if (cancelled.getAsBoolean()) return new Progress("paused",progress.present(),progress.required(),queue.size(),0,0);
             var facts = evidence.load(filing);
             if (facts != null) storedFacts.put(filing.documentId(),facts);
         }
@@ -51,7 +53,7 @@ final class EdinetAcquisition {
                 .thenComparing(EdinetAnnualDirectory.Filing::code));
         cached = storedFacts.size();
         for (var filing : queue) {
-            if (stopped.getAsBoolean()) break;
+            if (cancelled.getAsBoolean()) break;
             var stored = storedFacts.get(filing.documentId());
             // A stored fact is not proof of current publication eligibility.
             // Rotate successful checks using the same bounded retry queue.
@@ -61,7 +63,7 @@ final class EdinetAcquisition {
                 var submissionDay = filing.submitted().toLocalDate();
                 var freshDirectory = client.directory(submissionDay);
                 // Persist changed publication flags even when the document is rejected.
-                if (stopped.getAsBoolean()) break;
+                if (cancelled.getAsBoolean()) break;
                 index.save(submissionDay, freshDirectory);
                 var fresh = EdinetAnnualDirectory.parse(freshDirectory, submissionDay);
                 var confirmed = EdinetAnnualDirectory.select(fresh,valuationDay).get(filing.code());
@@ -71,13 +73,13 @@ final class EdinetAcquisition {
                     retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                     continue;
                 }
-                if (stopped.getAsBoolean()) break;
+                if (cancelled.getAsBoolean()) break;
                 if (stored != null) {
                     retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                     continue;
                 }
                 var facts = EdinetCsvFacts.read(client.annualCsv(filing),filing);
-                if (stopped.getAsBoolean()) break;
+                if (cancelled.getAsBoolean()) break;
                 evidence.save(filing,facts);
                 retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                 downloaded++;
@@ -88,7 +90,7 @@ final class EdinetAcquisition {
                 if (stored != null) cached--;
                 retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
             } catch (IOException | JSONException invalid) {
-                if (stopped.getAsBoolean()) break;
+                if (cancelled.getAsBoolean()) break;
                 retry.edit().putLong(filing.documentId(),now + 3600000L).apply();
             }
         }
