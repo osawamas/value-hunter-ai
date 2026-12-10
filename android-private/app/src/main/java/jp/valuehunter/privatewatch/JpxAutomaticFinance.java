@@ -628,7 +628,8 @@ final class JpxAutomaticFinance {
         if (entry == null) return false;
         for (var update : updates.entrySet()) {
             if (update.getKey().isAfter(entry.checkedThrough()) && !update.getKey().isAfter(day)
-                    && (update.getValue().annual().contains(code) || update.getValue().rights().contains(code))) return true;
+                    && (update.getValue().annual().contains(code) || update.getValue().rights().contains(code)
+                        || (update.getValue().dilution() != null && update.getValue().dilution().contains(code)))) return true;
         }
         return false;
     }
