@@ -137,7 +137,8 @@ final class JpxAutomaticFinance {
         // Use completed archive days and reconcile later dates against the dated TDnet lists.
         LocalDate through = LocalDate.now(TOKYO).minusDays(2);
         var history = JpxHistoryReference.load(context);
-        return refresh(state, report, through, new Sources() {
+        var shareHoldReasons = new java.util.TreeMap<String,java.util.Set<String>>();
+        var result = refresh(state, report, through, new Sources() {
             private int originalBudget = 3;
 
             @Override public boolean verifyActivity(JpxDisclosureEvidence.Event event) {
@@ -156,6 +157,7 @@ final class JpxAutomaticFinance {
             }
 
             @Override public void shareBasisHold(String code, String reason) {
+                shareHoldReasons.computeIfAbsent(reason, ignored -> new java.util.HashSet<>()).add(code);
                 if (audit != null) audit.record(code, "share_basis", JpxIssuerArchive.archiveEndpoint(), reason);
             }
 
@@ -245,6 +247,13 @@ final class JpxAutomaticFinance {
             }
         }, stopped, System::currentTimeMillis, System::nanoTime, JpxIssuerArchive::publicPage,
                 comparison.previous() == null ? report.date() : comparison.previous().date());
+        if (!stopped.getAsBoolean() && !shareHoldReasons.isEmpty()) {
+            var counts = new java.util.TreeMap<String,Integer>();
+            shareHoldReasons.forEach((reason, codes) -> counts.put(reason, codes.size()));
+            DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
+                    "株式異動照合保留（今回の確認分・理由別重複あり） " + counts);
+        }
+        return result;
     }
 
     private static final String FEED_URL =
