@@ -21,6 +21,36 @@ public class JpxAutomaticFinanceTest {
     private static final LocalDate RELEASED = LocalDate.of(2026, 5, 11);
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
 
+    private static org.json.JSONObject savedShareBasis(String secondRatio) throws Exception {
+        return new org.json.JSONObject().put("checked",DAY.toString()).put("hold","")
+                .put("parser_version",5).put("source","https://www2.jpx.co.jp"+PATH)
+                .put("end",RELEASED.minusMonths(1).toString()).put("released",RELEASED.toString())
+                .put("eps","50").put("bps","500")
+                .put("basis",new org.json.JSONArray()
+                        .put(new org.json.JSONArray().put("2026-11-13").put("2026-11-16").put("1").put("2"))
+                        .put(new org.json.JSONArray().put("2026-11-13").put("2026-11-16").put("100").put(secondRatio)));
+    }
+
+    @Test public void legacyDuplicateShareBasisIsNormalizedDuringCacheRead() throws Exception {
+        var store = new HashMap<String,Object>();
+        store.put("annual-"+CODE,savedShareBasis("200").toString());
+        var batch = JpxAutomaticFinance.refresh(preferences(store),report(DAY,"890"),DAY,null,()->true);
+        var entry = batch.entries().get(CODE);
+        assertNotNull(entry);
+        assertEquals(1,entry.annual().adjustments().size());
+        assertEquals(0,new BigDecimal("890").multiply(new BigDecimal("2")).compareTo(
+                entry.annual().onShareBasis(DAY,new BigDecimal("890"),true)));
+        assertEquals(0,batch.fetched());
+    }
+
+    @Test public void legacyConflictingShareBasisIsNotUsedForValuation() throws Exception {
+        var store = new HashMap<String,Object>();
+        store.put("annual-"+CODE,savedShareBasis("300").toString());
+        var batch = JpxAutomaticFinance.refresh(preferences(store),report(DAY,"890"),DAY,null,()->true);
+        assertFalse(batch.entries().containsKey(CODE));
+        assertEquals(0,batch.fetched());
+    }
+
     @Test public void equivalentOfficialSplitRatiosDoNotCauseFalseHolds() {
         var effective = DAY.minusDays(2);
         var record = effective.plusDays(1);
