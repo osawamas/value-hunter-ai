@@ -41,7 +41,13 @@ final class EdinetEvidenceCache {
     }
 
     synchronized void invalidate(EdinetAnnualDirectory.Filing filing) {
-        file(filing).delete();
+        invalidateDocument(filing.documentId());
+    }
+
+    synchronized void invalidateDocument(String documentId) {
+        if (documentId == null || !documentId.matches("[A-Z0-9]{8}"))
+            throw new IllegalArgumentException("Invalid EDINET document identity");
+        new AtomicFile(new File(directory, documentId + ".json")).delete();
     }
 
     synchronized void save(EdinetAnnualDirectory.Filing filing, EdinetCsvFacts.Facts facts)
