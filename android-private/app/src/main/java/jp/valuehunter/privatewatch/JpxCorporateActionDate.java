@@ -24,11 +24,11 @@ final class JpxCorporateActionDate {
             "無償割当|増資|株式交換|株式移転|株式交付|第三者割当|公開買付|反対株主|中止|訂正|条件|撤回|取消|取止");
     private static final Pattern CONDITIONAL = Pattern.compile(
             "効力発生の条件|株主総会の承認を条件|効力発生日を変更|分割を中止|併合を中止");
-    private static final Pattern EFFECTIVE = Pattern.compile("効力発生日[:：]?(?:[（(]予定[）)])?[:：]?"
-            + "((?:20[0-9]{2}|令和(?:元|[0-9]{1,2}))年[0-9]{1,2}月[0-9]{1,2}日)");
-
-    private static final Pattern RECORD = Pattern.compile("基準日[:：]?"
-            + "((?:20[0-9]{2}|令和(?:元|[0-9]{1,2}))年[0-9]{1,2}月[0-9]{1,2}日)");
+    private static final String DOCUMENT_DATE =
+            "((?:20[0-9]{2}|(?:令和|平成)(?:元|[0-9]{1,2}))年[0-9]{1,2}月[0-9]{1,2}日)";
+    private static final String OPTIONAL_PLAN = "[:：]?(?:[（(]予定(?:日)?[）)])?[:：]?";
+    private static final Pattern EFFECTIVE = Pattern.compile("効力発生日" + OPTIONAL_PLAN + DOCUMENT_DATE);
+    private static final Pattern RECORD = Pattern.compile("基準日" + OPTIONAL_PLAN + DOCUMENT_DATE);
 
     private JpxCorporateActionDate() {}
 
