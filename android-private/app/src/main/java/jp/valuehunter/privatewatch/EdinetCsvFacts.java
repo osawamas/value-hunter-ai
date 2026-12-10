@@ -116,6 +116,40 @@ final class EdinetCsvFacts {
         return "";
     }
 
+    /** Combine a separately verified historical archive with complete recent daily lists.
+     * Never let an archive certificate suppress an adverse event in an overlapping daily list. */
+    static String independentCombinedDisclosureHold(EdinetAnnualDirectory.Filing filing, String code,
+            LocalDate day, Map<LocalDate, JpxDisclosureCalendar.Day> updates,
+            String verifiedCode, JpxIssuerArchive.Page page, JpxIssuerArchive.Review coverage) {
+        if (filing == null || day == null || updates == null || !filing.code().equals(code)
+                || !filing.submitted().toLocalDate().isBefore(day))
+            return "unverified_filing";
+        LocalDate start = filing.submitted().toLocalDate();
+        if (start.isBefore(day.minusMonths(16))) return "unverified_disclosure_window";
+        LocalDate archiveEnd = null;
+        if (coverage != null && coverage.through().isBefore(day)
+                && !coverage.through().isBefore(start) && coverage.covers(start,coverage.through())) {
+            String hold = independentArchiveHold(filing,code,coverage.through(),verifiedCode,page,coverage);
+            if (!hold.isEmpty()) return hold;
+            archiveEnd = coverage.through();
+        }
+        for (LocalDate date = start; !date.isAfter(day); date = date.plusDays(1)) {
+            var update = updates.get(date);
+            boolean complete = update != null && update.rights() != null
+                    && update.annual() != null && update.dilution() != null;
+            if (update != null) {
+                if ((update.rights() != null && update.rights().contains(code))
+                        || (update.dilution() != null && update.dilution().contains(code)))
+                    return "share_basis_review_required";
+                if (update.annual() != null && update.annual().contains(code))
+                    return "new_annual_review_required";
+            }
+            if (!complete && (archiveEnd == null || date.isAfter(archiveEnd)))
+                return "unverified_disclosure_window";
+        }
+        return "";
+    }
+
     /** Cross-source corroboration only. Never infers a reporting basis from matching values.
      * The EDINET basis and issuer match must be independently established by the caller. */
     static String corroborationHold(Facts facts, EdinetAnnualDirectory.Filing filing,
