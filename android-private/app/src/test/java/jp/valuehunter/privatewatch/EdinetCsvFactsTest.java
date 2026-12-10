@@ -82,4 +82,44 @@ public final class EdinetCsvFactsTest {
                 BigDecimal.ONE.negate(), BigDecimal.ZERO, null, null,
                 BigDecimal.TEN, BigDecimal.ONE.negate(), new BigDecimal("100.00"))));
     }
+
+    private static final String BASIS = "ConsolidatedMember/NetIncomePerShare";
+    private static JpxAnnualSummary.Annual comparisonAnnual(BigDecimal eps, BigDecimal shares,
+            String basis, java.util.List<JpxShareRights.Adjustment> adjustments) {
+        return new JpxAnnualSummary.Annual(filing().periodEnd(), LocalDate.of(2026,5,15),
+                eps, new BigDecimal("300.00"), "fixture", adjustments, basis,
+                new JpxAnnualSummary.OperatingFacts(null,null,null,null,shares,null,null,null));
+    }
+
+    @Test public void corroborationRequiresMatchingBasisAndNumbers() {
+        var facts = new EdinetCsvFacts.Facts(new BigDecimal("42.50"),new BigDecimal("300"),
+                null,null,null,null,new BigDecimal("100"));
+        var day = LocalDate.of(2026,6,26);
+        var annual = comparisonAnnual(new BigDecimal("42.500"),new BigDecimal("100.00"),
+                BASIS,java.util.List.of());
+        assertEquals("", EdinetCsvFacts.corroborationHold(facts,filing(),annual,BASIS,day));
+        assertEquals("unverified_reporting_basis",
+                EdinetCsvFacts.corroborationHold(facts,filing(),annual,"",day));
+        assertEquals("unverified_reporting_basis",
+                EdinetCsvFacts.corroborationHold(facts,filing(),annual,
+                        "NonConsolidatedMember/NetIncomePerShare",day));
+        assertEquals("per_share_mismatch", EdinetCsvFacts.corroborationHold(facts,filing(),
+                comparisonAnnual(BigDecimal.ONE,new BigDecimal("100"),BASIS,java.util.List.of()),BASIS,day));
+        assertEquals("issued_shares_mismatch", EdinetCsvFacts.corroborationHold(facts,filing(),
+                comparisonAnnual(new BigDecimal("42.50"),BigDecimal.ONE,BASIS,java.util.List.of()),BASIS,day));
+        assertEquals("unverified_filing",
+                EdinetCsvFacts.corroborationHold(facts,filing(),annual,BASIS,day.minusDays(1)));
+        assertEquals("unmatched_period",
+                EdinetCsvFacts.corroborationHold(facts,filing(),null,BASIS,day));
+    }
+
+    @Test public void corroborationHoldsAdjustedShareBasis() {
+        var facts = new EdinetCsvFacts.Facts(new BigDecimal("42.50"),new BigDecimal("300"),
+                null,null,null,null,new BigDecimal("100"));
+        var action = new JpxShareRights.Adjustment("1234",LocalDate.of(2026,6,1),
+                LocalDate.of(2026,6,3),BigDecimal.ONE,BigDecimal.TEN);
+        var annual = comparisonAnnual(facts.eps(),facts.shares(),BASIS,java.util.List.of(action));
+        assertEquals("share_basis_review_required",EdinetCsvFacts.corroborationHold(
+                facts,filing(),annual,BASIS,LocalDate.of(2026,6,26)));
+    }
 }
