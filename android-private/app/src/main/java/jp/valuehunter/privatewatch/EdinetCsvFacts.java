@@ -95,6 +95,27 @@ final class EdinetCsvFacts {
         return "";
     }
 
+    /** An archive can bridge a historical gap only when its issuer and coverage
+     * were separately verified. A parsed page alone is not a coverage certificate. */
+    static String independentArchiveHold(EdinetAnnualDirectory.Filing filing, String code,
+            LocalDate through, String verifiedCode, JpxIssuerArchive.Page page,
+            JpxIssuerArchive.Review coverage) {
+        if (filing == null || through == null || !filing.code().equals(code)
+                || !code.equals(verifiedCode)) return "unverified_filing";
+        LocalDate start = filing.submitted().toLocalDate();
+        if (through.isBefore(start) || page == null || coverage == null
+                || !coverage.covers(start,through)) return "unverified_disclosure_window";
+        for (var disclosure : page.disclosures()) {
+            if (disclosure.day().isBefore(start) || disclosure.day().isAfter(through)) continue;
+            if (JpxIssuerArchive.shareChange(disclosure.title())
+                    || JpxIssuerArchive.dilutiveEvent(disclosure.title()))
+                return "share_basis_review_required";
+            if (JpxIssuerArchive.annualTitle(disclosure.title()))
+                return "new_annual_review_required";
+        }
+        return "";
+    }
+
     /** Cross-source corroboration only. Never infers a reporting basis from matching values.
      * The EDINET basis and issuer match must be independently established by the caller. */
     static String corroborationHold(Facts facts, EdinetAnnualDirectory.Filing filing,
