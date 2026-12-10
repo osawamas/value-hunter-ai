@@ -116,6 +116,31 @@ final class JpxDisclosureCalendar {
         return seen == last - first + 1 ? new Page(total, first, last, new Day(rights, annual, dilution, names)) : null;
     }
 
+    /** Read a bounded snapshot without network requests or rewriting the shared cache. */
+    static Map<LocalDate, Day> cached(SharedPreferences state, LocalDate latest) {
+        var days = new HashMap<LocalDate, Day>();
+        try {
+            var saved = new JSONObject(state.getString(CACHE, "{}"));
+            var keys = saved.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                try {
+                    LocalDate date = LocalDate.parse(key);
+                    if (date.isBefore(latest.minusDays(RETAIN_DAYS)) || date.isAfter(latest)) continue;
+                    var entry = saved.getJSONObject(key);
+                    var dilution = entry.optJSONArray("dilution");
+                    days.put(date, new Day(codes(entry.getJSONArray("rights")), codes(entry.getJSONArray("annual")),
+                            dilution == null ? null : codes(dilution), readNames(entry.optJSONObject("names"))));
+                } catch (JSONException | DateTimeException invalid) {
+                    // Missing or malformed dates cannot establish complete disclosure coverage.
+                }
+            }
+        } catch (JSONException invalid) {
+            return Map.of();
+        }
+        return Map.copyOf(days);
+    }
+
     static Map<LocalDate, Day> refresh(SharedPreferences state, LocalDate latest, LocalDate earliest,
                                        BooleanSupplier stopped, PageLoader loader, LocalDate recheckFrom) {
         var days = new HashMap<LocalDate, Day>();
