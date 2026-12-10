@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
@@ -43,13 +42,16 @@ final class EdinetAcquisition {
         long now = System.currentTimeMillis();
         for (var filing : queue) {
             if (stopped.getAsBoolean()) break;
-            if (evidence.load(filing) != null) { cached++; continue; }
+            var stored = evidence.load(filing);
+            // A stored fact is not proof of current publication eligibility.
+            // Rotate successful checks using the same bounded retry queue.
             if (attempted >= DOCUMENT_BUDGET || retry.getLong(filing.documentId(),0) > now) continue;
             attempted++;
             try {
                 var submissionDay = filing.submitted().toLocalDate();
                 var freshDirectory = client.directory(submissionDay);
                 // Persist changed publication flags even when the document is rejected.
+                if (stopped.getAsBoolean()) break;
                 index.save(submissionDay, freshDirectory);
                 var fresh = EdinetAnnualDirectory.parse(freshDirectory, submissionDay);
                 var confirmed = EdinetAnnualDirectory.select(fresh,valuationDay).get(filing.code());
@@ -57,10 +59,16 @@ final class EdinetAcquisition {
                     retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                     continue;
                 }
+                if (stopped.getAsBoolean()) break;
+                if (stored != null) {
+                    cached++;
+                    retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
+                    continue;
+                }
                 var facts = EdinetCsvFacts.read(client.annualCsv(filing),filing);
                 if (stopped.getAsBoolean()) break;
                 evidence.save(filing,facts);
-                retry.edit().remove(filing.documentId()).apply();
+                retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                 downloaded++;
             } catch (EdinetClient.Status status) {
                 if (status.code != 404 && status.code != 410) throw status;
