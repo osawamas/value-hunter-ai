@@ -50,6 +50,20 @@ public final class EdinetBackgroundWorker extends Worker {
                 wanted = new HashSet<>(state.getStringSet("wanted", java.util.Set.of()));
             }
             var progress = EdinetAcquisition.advance(context,day,wanted,this::stopped);
+            if (stopped() || "paused".equals(progress.status())) return MarketNetwork.pausedWork(generation);
+            var holds = new java.util.TreeMap<String,Integer>();
+            int fiscalReady = 0;
+            for (var item : progress.confirmedEvidence().entrySet()) {
+                if (stopped()) return MarketNetwork.pausedWork(generation);
+                var evidence = item.getValue();
+                String hold = EdinetCsvFacts.independentFactsHold(evidence.facts(),evidence.filing(),item.getKey(),day);
+                if (hold.isEmpty()) fiscalReady++;
+                else holds.merge(hold,1,Integer::sum);
+            }
+            DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
+                    "EDINET独立判定準備（今回のみ・正式判定外） " + day
+                    + " · 公開再確認 " + progress.confirmedEvidence().size()
+                    + " · 財務適格 " + fiscalReady + " · 保留内訳 " + holds);
             DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
                     "EDINET補完（判定未接続） " + progress.status()
                     + " · 書類一覧 " + progress.days() + "/" + progress.requiredDays()
