@@ -157,6 +157,21 @@ final class EdinetAcquisition {
         }
         if (cancelled.getAsBoolean())
             return new Progress("paused",progress.present(),progress.required(),queue.size(),cached,downloaded);
+        // Re-select across the complete cached window after all same-pass list refreshes.
+        // A different submission day can reveal a superseding annual report or correction.
+        // This is still not a certificate that every cached day was refreshed today.
+        if (!confirmedEvidence.isEmpty()) {
+            var refreshedFilings = index.filings(first,last,cancelled);
+            if (cancelled.getAsBoolean())
+                return new Progress("paused",progress.present(),progress.required(),queue.size(),cached,downloaded);
+            var refreshedSelection = EdinetAnnualDirectory.select(refreshedFilings,valuationDay);
+            var refreshedBlocked = EdinetAnnualDirectory.blockedDocumentIds(refreshedFilings,valuationDay);
+            confirmedEvidence.entrySet().removeIf(item ->
+                    !item.getValue().filing().equals(refreshedSelection.get(item.getKey()))
+                    || refreshedBlocked.contains(item.getValue().filing().documentId()));
+        }
+        if (cancelled.getAsBoolean())
+            return new Progress("paused",progress.present(),progress.required(),queue.size(),cached,downloaded);
         return new Progress("evidence_only",progress.present(),progress.required(),queue.size(),cached,downloaded,
                 confirmedEvidence);
     }
