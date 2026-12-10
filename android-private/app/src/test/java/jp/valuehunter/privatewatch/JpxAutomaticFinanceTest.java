@@ -782,6 +782,21 @@ public class JpxAutomaticFinanceTest {
         assertEquals(List.of("1419", CODE), checks);
     }
 
+    @Test public void heldIssuerCanBypassMissingCooldownOnlyForNewEligibleDisclosure() {
+        var held = new JpxAutomaticFinance.Entry(DAY.minusDays(2), null, "財務不足");
+        var annual = new JpxDisclosureCalendar.Day(Set.of(), Set.of(CODE));
+        var split = new JpxDisclosureCalendar.Day(Set.of(CODE), Set.of());
+        var unrelated = new JpxDisclosureCalendar.Day(Set.of(), Set.of("9999"));
+        assertTrue(JpxAutomaticFinance.freshRepairDisclosure(held, CODE, DAY, Map.of(DAY.minusDays(1), annual)));
+        assertTrue(JpxAutomaticFinance.freshRepairDisclosure(held, CODE, DAY, Map.of(DAY, split)));
+        assertFalse(JpxAutomaticFinance.freshRepairDisclosure(held, CODE, DAY, Map.of(DAY.plusDays(1), annual)));
+        assertFalse(JpxAutomaticFinance.freshRepairDisclosure(held, CODE, DAY, Map.of(DAY.minusDays(2), annual)));
+        assertFalse(JpxAutomaticFinance.freshRepairDisclosure(held, CODE, DAY, Map.of(DAY, unrelated)));
+        var checked = new JpxAutomaticFinance.Entry(DAY, null, "財務不足");
+        assertFalse(JpxAutomaticFinance.freshRepairDisclosure(checked, CODE, DAY, Map.of(DAY, annual)));
+        assertFalse(JpxAutomaticFinance.freshRepairDisclosure(null, CODE, DAY, Map.of(DAY, annual)));
+    }
+
     @Test public void retriesPendingFinancialsOnTheSameDayAfterCooldown() {
         var prefs = preferences(new HashMap<>());
         var report = new JpxDailyCheck.Report(DAY, "https://www.jpx.co.jp/",
