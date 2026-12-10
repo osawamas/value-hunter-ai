@@ -46,4 +46,29 @@ public final class EdinetEvidenceCacheTest {
         saved.remove("cash");
         assertThrows(org.json.JSONException.class,()->EdinetEvidenceCache.decode(saved,f));
     }
+
+    @Test public void capacityIncludesExistingAndIncomingBytes() throws Exception {
+        var dir = java.nio.file.Files.createTempDirectory("edinet-capacity");
+        try {
+            java.nio.file.Files.write(dir.resolve("existing.json"), new byte[8]);
+            java.nio.file.Files.write(dir.resolve("existing.json.new"), new byte[2]);
+            EdinetDirectoryCache.requireSpace(dir.toFile(), 6, 16);
+            assertThrows(java.io.IOException.class,
+                    () -> EdinetDirectoryCache.requireSpace(dir.toFile(), 7, 16));
+            assertThrows(java.io.IOException.class,
+                    () -> EdinetDirectoryCache.requireSpace(dir.toFile(), -1, 16));
+            assertEquals(8L, java.nio.file.Files.size(dir.resolve("existing.json")));
+        } finally {
+            java.nio.file.Files.deleteIfExists(dir.resolve("existing.json.new"));
+            java.nio.file.Files.deleteIfExists(dir.resolve("existing.json"));
+            java.nio.file.Files.deleteIfExists(dir);
+        }
+    }
+
+    @Test public void capacityRejectsMissingDirectory() throws Exception {
+        var dir = java.nio.file.Files.createTempDirectory("edinet-missing");
+        java.nio.file.Files.delete(dir);
+        assertThrows(java.io.IOException.class,
+                () -> EdinetDirectoryCache.requireSpace(dir.toFile(), 1, 16));
+    }
 }
