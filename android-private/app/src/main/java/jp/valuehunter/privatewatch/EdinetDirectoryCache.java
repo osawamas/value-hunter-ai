@@ -1,0 +1,95 @@
+package jp.valuehunter.privatewatch;
+
+import android.content.Context;
+import android.util.AtomicFile;
+import org.json.JSONObject;
+import org.json.JSONException;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+
+/** Resumable daily directory acquisition. A historical cache is not proof of current publication status. */
+final class EdinetDirectoryCache {
+    private static final int LIMIT = 16 * 1024 * 1024;
+    private static final int MAX_DAYS = 500;
+    private final File directory;
+
+    interface Loader {
+        JSONObject load(LocalDate day) throws IOException, JSONException;
+    }
+
+    record Progress(int required, int present, int fetched, boolean complete) {}
+
+    EdinetDirectoryCache(Context context) {
+        this.directory = new File(context.getNoBackupFilesDir(), "edinet-directory-v1");
+    }
+
+    private AtomicFile file(LocalDate day) {
+        return new AtomicFile(new File(directory, day.toString() + ".json"));
+    }
+
+    JSONObject load(LocalDate day) {
+        try (var in = file(day).openRead()) {
+            var result = new JSONObject(new String(EdinetClient.boundedRead(in, LIMIT), StandardCharsets.UTF_8));
+            EdinetAnnualDirectory.parse(result, day);
+            return result;
+        } catch (IOException | JSONException | RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    void save(LocalDate day, JSONObject data) throws IOException, JSONException {
+        EdinetAnnualDirectory.parse(data, day);
+        byte[] bytes = data.toString().getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > LIMIT) throw new IOException("EDINET directory exceeds cache limit");
+        if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory())
+            throw new IOException("Cannot create EDINET directory cache");
+        var target = file(day);
+        var out = target.startWrite();
+        try {
+            out.write(bytes);
+            target.finishWrite(out);
+        } catch (IOException | RuntimeException failure) {
+            target.failWrite(out);
+            throw failure;
+        }
+    }
+
+    static List<LocalDate> days(LocalDate first, LocalDate last) {
+        long count = java.time.temporal.ChronoUnit.DAYS.between(first, last) + 1;
+        if (count <= 0 || count > MAX_DAYS) throw new IllegalArgumentException("Invalid EDINET directory interval");
+        var result = new ArrayList<LocalDate>();
+        for (var day = last; !day.isBefore(first); day = day.minusDays(1)) result.add(day);
+        return List.copyOf(result);
+    }
+
+    synchronized Progress advance(LocalDate first, LocalDate last, int budget, Loader loader,
+                                  BooleanSupplier stopped) throws IOException, JSONException {
+        if (budget < 0 || budget > 30) throw new IllegalArgumentException("Invalid EDINET request budget");
+        var days = days(first, last);
+        int present = 0, fetched = 0;
+        for (var day : days) {
+            if (stopped.getAsBoolean()) return new Progress(days.size(), present, fetched, false);
+            if (load(day) != null) {
+                present++;
+                continue;
+            }
+            if (fetched >= budget) continue;
+            var data = loader.load(day);
+            if (stopped.getAsBoolean()) return new Progress(days.size(), present, fetched, false);
+            save(day, data);
+            fetched++;
+            present++;
+        }
+        return new Progress(days.size(), present, fetched, present == days.size());
+    }
+
+    // Refresh a specific historical date before relying on its current status.
+    synchronized void revalidate(LocalDate day, Loader loader) throws IOException, JSONException {
+        save(day, loader.load(day));
+    }
+}
