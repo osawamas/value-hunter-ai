@@ -50,6 +50,26 @@ final class EdinetEvidenceCache {
         new AtomicFile(new File(directory, documentId + ".json")).delete();
     }
 
+    // Only prune after the entire active directory has been validated.
+    synchronized void pruneOutside(java.util.Set<String> activeIds,
+                                   java.util.function.BooleanSupplier stopped) {
+        if (activeIds.isEmpty()) return;
+        File[] entries = directory.listFiles();
+        if (entries == null) return;
+        for (File entry : entries) {
+            if (stopped.getAsBoolean()) return;
+            String id = expiredDocumentId(entry.getName(), activeIds);
+            if (entry.isFile() && id != null) invalidateDocument(id);
+        }
+    }
+
+    static String expiredDocumentId(String name, java.util.Set<String> activeIds) {
+        if (activeIds.isEmpty() || !name.matches("[A-Z0-9]{8}\\.json(?:\\.bak|\\.new)?"))
+            return null;
+        String id = name.substring(0,8);
+        return activeIds.contains(id) ? null : id;
+    }
+
     synchronized void save(EdinetAnnualDirectory.Filing filing, EdinetCsvFacts.Facts facts)
             throws IOException, JSONException {
         if (!eligible(filing) || facts == null) throw new IllegalArgumentException("Ineligible EDINET evidence");
