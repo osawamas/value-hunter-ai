@@ -112,19 +112,28 @@ final class UsDeviceFinancials {
         }
         var refresh = new JSONArray();
         var reused = new JSONArray();
+        var reusedHolds = new JSONObject();
+        var previousHolds = previous == null ? null : previous.optJSONObject("fetch_holds");
         for (int index = 0; index < targets.length(); index++) {
             var target = targets.getJSONObject(index);
             var cached = matching.get(target.getString("symbol"));
             if (cached != null && cached.getInt("cik") == target.getInt("cik")
                     && cached.getString("exchange").equals(target.getString("exchange"))) {
                 reused.put(cached);
+                if (cached.optBoolean("partial_value") || cached.optBoolean("market_only")) {
+                    String symbol = target.getString("symbol");
+                    String reason = previousHolds == null ? "" : previousHolds.optString(symbol, "");
+                    if (reason.isEmpty()) reason = cached.optString("strict_hold", "");
+                    reusedHolds.put(symbol, reason.isEmpty() ? "unknown" : reason);
+                }
             } else {
                 refresh.put(target);
             }
         }
         return new JSONObject().put("hash", hash).put("day", day.toString())
                 .put("meter_evidence_version", METER_EVIDENCE_VERSION).put("full_refresh_day", fullRefresh.toString()).put("cursor", 0)
-                .put("reused", reused.length()).put("results", reused).put("targets", refresh);
+                .put("reused", reused.length()).put("results", reused).put("targets", refresh)
+                .put("fetch_holds", reusedHolds);
     }
 
     static LocalDate reuseFrom(JSONObject previous, LocalDate day) {
