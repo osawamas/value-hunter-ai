@@ -14,7 +14,18 @@ final class EdinetAcquisition {
     private static final int LOOKBACK_DAYS = 490;
     private static final int DIRECTORY_BUDGET = 8;
     private static final int DOCUMENT_BUDGET = 2;
-    record Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded) {}
+    record Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded,
+                    java.util.Map<String, ConfirmedEvidence> confirmedEvidence) {
+        Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded) {
+            this(status,days,requiredDays,eligible,cached,downloaded,java.util.Map.of());
+        }
+        Progress {
+            confirmedEvidence = java.util.Map.copyOf(confirmedEvidence);
+        }
+    }
+
+    // A same-pass publication check, not a certificate of full historical index freshness.
+    record ConfirmedEvidence(EdinetAnnualDirectory.Filing filing, EdinetCsvFacts.Facts facts) {}
 
     static synchronized Progress advance(Context context, LocalDate valuationDay, Set<String> wanted,
                                          BooleanSupplier stopped) throws IOException, JSONException {
@@ -85,6 +96,7 @@ final class EdinetAcquisition {
         queue.sort(Comparator.comparingLong((EdinetAnnualDirectory.Filing f) -> retry.getLong(f.documentId(),0))
                 .thenComparing(EdinetAnnualDirectory.Filing::code));
         cached = storedFacts.size();
+        var confirmedEvidence = new java.util.HashMap<String, ConfirmedEvidence>();
         for (var filing : queue) {
             if (cancelled.getAsBoolean()) break;
             if (blockedIds.contains(filing.documentId())) continue;
@@ -104,6 +116,7 @@ final class EdinetAcquisition {
                 for (String id : EdinetAnnualDirectory.blockedDocumentIds(fresh, valuationDay)) {
                     if (blockedIds.add(id)) {
                         evidence.invalidateDocument(id);
+                        confirmedEvidence.values().removeIf(item -> item.filing().documentId().equals(id));
                         if (storedFacts.remove(id) != null) cached--;
                     }
                 }
@@ -120,6 +133,7 @@ final class EdinetAcquisition {
                 }
                 if (cancelled.getAsBoolean()) break;
                 if (stored != null) {
+                    confirmedEvidence.put(filing.code(),new ConfirmedEvidence(confirmed,stored));
                     retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                     continue;
                 }
@@ -129,6 +143,7 @@ final class EdinetAcquisition {
                 retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                 downloaded++;
                 storedFacts.put(filing.documentId(),facts);
+                confirmedEvidence.put(filing.code(),new ConfirmedEvidence(confirmed,facts));
                 cached++;
             } catch (EdinetClient.Status status) {
                 if (status.code != 404 && status.code != 410) throw status;
@@ -140,7 +155,10 @@ final class EdinetAcquisition {
                 retry.edit().putLong(filing.documentId(),now + 3600000L).apply();
             }
         }
-        return new Progress("evidence_only",progress.present(),progress.required(),queue.size(),cached,downloaded);
+        if (cancelled.getAsBoolean())
+            return new Progress("paused",progress.present(),progress.required(),queue.size(),cached,downloaded);
+        return new Progress("evidence_only",progress.present(),progress.required(),queue.size(),cached,downloaded,
+                confirmedEvidence);
     }
 
     private EdinetAcquisition() {}
