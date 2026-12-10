@@ -267,7 +267,12 @@ final class DiagnosticLog {
             var allowed = java.util.Set.of("missing_close", "corporate_action_unverified",
                     "insufficient_verified_financials", "outside_finance_acquisition_budget",
                     "split_hold", "non_positive_financials", "insufficient_valuation_evidence",
-                    "financial_or_identity_unavailable");
+                    "financial_or_identity_unavailable", "parent_equity_missing",
+                    "parent_equity_ambiguous", "parent_equity_stale", "shares_for_filing_missing",
+                    "shares_for_filing_ambiguous", "preferred_equity_present",
+                    "annual_profit_unconfirmed", "previous_annual_profit_unconfirmed",
+                    "current_ytd_profit_unconfirmed", "prior_ytd_profit_unconfirmed",
+                    "invalid_sec_payload", "unknown");
             while (keys.hasNext()) {
                 String key = keys.next();
                 int count = reasons.optInt(key, -1);
