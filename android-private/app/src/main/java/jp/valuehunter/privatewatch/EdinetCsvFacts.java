@@ -2,6 +2,7 @@ package jp.valuehunter.privatewatch;
 
 import java.io.*;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.zip.ZipInputStream;
@@ -30,6 +31,37 @@ final class EdinetCsvFacts {
                 && facts.netAssets().compareTo(facts.assets()) > 0)
             return "inconsistent_net_assets";
         return "";
+    }
+
+    /** Cross-source corroboration only. Never infers a reporting basis from matching values.
+     * The EDINET basis and issuer match must be independently established by the caller. */
+    static String corroborationHold(Facts facts, EdinetAnnualDirectory.Filing filing,
+                                    JpxAnnualSummary.Annual annual, String verifiedBasis,
+                                    LocalDate valuationDay) {
+        String structural = structuralHold(facts);
+        if (!structural.isEmpty()) return structural;
+        if (filing == null || filing.correction() || !filing.csv() || valuationDay == null
+                || !filing.submitted().toLocalDate().isBefore(valuationDay))
+            return "unverified_filing";
+        if (annual == null || !annual.usable(valuationDay)
+                || !filing.periodEnd().equals(annual.end())) return "unmatched_period";
+        if (verifiedBasis == null || verifiedBasis.isEmpty()
+                || !verifiedBasis.equals(annual.reportingBasis())
+                || !verifiedBasis.equals("ConsolidatedMember/NetIncomePerShare")
+                && !verifiedBasis.equals("NonConsolidatedMember/NetIncomePerShare"))
+            return "unverified_reporting_basis";
+        // Do not equate raw numbers across an adjusted share basis.
+        if (annual.adjustments() == null || !annual.adjustments().isEmpty())
+            return "share_basis_review_required";
+        if (!sameNumber(facts.eps(), annual.eps()) || !sameNumber(facts.bps(), annual.bps()))
+            return "per_share_mismatch";
+        if (annual.operating() == null || !sameNumber(facts.shares(), annual.operating().issuedShares()))
+            return "issued_shares_mismatch";
+        return "";
+    }
+
+    private static boolean sameNumber(BigDecimal a, BigDecimal b) {
+        return a != null && b != null && a.compareTo(b) == 0;
     }
 
     static Facts read(byte[] archive, EdinetAnnualDirectory.Filing filing) throws IOException {
