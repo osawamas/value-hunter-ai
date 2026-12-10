@@ -68,4 +68,23 @@ public final class EdinetAnnualDirectoryTest {
         data.getJSONObject("metadata").getJSONObject("resultset").put("count", 2);
         assertThrows(org.json.JSONException.class, () -> EdinetAnnualDirectory.parse(data, DAY));
     }
+
+    @Test public void sharedBlockersAreDeduplicatedAndRespectValuationDate() throws Exception {
+        var original = row("S100AAAA","120","E12345","2026-06-25 09:00");
+        var correction = row("S100AAAB","130","E12345","2026-06-25 10:00")
+                .put("parentDocID","S100AAAA");
+        var withdrawal = new JSONObject().put("docID","S100AAAA").put("withdrawalStatus","1");
+        var list = EdinetAnnualDirectory.parse(response(original,correction,withdrawal),DAY);
+        assertTrue(EdinetAnnualDirectory.blockedDocumentIds(list,DAY).isEmpty());
+        assertEquals(java.util.Set.of("S100AAAA"),
+                EdinetAnnualDirectory.blockedDocumentIds(list,DAY.plusDays(1)));
+        assertTrue(EdinetAnnualDirectory.select(list,DAY.plusDays(1)).isEmpty());
+    }
+
+    @Test public void malformedParentDoesNotBecomeCacheDeletionTarget() throws Exception {
+        var correction = new JSONObject().put("docTypeCode","130")
+                .put("parentDocID","../bad");
+        var list = EdinetAnnualDirectory.parse(response(correction),DAY);
+        assertTrue(EdinetAnnualDirectory.blockedDocumentIds(list,DAY.plusDays(1)).isEmpty());
+    }
 }
