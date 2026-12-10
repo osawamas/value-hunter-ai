@@ -1,0 +1,73 @@
+package jp.valuehunter.privatewatch;
+
+import android.content.Context;
+import org.json.JSONException;
+import java.io.IOException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+
+/** Optional evidence acquisition, deliberately not a source of formal valuation yet. */
+final class EdinetAcquisition {
+    private static final int LOOKBACK_DAYS = 490;
+    private static final int DIRECTORY_BUDGET = 8;
+    private static final int DOCUMENT_BUDGET = 2;
+    record Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded) {}
+
+    static synchronized Progress advance(Context context, LocalDate valuationDay, Set<String> wanted,
+                                         BooleanSupplier stopped) throws IOException, JSONException {
+        if (stopped.getAsBoolean() || !MarketNetwork.allowed() || wanted.isEmpty())
+            return new Progress("paused",0,0,0,0,0);
+        String key = EdinetCredentials.load(context);
+        if (key.isEmpty()) return new Progress("not_configured",0,0,0,0,0);
+        var client = new EdinetClient(key);
+        var index = new EdinetDirectoryCache(context);
+        var evidence = new EdinetEvidenceCache(context);
+        LocalDate last = valuationDay.minusDays(1);
+        LocalDate first = last.minusDays(LOOKBACK_DAYS - 1);
+        var progress = index.advance(first,last,DIRECTORY_BUDGET,client::directory,stopped);
+        if (!progress.complete() || stopped.getAsBoolean())
+            return new Progress("directory_pending",progress.present(),progress.required(),0,0,0);
+        var selected = EdinetAnnualDirectory.select(index.filings(first,last,stopped),valuationDay);
+        var queue = new ArrayList<EdinetAnnualDirectory.Filing>();
+        for (var filing : selected.values()) {
+            if (wanted.contains(filing.code()) && filing.csv()) queue.add(filing);
+        }
+        queue.sort(Comparator.comparing(EdinetAnnualDirectory.Filing::code));
+        int cached = 0, downloaded = 0, attempted = 0;
+        // Avoid one malformed or oversized document permanently starving the queue.
+        var retry = context.getSharedPreferences("edinet-retry-v1",Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        for (var filing : queue) {
+            if (stopped.getAsBoolean()) break;
+            if (evidence.load(filing) != null) { cached++; continue; }
+            if (attempted >= DOCUMENT_BUDGET || retry.getLong(filing.documentId(),0) > now) continue;
+            attempted++;
+            try {
+                var fresh = client.filings(filing.submitted().toLocalDate());
+                var confirmed = EdinetAnnualDirectory.select(fresh,valuationDay).get(filing.code());
+                if (!filing.equals(confirmed)) {
+                    retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
+                    continue;
+                }
+                var facts = EdinetCsvFacts.read(client.annualCsv(filing),filing);
+                if (stopped.getAsBoolean()) break;
+                evidence.save(filing,facts);
+                retry.edit().remove(filing.documentId()).apply();
+                downloaded++;
+            } catch (EdinetClient.Status status) {
+                if (status.code != 404 && status.code != 410) throw status;
+                retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
+            } catch (IOException | JSONException invalid) {
+                if (stopped.getAsBoolean()) break;
+                retry.edit().putLong(filing.documentId(),now + 3600000L).apply();
+            }
+        }
+        return new Progress("evidence_only",progress.present(),progress.required(),queue.size(),cached,downloaded);
+    }
+
+    private EdinetAcquisition() {}
+}
