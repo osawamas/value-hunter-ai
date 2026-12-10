@@ -70,6 +70,11 @@ public final class EdinetBackgroundWorker extends Worker {
             if ("paused".equals(progress.status())) return MarketNetwork.pausedWork(generation);
             var holds = new java.util.TreeMap<String,Integer>();
             int fiscalReady = 0;
+            int staged = 0;
+            var reviewHolds = new java.util.TreeMap<String,Integer>();
+            var rights = JpxShareRights.cached(context);
+            var updates = JpxDisclosureCalendar.cached(
+                    context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE), day);
             for (var item : progress.confirmedEvidence().entrySet()) {
                 if (stopped()) return MarketNetwork.pausedWork(generation);
                 if (superseded.getAsBoolean()) return Result.retry();
@@ -77,6 +82,9 @@ public final class EdinetBackgroundWorker extends Worker {
                 String hold = EdinetCsvFacts.independentFactsHold(evidence.facts(),evidence.filing(),item.getKey(),day);
                 if (hold.isEmpty()) fiscalReady++;
                 else holds.merge(hold,1,Integer::sum);
+                var review = EdinetValuationBridge.review(evidence, item.getKey(), day, rights, updates);
+                if (review.candidate() != null) staged++;
+                reviewHolds.merge(review.hold(),1,Integer::sum);
             }
             synchronized (EdinetBackgroundWorker.class) {
                 if (stopped()) return MarketNetwork.pausedWork(generation);
@@ -85,6 +93,9 @@ public final class EdinetBackgroundWorker extends Worker {
                         "EDINET独立判定準備（今回のみ・正式判定外） " + day
                         + " · 公開再確認 " + progress.confirmedEvidence().size()
                         + " · 財務適格 " + fiscalReady + " · 保留内訳 " + holds);
+                DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
+                        "EDINET接続準備（正式判定外・保存済み開示のみ） " + day
+                        + " · 変換候補 " + staged + " · 照合保留内訳 " + reviewHolds);
                 DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
                         "EDINET補完（判定未接続） " + progress.status()
                         + " · 書類一覧 " + progress.days() + "/" + progress.requiredDays()
