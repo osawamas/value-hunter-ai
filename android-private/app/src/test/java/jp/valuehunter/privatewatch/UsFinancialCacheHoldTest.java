@@ -46,6 +46,25 @@ public final class UsFinancialCacheHoldTest {
         assertFalse(holds.has("EEE"));
     }
 
+    @Test public void scopedReasonsPreserveSpecificPartialFinancialBarriers() throws Exception {
+        var price = java.math.BigDecimal.TEN;
+        var partial = new JSONObject().put("partial_value", true)
+                .put("strict_hold", "parent_equity_missing");
+        var holds = new JSONObject().put("AAA", "shares_for_filing_missing");
+        assertEquals("shares_for_filing_missing",
+                UsDeviceFinancials.scopedHoldReason("AAA", price, partial, Set.of(), holds));
+        assertEquals("parent_equity_missing",
+                UsDeviceFinancials.scopedHoldReason("AAA", price, partial, Set.of(), null));
+        assertEquals("split_hold",
+                UsDeviceFinancials.scopedHoldReason("AAA", price, partial, Set.of("AAA"), holds));
+        assertEquals("missing_close",
+                UsDeviceFinancials.scopedHoldReason("AAA", null, partial, Set.of("AAA"), holds));
+        assertEquals("financial_or_identity_unavailable",
+                UsDeviceFinancials.scopedHoldReason("AAA", price, null, Set.of(), null));
+        assertEquals("insufficient_valuation_evidence",
+                UsDeviceFinancials.scopedHoldReason("AAA", price, new JSONObject(), Set.of(), holds));
+    }
+
     @Test public void freshScanStartsWithEmptyHoldReasons() throws Exception {
         var next = UsDeviceFinancials.startScan("hash", LocalDate.of(2026, 12, 9),
                 new JSONArray().put(target("AAA", 1)), null, null);
