@@ -387,7 +387,8 @@ final class JpxAutomaticFinance {
             if (entry == null) continue;
             entries.put(code, entry);
             LocalDate tomorrow = entry.checkedThrough().plusDays(1);
-            if (entry.annual() != null && entry.hold().isEmpty() && tomorrow.isBefore(earliest)) earliest = tomorrow;
+            // Held issuers also need fresh official disclosures to trigger targeted recovery.
+            if (tomorrow.isBefore(earliest)) earliest = tomorrow;
             if (sources != null && entry.annual() != null && entry.annual().operating() != null
                     && SHARE_BASIS_HOLD.equals(entry.hold())) {
                 LocalDate checkpoint = sources.historyCheckpoint(code);
@@ -417,7 +418,8 @@ final class JpxAutomaticFinance {
         var ordered = eligible.stream()
                 .filter(code -> state.getLong(RETRY_PREFIX + code, 0L) <= now)
                 .filter(code -> state.getLong(MISSING_RETRY_PREFIX + code, 0L) <= now
-                        || needsPriorityReview(entries.get(code), code, sources) || newShareReviews.containsKey(code))
+                        || needsPriorityReview(entries.get(code), code, sources) || newShareReviews.containsKey(code)
+                        || freshRepairDisclosure(entries.get(code), code, through, updates))
                 .filter(code -> due(entries.get(code), code, through, report.date(), updates)
                         || needsPriorityReview(entries.get(code), code, sources) || newShareReviews.containsKey(code)
                         || state.getLong(RETRY_PREFIX + code, Long.MAX_VALUE) <= now
@@ -605,6 +607,16 @@ final class JpxAutomaticFinance {
                     && (update.getValue().annual().contains(code) || update.getValue().rights().contains(code))) return true;
         }
         return false;
+    }
+
+    // Bypass only the missing-financial cooldown, never HTTP or archive throttling.
+    // Restrict the trigger to the acquisition cutoff so the same announcement cannot
+    // repeatedly requeue a held issuer before its filing is eligible for valuation.
+    static boolean freshRepairDisclosure(Entry entry, String code, LocalDate through,
+                                         Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
+        return entry != null && (entry.annual() == null || !entry.hold().isEmpty())
+                && entry.checkedThrough().isBefore(through)
+                && urgent(entry, code, through, updates);
     }
 
     private static boolean due(Entry entry, String code, LocalDate through, LocalDate day,
