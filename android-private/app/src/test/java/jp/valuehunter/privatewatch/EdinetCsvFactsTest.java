@@ -142,4 +142,23 @@ public final class EdinetCsvFactsTest {
         assertEquals("consolidated",EdinetCsvFacts.read(zip(NAME,HEADER+a+b),filing()).reportingScope());
         assertEquals("",EdinetCsvFacts.read(zip(NAME,HEADER+a+b.replace("連結","個別")),filing()).reportingScope());
     }
+
+    private static String standard(String value, String context) {
+        return line("jpdei_cor:AccountingStandardsDEI","会計基準",context,"その他","その他","時点","","",value);
+    }
+
+    @Test public void accountingStandardRequiresExplicitConsistentFilingMetadata() throws Exception {
+        for (String value : java.util.List.of("Japan GAAP","IFRS","US GAAP")) {
+            assertEquals(value,EdinetCsvFacts.read(zip(NAME,HEADER+
+                    standard(value,"FilingDateInstant")),filing()).accountingStandard());
+        }
+        assertEquals("",EdinetCsvFacts.read(zip(NAME,HEADER),filing()).accountingStandard());
+        assertEquals("",EdinetCsvFacts.read(zip(NAME,HEADER+
+                standard("Japan GAAP","CurrentYearInstant")),filing()).accountingStandard());
+        assertEquals("",EdinetCsvFacts.read(zip(NAME,HEADER+
+                standard("Japan GAAP","FilingDateInstant")+
+                standard("IFRS","FilingDateInstant")),filing()).accountingStandard());
+        assertEquals("",EdinetCsvFacts.read(zip(NAME,HEADER+
+                standard("unknown","FilingDateInstant")),filing()).accountingStandard());
+    }
 }
