@@ -138,7 +138,8 @@ final class EdinetAcquisition {
             var stored = storedFacts.get(filing.documentId());
             // A stored fact is not proof of current publication eligibility.
             // Rotate successful checks using the same bounded retry queue.
-            if (attempted >= DOCUMENT_BUDGET || retry.getLong(filing.documentId(),0) > now) continue;
+            if (attempted >= DOCUMENT_BUDGET) break;
+            if (retry.getLong(filing.documentId(),0) > now) continue;
             attempted++;
             try {
                 var submissionDay = filing.submitted().toLocalDate();
@@ -185,6 +186,7 @@ final class EdinetAcquisition {
                 confirmedEvidence.put(filing.code(),new ConfirmedEvidence(confirmed,facts));
                 cached++;
             } catch (EdinetClient.Status status) {
+                if (cancelled.getAsBoolean()) break;
                 if (status.code != 404 && status.code != 410) throw status;
                 evidence.invalidate(filing);
                 if (storedFacts.remove(filing.documentId()) != null) cached--;
