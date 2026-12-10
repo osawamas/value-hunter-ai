@@ -59,6 +59,24 @@ final class EdinetDirectoryCache {
         }
     }
 
+    // Delete only recognized daily cache files strictly older than the active window.
+    // AtomicFile.delete also clears its recovery files.
+    synchronized void pruneBefore(LocalDate first, BooleanSupplier stopped) {
+        File[] files = directory.listFiles();
+        if (files == null) return;
+        for (File entry : files) {
+            if (stopped.getAsBoolean()) return;
+            String name = entry.getName();
+            if (!name.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}\\.json(?:\\.bak|\\.new)?")) continue;
+            try {
+                LocalDate day = LocalDate.parse(name.substring(0,10));
+                if (day.isBefore(first)) file(day).delete();
+            } catch (java.time.format.DateTimeParseException invalid) {
+                // Unrecognized files are never removed.
+            }
+        }
+    }
+
     static List<LocalDate> days(LocalDate first, LocalDate last) {
         long count = java.time.temporal.ChronoUnit.DAYS.between(first, last) + 1;
         if (count <= 0 || count > MAX_DAYS) throw new IllegalArgumentException("Invalid EDINET directory interval");
@@ -71,10 +89,14 @@ final class EdinetDirectoryCache {
                                   BooleanSupplier stopped) throws IOException, JSONException {
         if (budget < 0 || budget > 30) throw new IllegalArgumentException("Invalid EDINET request budget");
         var days = days(first, last);
+        pruneBefore(first, stopped);
         int present = 0, fetched = 0;
         for (var day : days) {
             if (stopped.getAsBoolean()) return new Progress(days.size(), present, fetched, false);
-            if (load(day) != null) {
+            // Full validation is deferred to filings(), before any selection.
+            // Include AtomicFile recovery state; a corrupt file is repaired there.
+            File base = file(day).getBaseFile();
+            if (base.isFile() || new File(base.getPath() + ".bak").isFile()) {
                 present++;
                 continue;
             }
@@ -96,7 +118,10 @@ final class EdinetDirectoryCache {
         for (var day : days(first, last)) {
             if (stopped.getAsBoolean()) throw new IOException("EDINET index interrupted");
             var data = load(day);
-            if (data == null) throw new IOException("EDINET index incomplete");
+            if (data == null) {
+                file(day).delete(); // force reacquisition on the next bounded pass
+                throw new IOException("EDINET index incomplete");
+            }
             found.addAll(EdinetAnnualDirectory.parse(data, day));
             if (found.size() > 50000) throw new IOException("EDINET annual index exceeds limit");
         }
