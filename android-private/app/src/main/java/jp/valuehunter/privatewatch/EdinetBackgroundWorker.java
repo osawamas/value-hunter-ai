@@ -49,6 +49,7 @@ public final class EdinetBackgroundWorker extends Worker {
         var context = getApplicationContext();
         if (stopped()) return MarketNetwork.pausedWork(generation);
         var state = context.getSharedPreferences("edinet-work-scope-v1", Context.MODE_PRIVATE);
+        java.util.function.BooleanSupplier superseded = () -> false;
         try {
             LocalDate day;
             HashSet<String> wanted;
@@ -56,15 +57,16 @@ public final class EdinetBackgroundWorker extends Worker {
                 day = LocalDate.parse(state.getString("day", ""));
                 wanted = new HashSet<>(state.getStringSet("wanted", java.util.Set.of()));
             }
-            java.util.function.BooleanSupplier superseded = () -> {
+            superseded = () -> {
                 synchronized (EdinetBackgroundWorker.class) {
                     return !day.toString().equals(state.getString("day", ""))
                             || !wanted.equals(state.getStringSet("wanted", java.util.Set.of()));
                 }
             };
             if (wanted.isEmpty()) return Result.success();
+            var scopeChanged = superseded;
             var progress = EdinetAcquisition.advance(context,day,wanted,
-                    () -> stopped() || superseded.getAsBoolean());
+                    () -> stopped() || scopeChanged.getAsBoolean());
             if (stopped()) return MarketNetwork.pausedWork(generation);
             if (superseded.getAsBoolean()) return Result.retry();
             if ("paused".equals(progress.status())) return MarketNetwork.pausedWork(generation);
@@ -103,11 +105,19 @@ public final class EdinetBackgroundWorker extends Worker {
                 return stopped() ? MarketNetwork.pausedWork(generation) : Result.success();
             }
         } catch (EdinetClient.Status status) {
-            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "EDINET HTTP " + status.code);
-            return status.code == 429 || status.code >= 500 ? Result.retry() : Result.success();
+            synchronized (EdinetBackgroundWorker.class) {
+                if (stopped()) return MarketNetwork.pausedWork(generation);
+                if (superseded.getAsBoolean()) return Result.retry();
+                DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "EDINET HTTP " + status.code);
+                return status.code == 429 || status.code >= 500 ? Result.retry() : Result.success();
+            }
         } catch (java.io.IOException | org.json.JSONException | RuntimeException failure) {
-            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "EDINET補完取得を保留");
-            return stopped() ? MarketNetwork.pausedWork(generation) : Result.success();
+            synchronized (EdinetBackgroundWorker.class) {
+                if (stopped()) return MarketNetwork.pausedWork(generation);
+                if (superseded.getAsBoolean()) return Result.retry();
+                DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "EDINET補完取得を保留");
+                return Result.success();
+            }
         }
     }
 }
