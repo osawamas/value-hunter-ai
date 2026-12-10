@@ -88,6 +88,21 @@ final class EdinetDirectoryCache {
         return new Progress(days.size(), present, fetched, present == days.size());
     }
 
+    // All days must exist before selecting a report; an incomplete index could hide a correction.
+    synchronized List<EdinetAnnualDirectory.Filing> filings(LocalDate first, LocalDate last,
+                                                            BooleanSupplier stopped)
+            throws IOException, JSONException {
+        var found = new ArrayList<EdinetAnnualDirectory.Filing>();
+        for (var day : days(first, last)) {
+            if (stopped.getAsBoolean()) throw new IOException("EDINET index interrupted");
+            var data = load(day);
+            if (data == null) throw new IOException("EDINET index incomplete");
+            found.addAll(EdinetAnnualDirectory.parse(data, day));
+            if (found.size() > 50000) throw new IOException("EDINET annual index exceeds limit");
+        }
+        return List.copyOf(found);
+    }
+
     // Refresh a specific historical date before relying on its current status.
     synchronized void revalidate(LocalDate day, Loader loader) throws IOException, JSONException {
         save(day, loader.load(day));
