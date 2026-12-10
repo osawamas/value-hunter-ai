@@ -1,0 +1,60 @@
+package jp.valuehunter.privatewatch;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+import java.time.LocalDate;
+import java.util.List;
+import static org.junit.Assert.*;
+
+public final class EdinetAnnualDirectoryTest {
+    private static final LocalDate DAY = LocalDate.of(2026, 6, 25);
+
+    private static JSONObject row(String id, String kind, String issuer, String submitted) throws Exception {
+        return new JSONObject().put("docID", id).put("docTypeCode", kind)
+                .put("secCode", "12340").put("edinetCode", issuer)
+                .put("periodStart", "2025-04-01").put("periodEnd", "2026-03-31")
+                .put("submitDateTime", submitted)
+                .put("withdrawalStatus", "0").put("docInfoEditStatus", "0").put("disclosureStatus", "0")
+                .put("csvFlag", "1").put("xbrlFlag", "1");
+    }
+
+    private static JSONObject response(JSONObject... rows) throws Exception {
+        return new JSONObject().put("metadata", new JSONObject().put("status", "200")
+                .put("parameter", new JSONObject().put("date", DAY.toString()).put("type", "2"))
+                .put("resultset", new JSONObject().put("count", rows.length)))
+                .put("results", new JSONArray(List.of(rows)));
+    }
+
+    @Test public void eligibleAnnualRequiresPriorPublicDate() throws Exception {
+        var list = EdinetAnnualDirectory.parse(response(row("S100AAAA", "120", "E12345",
+                "2026-06-25 09:00:00")), DAY);
+        assertEquals(1, list.size());
+        assertTrue(EdinetAnnualDirectory.select(list, DAY).isEmpty());
+        assertEquals("S100AAAA", EdinetAnnualDirectory.select(list, DAY.plusDays(1)).get("1234").documentId());
+    }
+
+    @Test public void correctionAndUnavailableDocumentBlockOriginal() throws Exception {
+        var original = row("S100AAAA", "120", "E12345", "2026-06-25 09:00:00");
+        var correction = row("S100AAAB", "130", "E12345", "2026-06-25 10:00:00")
+                .put("parentDocID", "S100AAAA");
+        assertTrue(EdinetAnnualDirectory.select(EdinetAnnualDirectory.parse(response(original, correction), DAY),
+                DAY.plusDays(1)).isEmpty());
+        original.put("withdrawalStatus", "1");
+        assertTrue(EdinetAnnualDirectory.select(EdinetAnnualDirectory.parse(response(original), DAY),
+                DAY.plusDays(1)).isEmpty());
+    }
+
+    @Test public void conflictingIssuerIdentityIsNotSelected() throws Exception {
+        var a = row("S100AAAA", "120", "E12345", "2026-06-25 09:00:00");
+        var b = row("S100AAAB", "120", "E54321", "2026-06-25 10:00:00");
+        assertTrue(EdinetAnnualDirectory.select(EdinetAnnualDirectory.parse(response(a, b), DAY),
+                DAY.plusDays(1)).isEmpty());
+    }
+
+    @Test public void incompleteListIsRejected() throws Exception {
+        var data = response(row("S100AAAA", "120", "E12345", "2026-06-25 09:00:00"));
+        data.getJSONObject("metadata").getJSONObject("resultset").put("count", 2);
+        assertThrows(org.json.JSONException.class, () -> EdinetAnnualDirectory.parse(data, DAY));
+    }
+}
