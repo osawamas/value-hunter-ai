@@ -81,6 +81,33 @@ public final class EdinetAnnualDirectoryTest {
         assertTrue(EdinetAnnualDirectory.select(list,DAY.plusDays(1)).isEmpty());
     }
 
+    @Test public void crossDayCorrectionBlocksPreviouslySelectedReport() throws Exception {
+        var original = EdinetAnnualDirectory.parse(response(row("S100AAAA","120","E12345",
+                "2026-06-25 09:00")),DAY);
+        var valuationDay = DAY.plusDays(3);
+        assertEquals("S100AAAA",EdinetAnnualDirectory.select(original,valuationDay).get("1234").documentId());
+        var correction = response(new JSONObject().put("docTypeCode","130")
+                .put("docID","S100AAAB").put("parentDocID","S100AAAA"));
+        correction.getJSONObject("metadata").getJSONObject("parameter").put("date",DAY.plusDays(1).toString());
+        var combined = new java.util.ArrayList<>(original);
+        combined.addAll(EdinetAnnualDirectory.parse(correction,DAY.plusDays(1)));
+        assertTrue(EdinetAnnualDirectory.select(combined,valuationDay).isEmpty());
+        assertEquals(java.util.Set.of("S100AAAA"),
+                EdinetAnnualDirectory.blockedDocumentIds(combined,valuationDay));
+        assertEquals("S100AAAA",EdinetAnnualDirectory.select(combined,DAY.plusDays(1)).get("1234").documentId());
+    }
+
+    @Test public void crossDayNewerAnnualSupersedesEarlierReport() throws Exception {
+        var original = EdinetAnnualDirectory.parse(response(row("S100AAAA","120","E12345",
+                "2026-06-25 09:00")),DAY);
+        var newer = response(row("S100AAAB","120","E12345","2026-06-26 09:00"));
+        newer.getJSONObject("metadata").getJSONObject("parameter").put("date",DAY.plusDays(1).toString());
+        var combined = new java.util.ArrayList<>(original);
+        combined.addAll(EdinetAnnualDirectory.parse(newer,DAY.plusDays(1)));
+        assertEquals("S100AAAB",EdinetAnnualDirectory.select(combined,DAY.plusDays(2)).get("1234").documentId());
+        assertEquals("S100AAAA",EdinetAnnualDirectory.select(combined,DAY.plusDays(1)).get("1234").documentId());
+    }
+
     @Test public void malformedParentDoesNotBecomeCacheDeletionTarget() throws Exception {
         var correction = new JSONObject().put("docTypeCode","130")
                 .put("parentDocID","../bad");
