@@ -49,26 +49,40 @@ public final class EdinetBackgroundWorker extends Worker {
                 day = LocalDate.parse(state.getString("day", ""));
                 wanted = new HashSet<>(state.getStringSet("wanted", java.util.Set.of()));
             }
-            var progress = EdinetAcquisition.advance(context,day,wanted,this::stopped);
-            if (stopped() || "paused".equals(progress.status())) return MarketNetwork.pausedWork(generation);
+            java.util.function.BooleanSupplier superseded = () -> {
+                synchronized (EdinetBackgroundWorker.class) {
+                    return !day.toString().equals(state.getString("day", ""))
+                            || !wanted.equals(state.getStringSet("wanted", java.util.Set.of()));
+                }
+            };
+            var progress = EdinetAcquisition.advance(context,day,wanted,
+                    () -> stopped() || superseded.getAsBoolean());
+            if (stopped()) return MarketNetwork.pausedWork(generation);
+            if (superseded.getAsBoolean()) return Result.retry();
+            if ("paused".equals(progress.status())) return MarketNetwork.pausedWork(generation);
             var holds = new java.util.TreeMap<String,Integer>();
             int fiscalReady = 0;
             for (var item : progress.confirmedEvidence().entrySet()) {
                 if (stopped()) return MarketNetwork.pausedWork(generation);
+                if (superseded.getAsBoolean()) return Result.retry();
                 var evidence = item.getValue();
                 String hold = EdinetCsvFacts.independentFactsHold(evidence.facts(),evidence.filing(),item.getKey(),day);
                 if (hold.isEmpty()) fiscalReady++;
                 else holds.merge(hold,1,Integer::sum);
             }
-            DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
-                    "EDINET独立判定準備（今回のみ・正式判定外） " + day
-                    + " · 公開再確認 " + progress.confirmedEvidence().size()
-                    + " · 財務適格 " + fiscalReady + " · 保留内訳 " + holds);
-            DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
-                    "EDINET補完（判定未接続） " + progress.status()
-                    + " · 書類一覧 " + progress.days() + "/" + progress.requiredDays()
-                    + " · 財務保存済み " + progress.cached() + " · 今回 " + progress.downloaded());
-            return stopped() ? MarketNetwork.pausedWork(generation) : Result.success();
+            synchronized (EdinetBackgroundWorker.class) {
+                if (stopped()) return MarketNetwork.pausedWork(generation);
+                if (superseded.getAsBoolean()) return Result.retry();
+                DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
+                        "EDINET独立判定準備（今回のみ・正式判定外） " + day
+                        + " · 公開再確認 " + progress.confirmedEvidence().size()
+                        + " · 財務適格 " + fiscalReady + " · 保留内訳 " + holds);
+                DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
+                        "EDINET補完（判定未接続） " + progress.status()
+                        + " · 書類一覧 " + progress.days() + "/" + progress.requiredDays()
+                        + " · 財務保存済み " + progress.cached() + " · 今回 " + progress.downloaded());
+                return stopped() ? MarketNetwork.pausedWork(generation) : Result.success();
+            }
         } catch (EdinetClient.Status status) {
             DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "EDINET HTTP " + status.code);
             return status.code == 429 || status.code >= 500 ? Result.retry() : Result.success();
