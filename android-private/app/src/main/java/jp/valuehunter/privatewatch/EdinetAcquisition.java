@@ -47,6 +47,7 @@ final class EdinetAcquisition {
         evidence.pruneOutside(activeIds, cancelled);
         if (cancelled.getAsBoolean())
             return new Progress("paused",progress.present(),progress.required(),0,0,0);
+        var blockedIds = new java.util.HashSet<>(EdinetAnnualDirectory.blockedDocumentIds(filings, valuationDay));
         var selected = EdinetAnnualDirectory.select(filings,valuationDay);
         var queue = new ArrayList<EdinetAnnualDirectory.Filing>();
         for (var filing : selected.values()) {
@@ -86,6 +87,7 @@ final class EdinetAcquisition {
         cached = storedFacts.size();
         for (var filing : queue) {
             if (cancelled.getAsBoolean()) break;
+            if (blockedIds.contains(filing.documentId())) continue;
             var stored = storedFacts.get(filing.documentId());
             // A stored fact is not proof of current publication eligibility.
             // Rotate successful checks using the same bounded retry queue.
@@ -98,10 +100,21 @@ final class EdinetAcquisition {
                 if (cancelled.getAsBoolean()) break;
                 index.save(submissionDay, freshDirectory);
                 var fresh = EdinetAnnualDirectory.parse(freshDirectory, submissionDay);
+                // A refreshed list can invalidate a different queued issuer's original.
+                for (String id : EdinetAnnualDirectory.blockedDocumentIds(fresh, valuationDay)) {
+                    if (blockedIds.add(id)) {
+                        evidence.invalidateDocument(id);
+                        if (storedFacts.remove(id) != null) cached--;
+                    }
+                }
+                if (blockedIds.contains(filing.documentId())) {
+                    retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
+                    continue;
+                }
                 var confirmed = EdinetAnnualDirectory.select(fresh,valuationDay).get(filing.code());
                 if (!filing.equals(confirmed)) {
                     evidence.invalidate(filing);
-                    if (stored != null) cached--;
+                    if (storedFacts.remove(filing.documentId()) != null) cached--;
                     retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                     continue;
                 }
@@ -115,11 +128,12 @@ final class EdinetAcquisition {
                 evidence.save(filing,facts);
                 retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
                 downloaded++;
+                storedFacts.put(filing.documentId(),facts);
                 cached++;
             } catch (EdinetClient.Status status) {
                 if (status.code != 404 && status.code != 410) throw status;
                 evidence.invalidate(filing);
-                if (stored != null) cached--;
+                if (storedFacts.remove(filing.documentId()) != null) cached--;
                 retry.edit().putLong(filing.documentId(),now + 86400000L).apply();
             } catch (IOException | JSONException invalid) {
                 if (cancelled.getAsBoolean()) break;
