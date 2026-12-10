@@ -188,4 +188,25 @@ public final class EdinetCsvFactsTest {
         assertEquals("",EdinetCsvFacts.independentFactsHold(
                 new EdinetCsvFacts.Facts(one,one,null,null,null,null,one,"standalone","Japan GAAP"),filing(),"1234",day));
     }
+
+    @Test public void independentShareBasisRequiresCoverageAndNoUnadjustedAction() {
+        var day = LocalDate.of(2026,6,26);
+        var one = BigDecimal.ONE;
+        var facts = new EdinetCsvFacts.Facts(one,one,null,null,null,null,one,"consolidated","Japan GAAP");
+        var codes = java.util.Set.of("1234");
+        var months = java.util.Set.of(java.time.YearMonth.of(2026,4),
+                java.time.YearMonth.of(2026,5),java.time.YearMonth.of(2026,6));
+        var clean = new JpxShareRights(codes,months,java.util.List.of());
+        assertEquals("",EdinetCsvFacts.independentShareBasisHold(facts,filing(),"1234",day,clean));
+        assertEquals("unverified_share_basis",EdinetCsvFacts.independentShareBasisHold(facts,filing(),"1234",day,null));
+        var incomplete = new JpxShareRights(codes,java.util.Set.of(java.time.YearMonth.of(2026,6)),java.util.List.of());
+        assertEquals("unverified_share_basis",EdinetCsvFacts.independentShareBasisHold(facts,filing(),"1234",day,incomplete));
+        var action = new JpxShareRights.Adjustment("1234",LocalDate.of(2026,6,1),
+                LocalDate.of(2026,6,3),one,BigDecimal.TEN);
+        var changed = new JpxShareRights(codes,months,java.util.List.of(),java.util.Map.of(),java.util.List.of(action));
+        assertEquals("share_basis_review_required",EdinetCsvFacts.independentShareBasisHold(facts,filing(),"1234",day,changed));
+        var notice = new JpxShareRights.Notice("1234",LocalDate.of(2026,6,1),"https://www.jpx.co.jp/markets/");
+        var noticed = new JpxShareRights(codes,months,java.util.List.of(notice));
+        assertEquals("unverified_share_basis",EdinetCsvFacts.independentShareBasisHold(facts,filing(),"1234",day,noticed));
+    }
 }
