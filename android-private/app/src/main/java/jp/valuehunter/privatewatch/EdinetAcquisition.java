@@ -213,7 +213,15 @@ final class EdinetAcquisition {
         }
         if (cancelled.getAsBoolean())
             return new Progress("paused",progress.present(),progress.required(),queue.size(),cached,downloaded);
-        return new Progress("evidence_only",progress.present(),progress.required(),queue.size(),cached,downloaded,
+        // Continue only when an uncached, unblocked document remains immediately due.
+        // Cached publication rechecks and failures in cooldown must not create an endless chain.
+        long nextCheck = System.currentTimeMillis();
+        boolean pending = queue.stream().anyMatch(filing ->
+                !blockedIds.contains(filing.documentId())
+                && !storedFacts.containsKey(filing.documentId())
+                && retry.getLong(filing.documentId(),0) <= nextCheck);
+        return new Progress(pending ? "documents_pending" : "evidence_only",
+                progress.present(),progress.required(),queue.size(),cached,downloaded,
                 confirmedEvidence);
     }
 
