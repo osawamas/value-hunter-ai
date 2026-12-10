@@ -17,7 +17,7 @@ public final class EdinetBackgroundWorker extends Worker {
     }
 
     static void enqueue(Context context, LocalDate day, java.util.Set<String> wanted) {
-        if (wanted.isEmpty() || !MarketNetwork.requested() || !JpxWatchWorker.enabled(context)) return;
+        if (!MarketNetwork.requested() || !JpxWatchWorker.enabled(context)) return;
         if (EdinetCredentials.load(context).isEmpty()) return;
         // WorkManager Data has a 10KB ceiling. Save the scope separately.
         var state = context.getSharedPreferences("edinet-work-scope-v1", Context.MODE_PRIVATE);
@@ -27,6 +27,8 @@ public final class EdinetBackgroundWorker extends Worker {
             if (!state.edit().putString("day", day.toString())
                     .putStringSet("wanted", new HashSet<>(wanted)).commit()) return;
         }
+        // Empty scope invalidates earlier work without scheduling a new acquisition.
+        if (wanted.isEmpty()) return;
         var request = new OneTimeWorkRequest.Builder(EdinetBackgroundWorker.class)
                 .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES).build();
@@ -55,6 +57,7 @@ public final class EdinetBackgroundWorker extends Worker {
                             || !wanted.equals(state.getStringSet("wanted", java.util.Set.of()));
                 }
             };
+            if (wanted.isEmpty()) return Result.success();
             var progress = EdinetAcquisition.advance(context,day,wanted,
                     () -> stopped() || superseded.getAsBoolean());
             if (stopped()) return MarketNetwork.pausedWork(generation);
