@@ -172,4 +172,20 @@ public final class EdinetCsvFactsTest {
                     EdinetCsvFacts.corroborationHold(facts,filing(),annual,BASIS,day));
         }
     }
+
+    @Test public void independentFactsRequireIssuerDateStandardAndScope() {
+        var day = LocalDate.of(2026,6,26);
+        var one = BigDecimal.ONE;
+        var valid = new EdinetCsvFacts.Facts(one,one,null,null,null,null,one,"consolidated","Japan GAAP");
+        assertEquals("",EdinetCsvFacts.independentFactsHold(valid,filing(),"1234",day));
+        assertEquals("unverified_filing",EdinetCsvFacts.independentFactsHold(valid,filing(),"9999",day));
+        assertEquals("unverified_filing",EdinetCsvFacts.independentFactsHold(valid,filing(),"1234",day.minusDays(1)));
+        assertEquals("unverified_filing",EdinetCsvFacts.independentFactsHold(valid,filing(),"1234",day.plusYears(2)));
+        assertEquals("unverified_accounting_standard",EdinetCsvFacts.independentFactsHold(
+                new EdinetCsvFacts.Facts(one,one,null,null,null,null,one,"consolidated","IFRS"),filing(),"1234",day));
+        assertEquals("unverified_reporting_scope",EdinetCsvFacts.independentFactsHold(
+                new EdinetCsvFacts.Facts(one,one,null,null,null,null,one,"","Japan GAAP"),filing(),"1234",day));
+        assertEquals("",EdinetCsvFacts.independentFactsHold(
+                new EdinetCsvFacts.Facts(one,one,null,null,null,null,one,"standalone","Japan GAAP"),filing(),"1234",day));
+    }
 }
