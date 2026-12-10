@@ -1,0 +1,66 @@
+package jp.valuehunter.privatewatch;
+
+import android.content.Context;
+import androidx.work.*;
+import java.time.LocalDate;
+import java.util.HashSet;
+import java.util.concurrent.TimeUnit;
+
+/** Separate optional job so EDINET latency/failure cannot delay JPX alerts. */
+public final class EdinetBackgroundWorker extends Worker {
+    static final String WORK = "edinet-evidence-acquisition-v1";
+    private final long generation;
+
+    public EdinetBackgroundWorker(Context context, WorkerParameters parameters) {
+        super(context, parameters);
+        generation = MarketNetwork.generation();
+    }
+
+    static void enqueue(Context context, LocalDate day, java.util.Set<String> wanted) {
+        if (wanted.isEmpty() || !MarketNetwork.requested() || !JpxWatchWorker.enabled(context)) return;
+        if (EdinetCredentials.load(context).isEmpty()) return;
+        // WorkManager Data has a 10KB ceiling. Save the scope separately.
+        var state = context.getSharedPreferences("edinet-work-scope-v1", Context.MODE_PRIVATE);
+        synchronized (EdinetBackgroundWorker.class) {
+            String prior = state.getString("day", "");
+            if (prior.compareTo(day.toString()) > 0) return;
+            if (!state.edit().putString("day", day.toString())
+                    .putStringSet("wanted", new HashSet<>(wanted)).commit()) return;
+        }
+        var request = new OneTimeWorkRequest.Builder(EdinetBackgroundWorker.class)
+                .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES).build();
+        WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.KEEP, request);
+    }
+
+    private boolean stopped() {
+        return isStopped() || MarketNetwork.interrupted(generation)
+                || !MarketNetwork.allowed() || !JpxWatchWorker.enabled(getApplicationContext());
+    }
+
+    @Override public Result doWork() {
+        var context = getApplicationContext();
+        if (stopped()) return MarketNetwork.pausedWork(generation);
+        var state = context.getSharedPreferences("edinet-work-scope-v1", Context.MODE_PRIVATE);
+        try {
+            LocalDate day;
+            HashSet<String> wanted;
+            synchronized (EdinetBackgroundWorker.class) {
+                day = LocalDate.parse(state.getString("day", ""));
+                wanted = new HashSet<>(state.getStringSet("wanted", java.util.Set.of()));
+            }
+            var progress = EdinetAcquisition.advance(context,day,wanted,this::stopped);
+            DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
+                    "EDINET補完（判定未接続） " + progress.status()
+                    + " · 書類一覧 " + progress.days() + "/" + progress.requiredDays()
+                    + " · 財務保存済み " + progress.cached() + " · 今回 " + progress.downloaded());
+            return stopped() ? MarketNetwork.pausedWork(generation) : Result.success();
+        } catch (EdinetClient.Status status) {
+            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "EDINET HTTP " + status.code);
+            return status.code == 429 || status.code >= 500 ? Result.retry() : Result.success();
+        } catch (java.io.IOException | org.json.JSONException | RuntimeException failure) {
+            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "EDINET補完取得を保留");
+            return stopped() ? MarketNetwork.pausedWork(generation) : Result.success();
+        }
+    }
+}
