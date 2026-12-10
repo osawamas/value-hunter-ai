@@ -93,7 +93,7 @@ public final class EdinetCsvFactsTest {
 
     @Test public void corroborationRequiresMatchingBasisAndNumbers() {
         var facts = new EdinetCsvFacts.Facts(new BigDecimal("42.50"),new BigDecimal("300"),
-                null,null,null,null,new BigDecimal("100"));
+                null,null,null,null,new BigDecimal("100"),"consolidated");
         var day = LocalDate.of(2026,6,26);
         var annual = comparisonAnnual(new BigDecimal("42.500"),new BigDecimal("100.00"),
                 BASIS,java.util.List.of());
@@ -115,11 +115,31 @@ public final class EdinetCsvFactsTest {
 
     @Test public void corroborationHoldsAdjustedShareBasis() {
         var facts = new EdinetCsvFacts.Facts(new BigDecimal("42.50"),new BigDecimal("300"),
-                null,null,null,null,new BigDecimal("100"));
+                null,null,null,null,new BigDecimal("100"),"consolidated");
         var action = new JpxShareRights.Adjustment("1234",LocalDate.of(2026,6,1),
                 LocalDate.of(2026,6,3),BigDecimal.ONE,BigDecimal.TEN);
         var annual = comparisonAnnual(facts.eps(),facts.shares(),BASIS,java.util.List.of(action));
         assertEquals("share_basis_review_required",EdinetCsvFacts.corroborationHold(
                 facts,filing(),annual,BASIS,LocalDate.of(2026,6,26)));
+    }
+
+    @Test public void unknownOrConflictingScopeCannotCorroborate() {
+        var day = LocalDate.of(2026,6,26);
+        var annual = comparisonAnnual(new BigDecimal("42.50"),new BigDecimal("100"),BASIS,java.util.List.of());
+        for (String scope : java.util.List.of("", "standalone")) {
+            var facts = new EdinetCsvFacts.Facts(new BigDecimal("42.50"),new BigDecimal("300"),
+                    null,null,null,null,new BigDecimal("100"),scope);
+            assertEquals("unverified_reporting_scope",
+                    EdinetCsvFacts.corroborationHold(facts,filing(),annual,BASIS,day));
+        }
+    }
+
+    @Test public void parserPreservesOnlyConsistentExplicitScope() throws Exception {
+        String eps = "BasicEarningsLossPerShareSummaryOfBusinessResults";
+        String bps = "NetAssetsPerShareSummaryOfBusinessResults";
+        String a = fact(eps,"CurrentYearDuration","JPYPerShare","42").replace("その他","連結");
+        String b = fact(bps,"CurrentYearInstant","JPYPerShare","300").replace("その他","連結");
+        assertEquals("consolidated",EdinetCsvFacts.read(zip(NAME,HEADER+a+b),filing()).reportingScope());
+        assertEquals("",EdinetCsvFacts.read(zip(NAME,HEADER+a+b.replace("連結","個別")),filing()).reportingScope());
     }
 }
