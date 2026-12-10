@@ -1,29 +1,6 @@
 {
   "intervals": [
     {
-      "previousDay": "2026-12-03",
-      "latestDay": "2026-12-04",
-      "excludedCodes": [
-        "2245",
-        "2515",
-        "2554",
-        "2647",
-        "2648",
-        "364A",
-        "4387"
-      ],
-      "sources": {
-        "2026-12-03": {
-          "url": "https://www.jpx.co.jp/listing/others/ex-rights/nlsgeu000004rws9-att/20261203.xls",
-          "sha256": "a8335fd2467f70844a9993a2b8b592cb171ab5bccd5b6d3e0beb85c72875e32d"
-        },
-        "2026-12-04": {
-          "url": "https://www.jpx.co.jp/listing/others/ex-rights/nlsgeu000004rws9-att/20261204.xls",
-          "sha256": "1e3633bade05ba64d1565b3edec3141969234fce9f5ea6d58d5a908df8857b6b"
-        }
-      }
-    },
-    {
       "previousDay": "2026-12-04",
       "latestDay": "2026-12-07",
       "excludedCodes": [
@@ -95,6 +72,24 @@
         "2026-12-09": {
           "url": "https://www.jpx.co.jp/listing/others/ex-rights/nlsgeu000004rws9-att/20261209.xls",
           "sha256": "1ba688eda4f2c7d20257d905a11b66591803268060d2181ea7984c9d13b149f3"
+        }
+      }
+    },
+    {
+      "previousDay": "2026-12-09",
+      "latestDay": "2026-12-10",
+      "excludedCodes": [
+        "459A",
+        "5078"
+      ],
+      "sources": {
+        "2026-12-09": {
+          "url": "https://www.jpx.co.jp/listing/others/ex-rights/nlsgeu000004rws9-att/20261209.xls",
+          "sha256": "1ba688eda4f2c7d20257d905a11b66591803268060d2181ea7984c9d13b149f3"
+        },
+        "2026-12-10": {
+          "url": "https://www.jpx.co.jp/listing/others/ex-rights/nlsgeu000004rws9-att/20261210.xls",
+          "sha256": "bab3ab0b8b640107fefe41a110f154ac11b451f2a8b6663763e9c2ddb7b884f0"
         }
       }
     }
