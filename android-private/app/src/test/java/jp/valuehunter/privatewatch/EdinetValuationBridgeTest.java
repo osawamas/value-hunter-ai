@@ -56,4 +56,38 @@ public class EdinetValuationBridgeTest {
         assertEquals("unverified_filing",result.hold());
         assertNull(result.candidate());
     }
+
+    private static JpxShareRights completeRights() {
+        var months = new java.util.HashSet<java.time.YearMonth>();
+        for (var m = java.time.YearMonth.from(FILING.periodEnd().plusDays(1));
+                !m.isAfter(java.time.YearMonth.from(DAY)); m = m.plusMonths(1)) months.add(m);
+        return new JpxShareRights(java.util.Set.of("1234"),months,java.util.List.of());
+    }
+
+    private static EdinetAcquisition.ConfirmedEvidence evidence() {
+        return new EdinetAcquisition.ConfirmedEvidence(FILING,facts("Japan GAAP","consolidated"));
+    }
+
+    @Test public void certifiedHistoryAndRecentDaysProduceStagedCandidateOnly() {
+        var coverage = new JpxIssuerArchive.Review(FILING.submitted().toLocalDate(),DAY.minusDays(1));
+        var page = new JpxIssuerArchive.Page(java.util.List.of());
+        var updates = Map.of(DAY,new JpxDisclosureCalendar.Day(java.util.Set.of(),java.util.Set.of(),java.util.Set.of()));
+        var result = EdinetValuationBridge.review(evidence(),"1234",DAY,completeRights(),updates,"1234",page,coverage);
+        assertNotNull(result.candidate());
+        assertEquals("publication_window_not_certified",result.hold());
+        assertNull(EdinetValuationBridge.review(evidence(),"1234",DAY,completeRights(),updates).candidate());
+    }
+
+    @Test public void historyCannotHideRecentGapOrOverlappingAdverseEvent() {
+        var coverage = new JpxIssuerArchive.Review(FILING.submitted().toLocalDate(),DAY.minusDays(1));
+        var page = new JpxIssuerArchive.Page(java.util.List.of());
+        assertNull(EdinetValuationBridge.review(evidence(),"1234",DAY,completeRights(),Map.of(),"1234",page,coverage).candidate());
+        var clear = new JpxDisclosureCalendar.Day(java.util.Set.of(),java.util.Set.of(),java.util.Set.of());
+        var adverse = new JpxDisclosureCalendar.Day(java.util.Set.of(),java.util.Set.of(),java.util.Set.of("1234"));
+        var updates = Map.of(DAY,clear,DAY.minusDays(1),adverse);
+        var result = EdinetValuationBridge.review(evidence(),"1234",DAY,completeRights(),updates,"1234",page,coverage);
+        assertEquals("share_basis_review_required",result.hold());
+        assertNull(result.candidate());
+        assertNull(EdinetValuationBridge.review(evidence(),"1234",DAY,completeRights(),Map.of(DAY,clear),"9999",page,coverage).candidate());
+    }
 }
