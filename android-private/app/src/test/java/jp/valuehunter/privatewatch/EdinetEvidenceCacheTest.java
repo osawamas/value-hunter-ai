@@ -83,4 +83,27 @@ public final class EdinetEvidenceCacheTest {
         saved.put("version",1);
         assertNull(EdinetEvidenceCache.decode(saved,f));
     }
+
+    @Test public void accountingStandardRoundTripAndVersionTwoRejection() throws Exception {
+        var f = filing("1234","E12345","S100AAAA",false);
+        for (String standard : java.util.List.of("", "Japan GAAP", "IFRS", "US GAAP")) {
+            var facts = new EdinetCsvFacts.Facts(BigDecimal.ONE,BigDecimal.TEN,
+                    null,null,null,null,BigDecimal.TEN,"consolidated",standard);
+            var saved = EdinetEvidenceCache.encode(f,facts);
+            assertEquals(facts,EdinetEvidenceCache.decode(new JSONObject(saved.toString()),f));
+            saved.put("version",2);
+            assertNull(EdinetEvidenceCache.decode(saved,f));
+        }
+    }
+
+    @Test public void rejectsMissingOrInvalidAccountingStandard() throws Exception {
+        var f = filing("1234","E12345","S100AAAA",false);
+        var saved = EdinetEvidenceCache.encode(f,new EdinetCsvFacts.Facts(
+                BigDecimal.ONE,BigDecimal.TEN,null,null,null,null,BigDecimal.TEN,
+                "consolidated","Japan GAAP"));
+        saved.put("accounting_standard","unexpected");
+        assertThrows(org.json.JSONException.class,()->EdinetEvidenceCache.decode(saved,f));
+        saved.remove("accounting_standard");
+        assertThrows(org.json.JSONException.class,()->EdinetEvidenceCache.decode(saved,f));
+    }
 }
