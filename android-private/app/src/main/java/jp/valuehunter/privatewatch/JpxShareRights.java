@@ -234,6 +234,23 @@ record JpxShareRights(Set<String> coveredCodes, Set<YearMonth> months, List<Noti
                         right.oldShares().multiply(left.newShares())) == 0;
     }
 
+    // Financial caches may encode the same official ratio with different decimal scales
+    // or equivalent share units. Compare the economic ratio, not BigDecimal.equals.
+    boolean confirmsAdjustments(List<Adjustment> applied) {
+        for (var wanted : applied) {
+            if (wanted.oldShares().signum() <= 0 || wanted.newShares().signum() <= 0) return false;
+            boolean found = false;
+            for (var official : adjustments) {
+                if (!official.code().equals(wanted.code()) || !official.exDay().equals(wanted.exDay())) continue;
+                if (official.oldShares().signum() <= 0 || official.newShares().signum() <= 0
+                        || !sameAdjustment(official, wanted)) return false;
+                found = true;
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
+
     Adjustment adjustment(String code, JpxIssuerArchive.Disclosure disclosure, LocalDate recordDay) {
         Adjustment match = null;
         boolean split = disclosure.title().contains("分割");
@@ -261,7 +278,7 @@ record JpxShareRights(Set<String> coveredCodes, Set<YearMonth> months, List<Noti
     Notice firstUnadjustedChange(String code, LocalDate fromExclusive, LocalDate through, List<Adjustment> applied) {
         for (var action : adjustments) {
             if (action.code().equals(code) && action.exDay().isAfter(fromExclusive)
-                    && !action.exDay().isAfter(through) && !applied.contains(action)) {
+                    && !action.exDay().isAfter(through) && applied.stream().noneMatch(saved -> sameAdjustment(action, saved))) {
                 return new Notice(code, action.exDay(), JPX_MONTHLY);
             }
         }
