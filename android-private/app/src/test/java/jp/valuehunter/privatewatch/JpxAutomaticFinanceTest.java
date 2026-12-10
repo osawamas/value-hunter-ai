@@ -21,6 +21,29 @@ public class JpxAutomaticFinanceTest {
     private static final LocalDate RELEASED = LocalDate.of(2026, 5, 11);
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
 
+    @Test public void equivalentOfficialSplitRatiosDoNotCauseFalseHolds() {
+        var effective = DAY.minusDays(2);
+        var record = effective.plusDays(1);
+        var official = new JpxShareRights.Adjustment(CODE, effective, record,
+                new BigDecimal("1.0"), new BigDecimal("2.00"));
+        var cached = new JpxShareRights.Adjustment(CODE, effective, record,
+                BigDecimal.valueOf(100), BigDecimal.valueOf(200));
+        var rights = new JpxShareRights(Set.of(CODE), Set.of(), List.of(), Map.of(), List.of(official));
+        assertTrue(rights.confirmsAdjustments(List.of(cached)));
+        assertNull(rights.firstUnadjustedChange(CODE, effective.minusDays(1), DAY, List.of(cached)));
+        var wrong = new JpxShareRights.Adjustment(CODE, effective, record,
+                BigDecimal.ONE, BigDecimal.valueOf(3));
+        assertFalse(rights.confirmsAdjustments(List.of(wrong)));
+        assertNotNull(rights.firstUnadjustedChange(CODE, effective.minusDays(1), DAY, List.of(wrong)));
+        var wrongDate = new JpxShareRights.Adjustment(CODE, effective, record.plusDays(1),
+                BigDecimal.ONE, BigDecimal.valueOf(2));
+        assertFalse(rights.confirmsAdjustments(List.of(wrongDate)));
+        var conflicting = new JpxShareRights(Set.of(CODE), Set.of(), List.of(), Map.of(), List.of(official, wrong));
+        assertFalse(conflicting.confirmsAdjustments(List.of(cached)));
+        assertNotNull(conflicting.firstUnadjustedChange(CODE, effective.minusDays(1), DAY, List.of(cached)));
+        assertFalse(new JpxShareRights(Set.of(), Set.of(), List.of()).confirmsAdjustments(List.of(cached)));
+    }
+
     @Test public void simpleMonitoringRequiresAfternoonClosesAndVerifiedRights() throws Exception {
         var full = new JpxCloseTable.Sessions(null, BigDecimal.TEN);
         var morningOnly = new JpxCloseTable.Sessions(BigDecimal.TEN, null);
