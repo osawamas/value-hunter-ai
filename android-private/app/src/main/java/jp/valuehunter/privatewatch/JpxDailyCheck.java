@@ -286,6 +286,8 @@ final class JpxDailyCheck {
             var details = new JSONObject();
             var fusion = new ParallelValuation.Audit(!apply);
             int fused = 0;
+            int totalsEligible = 0, totalsAdditional = 0, totalsTierUpgrade = 0;
+            var totalsDetails = new JSONObject();
             var headlineKinds = new java.util.TreeMap<String, Integer>();
             for (String code : report.quotes().keySet()) {
                 var path = paths.get(code);
@@ -326,7 +328,24 @@ final class JpxDailyCheck {
                             && operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())
                             && freshIssuerTotals(code, entry.checkedThrough(), day, finance.updates())) {
                         var health = issuerTotalsEvidence(annual.operating());
-                        if (health != null) inputs.add(health);
+                        if (health != null) {
+                            totalsEligible++;
+                            var baseline = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.HYBRID);
+                            var trialInputs = new java.util.ArrayList<>(inputs);
+                            trialInputs.add(health);
+                            var trial = ParallelValuation.evaluate(trialInputs, adverse, ParallelValuation.Model.HYBRID);
+                            int before = baseline.score() == null ? -1 : baseline.score().level(ValueAlertMeter.DEFAULT);
+                            int after = trial.score() == null ? -1 : trial.score().level(ValueAlertMeter.DEFAULT);
+                            // Count only genuinely new positive candidates, excluding existing relative matches.
+                            boolean additional = after > 0 && before < 0
+                                    && result.status() != MarketActivityAssessment.Status.RELATIVE_VALUE;
+                            boolean upgrade = before > 0 && after > before;
+                            if (additional) totalsAdditional++;
+                            if (upgrade) totalsTierUpgrade++;
+                            totalsDetails.put(code, new JSONObject().put("baseline_tier", before)
+                                    .put("trial_tier", after).put("additional_positive", additional)
+                                    .put("tier_upgrade", upgrade).put("confidence", trial.confidence()));
+                        }
                     }
                     if (!apply) fusion.record(code, inputs, adverse);
                     var combined = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.HYBRID);
@@ -362,6 +381,9 @@ final class JpxDailyCheck {
                     .put("relative_exploration_candidates", relativeExploration)
                     .put("sample", new org.json.JSONArray(MarketActivityAssessment.explore(exploration, day.toEpochDay())))
                     .put("parallel_added", fused).put("parallel_models", fusion.report(day.toEpochDay()))
+                    .put("issuer_totals_shadow", new JSONObject().put("eligible", totalsEligible)
+                            .put("additional_positive", totalsAdditional).put("tier_upgrade", totalsTierUpgrade)
+                            .put("by_symbol", totalsDetails))
                     .put("by_symbol", details).put("headline_categories", new JSONObject(headlineKinds)).put("verified_activity", verifiedActivities).put("added", added).put("non_match", nonMatch);
         }
 
