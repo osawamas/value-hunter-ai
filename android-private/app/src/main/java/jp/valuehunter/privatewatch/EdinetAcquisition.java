@@ -66,6 +66,44 @@ final class EdinetAcquisition {
             index.save(date, fresh);
             remaining--;
         }
+        // Reserve a bounded slice for historical revalidation, leaving document acquisition intact.
+        // Walk oldest validated dates first, including legacy caches without timestamps.
+        if (remaining > 0 && !directoryTimeExhausted(directoryStarted,System.nanoTime())) {
+            var historical = new ArrayList<LocalDate>();
+            var checkedAt = new java.util.HashMap<LocalDate, Long>();
+            for (var date : EdinetDirectoryCache.days(first,last.minusDays(2))) {
+                if (cancelled.getAsBoolean())
+                    return new Progress("paused",progress.present(),progress.required(),0,0,0);
+                if (directoryTimeExhausted(directoryStarted,System.nanoTime())) break;
+                long checked = index.validatedAt(date);
+                if (!EdinetDirectoryCache.timestampFresh(checked,recheckNow,
+                        java.util.concurrent.TimeUnit.DAYS.toMillis(7))) {
+                    historical.add(date);
+                    checkedAt.put(date, checked > recheckNow ? 0L : checked);
+                }
+            }
+            historical.sort(Comparator.comparingLong((LocalDate date) -> checkedAt.get(date))
+                    .thenComparing(Comparator.naturalOrder()));
+            int refreshBudget = Math.min(4, remaining);
+            for (var date : historical) {
+                if (cancelled.getAsBoolean())
+                    return new Progress("paused",progress.present(),progress.required(),0,0,0);
+                if (refreshBudget <= 0 || directoryTimeExhausted(directoryStarted,System.nanoTime())) break;
+                refreshBudget--;
+                try {
+                    var fresh = client.directory(date);
+                    if (cancelled.getAsBoolean())
+                        return new Progress("paused",progress.present(),progress.required(),0,0,0);
+                    index.save(date,fresh);
+                } catch (EdinetClient.Status status) {
+                    throw status;
+                } catch (IOException | JSONException unavailable) {
+                    // Preserve old evidence; never mark a failed refresh as fresh.
+                    if (cancelled.getAsBoolean())
+                        return new Progress("paused",progress.present(),progress.required(),0,0,0);
+                }
+            }
+        }
         var filings = index.filings(first,last,cancelled);
         for (String documentId : EdinetAnnualDirectory.blockedDocumentIds(filings, valuationDay)) {
             if (cancelled.getAsBoolean())
