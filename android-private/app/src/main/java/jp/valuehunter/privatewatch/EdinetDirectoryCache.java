@@ -33,12 +33,33 @@ final class EdinetDirectoryCache {
         return new AtomicFile(new File(directory, day.toString() + ".json"));
     }
 
-    private JSONObject readRaw(LocalDate day) throws IOException, JSONException {
+    private JSONObject readStored(LocalDate day) throws IOException, JSONException {
         try (var in = file(day).openRead()) {
-            var stored = new JSONObject(new String(EdinetClient.boundedRead(in, LIMIT), StandardCharsets.UTF_8));
-            // Legacy raw lists remain usable as evidence, never as timestamped lists.
-            return stored.optJSONObject("vhDirectoryPayload") != null
-                    ? stored.getJSONObject("vhDirectoryPayload") : stored;
+            return new JSONObject(new String(EdinetClient.boundedRead(in, LIMIT), StandardCharsets.UTF_8));
+        }
+    }
+
+    private static JSONObject payload(JSONObject stored) throws JSONException {
+        return stored.has("vhDirectoryPayload") ? stored.getJSONObject("vhDirectoryPayload") : stored;
+    }
+
+    private JSONObject readRaw(LocalDate day) throws IOException, JSONException {
+        return payload(readStored(day));
+    }
+
+    static boolean timestampFresh(long checkedAt, long now, long maxAgeMillis) {
+        return checkedAt > 0 && now >= checkedAt && maxAgeMillis > 0
+                && now - checkedAt < maxAgeMillis;
+    }
+
+    synchronized long validatedAt(LocalDate day) {
+        try {
+            var stored = readStored(day);
+            if (!stored.has("vhDirectoryPayload")) return 0;
+            EdinetAnnualDirectory.parse(payload(stored), day);
+            return Math.max(0L, stored.optLong("vhValidatedAtMillis", 0L));
+        } catch (IOException | JSONException | RuntimeException invalid) {
+            return 0;
         }
     }
 
