@@ -75,7 +75,7 @@ jobs:
           done
           grep -Fq 'BrandNav.create(this' android-private/app/src/main/java/jp/valuehunter/privatewatch/MainActivity.java
           grep -Fq "applicationIdSuffix '.diagnostic19'" android-private/app/build.gradle
-          grep -Fq "versionCode 30" android-private/app/build.gradle
+          grep -Fq "versionCode 31" android-private/app/build.gradle
           grep -Fq '他力本願寺' android-private/app/src/main/java/jp/valuehunter/privatewatch/BrandHeader.java
           grep -Fq 'brand_cinematic.html' android-private/app/src/main/java/jp/valuehunter/privatewatch/SplashActivity.java
           grep -Fq 'android:name=".SplashActivity"' android-private/app/src/main/AndroidManifest.xml
@@ -172,7 +172,7 @@ jobs:
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
           suffix=diagnostic19
           if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=wp100trial3; fi
-          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='30'" /tmp/build30-badging.txt
+          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='31'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
         run: |
@@ -182,7 +182,7 @@ jobs:
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ (inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210'))) && 'tarikihonganji-v0624-build30-wp100trial3-apk' || 'tarikihonganji-v0624-build30-diagnostic19-ui-fixed-apk' }}
+          name: ${{ (inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210'))) && 'tarikihonganji-v0624-build31-wp100trial3-apk' || 'tarikihonganji-v0624-build31-diagnostic19-ui-fixed-apk' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt
