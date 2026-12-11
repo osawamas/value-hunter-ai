@@ -9,6 +9,40 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class UsIndependentValuationTest {
+    @Test public void verifiedPriceAndOperatingImprovementCanAssessWithoutSharesOrPeers() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var metric = new JSONObject().put("filed", "2026-11-11").put("end", "2026-09-30")
+                .put("prior_end", "2025-09-30").put("accession", "0000000001-26-000001");
+        var cash = new JSONObject(metric.toString()).put("value", 125).put("prior", 100);
+        var sales = new JSONObject(metric.toString()).put("value", 1020).put("prior", 1000);
+        var row = new JSONObject().put("symbol", "TEST").put("exchange", "NYSE").put("cik", 1)
+                .put("independent_only", true).put("market_only", true)
+                .put("independent_facts", new JSONObject().put("cash_flow", cash).put("sales", sales));
+        var rows = new JSONArray().put(row);
+        var prices = Map.of("TEST", BigDecimal.TEN);
+        var fx = new UsScreen.Fx(day, 150);
+        var history = new JSONObject().put("date", day.toString()).put("benchmark", "IWV")
+                .put("one_year_price_ratio", new JSONObject().put("TEST", new JSONArray().put("10").put(".75")));
+        var before = new JSONObject(history.toString()).put("disable_minimum_evidence", true);
+        assertEquals(0, UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                rows, prices, fx, Map.of(), before).getJSONObject("reference_screen")
+                .getJSONObject("diagnostics").getInt("total_assessed"));
+        var after = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                rows, prices, fx, Map.of(), history).getJSONObject("reference_screen");
+        var diagnostics = after.getJSONObject("diagnostics");
+        assertEquals(1, diagnostics.getInt("total_assessed"));
+        assertEquals(1, diagnostics.getJSONObject("us_independent_valuation").getJSONObject("formal_cheap")
+                .getInt("share_independent_operating_divergence"));
+        assertEquals(1, diagnostics.getJSONArray("flexible_tiers").getInt(0));
+        assertEquals(0, UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                rows, prices, fx, Map.of("TEST", day.minusMonths(4)), history).getJSONObject("reference_screen")
+                .getJSONObject("diagnostics").getInt("total_assessed"));
+        cash.put("value", 90);
+        assertEquals(0, UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                rows, prices, fx, Map.of(), history).getJSONObject("reference_screen")
+                .getJSONObject("diagnostics").getInt("total_assessed"));
+    }
+
     @Test public void missingParentEquityAndSalesDoNotDiscardCashFlow() throws Exception {
         var day = LocalDate.parse("2026-12-03");
         var filing = "0000000001-26-000001";
