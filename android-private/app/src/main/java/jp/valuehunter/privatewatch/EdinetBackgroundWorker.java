@@ -54,6 +54,20 @@ public final class EdinetBackgroundWorker extends Worker {
                 || !MarketNetwork.allowed() || !JpxWatchWorker.enabled(getApplicationContext());
     }
 
+    static String archiveAdverseFinding(JpxIssuerArchive.Page page, LocalDate start, LocalDate day) {
+        if (page == null || start == null || day == null || start.isAfter(day))
+            return "archive_unavailable";
+        boolean annual = false;
+        for (var disclosure : page.disclosures()) {
+            if (disclosure.day().isBefore(start) || disclosure.day().isAfter(day)) continue;
+            if (JpxIssuerArchive.shareChange(disclosure.title())
+                    || JpxIssuerArchive.dilutiveEvent(disclosure.title()))
+                return "share_basis_review_required";
+            if (JpxIssuerArchive.annualTitle(disclosure.title())) annual = true;
+        }
+        return annual ? "new_annual_review_required" : "archive_coverage_unverified";
+    }
+
     @Override public Result doWork() {
         var context = getApplicationContext();
         if (stopped()) return MarketNetwork.pausedWork(generation);
@@ -111,6 +125,13 @@ public final class EdinetBackgroundWorker extends Worker {
             var rights = JpxShareRights.cached(context);
             var updates = JpxDisclosureCalendar.cached(
                     context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE), day);
+            // Positive adverse events can be detected in an issuer page even when
+            // historical coverage has not been independently certified.
+            // Never use absence of an event on that page to promote a candidate.
+            var archiveSession = new JpxIssuerArchive.Session();
+            int archiveRequests = 0;
+            var archiveFindings = new java.util.TreeMap<String,Integer>();
+            long archiveDeadline = android.os.SystemClock.elapsedRealtime() + 20000L;
             for (var item : progress.confirmedEvidence().entrySet()) {
                 if (stopped()) return MarketNetwork.pausedWork(generation);
                 if (superseded.getAsBoolean()) return Result.retry();
@@ -120,6 +141,21 @@ public final class EdinetBackgroundWorker extends Worker {
                 else holds.merge(hold,1,Integer::sum);
                 var review = EdinetValuationBridge.reviewAcquired(progress, item.getKey(), day, rights, updates,
                         null, null, null);
+                if ("unverified_disclosure_window".equals(review.hold())
+                        && archiveRequests < 2
+                        && android.os.SystemClock.elapsedRealtime() < archiveDeadline) {
+                    archiveRequests++;
+                    try {
+                        var page = archiveSession.archive(item.getKey());
+                        if (stopped()) return MarketNetwork.pausedWork(generation);
+                        if (superseded.getAsBoolean()) return Result.retry();
+                        String finding = archiveAdverseFinding(page,
+                                evidence.filing().submitted().toLocalDate(), day);
+                        archiveFindings.merge(finding,1,Integer::sum);
+                    } catch (java.io.IOException | RuntimeException unavailable) {
+                        archiveFindings.merge("archive_unavailable",1,Integer::sum);
+                    }
+                }
                 if (review.candidate() != null) staged++;
                 reviewHolds.merge(review.hold(),1,Integer::sum);
                 // Same-pass evidence was reselected against the cached directory by acquisition.
@@ -141,7 +177,8 @@ public final class EdinetBackgroundWorker extends Worker {
                 DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
                         "EDINET接続準備（正式判定外・保存済み開示のみ） " + day
                         + " · 全期間鮮度 " + (progress.fullWindowFresh() ? "条件内" : "未確認")
-                        + " · 変換候補 " + staged + " · 照合保留内訳 " + reviewHolds);
+                        + " · 変換候補 " + staged + " · 照合保留内訳 " + reviewHolds
+                        + " · 企業別開示の検出（網羅性未認証） " + archiveFindings);
                 DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
                         "EDINET独立試算（正式判定外・今回のみ） " + day
                         + " · 確認済み終値 " + prices.size()
