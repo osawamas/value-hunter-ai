@@ -40,6 +40,14 @@ public class UsFinancialFactsTest {
         var assessed = UsDeviceFinancials.assessFetch(target, document, SESSION);
         assertTrue(assessed.row().getBoolean("operating_only"));
         assertFalse(assessed.row().has("equity"));
+        // Restore quarterly equity, but leave the quarterly filing without attributable cover shares.
+        // The annual operating route can use its own verified filing and share basis.
+        gaap.put("StockholdersEquity", payload().getJSONObject("facts").getJSONObject("us-gaap")
+                .getJSONObject("StockholdersEquity"));
+        var missingShares = UsDeviceFinancials.assessFetch(target, document, SESSION);
+        assertEquals("shares_for_filing_missing", missingShares.hold());
+        assertTrue(missingShares.row().getBoolean("operating_only"));
+        assertEquals("40", missingShares.row().getString("shares"));
         gaap.put("Liabilities", units("USD", new JSONArray().put(row(null, end, filed, Q, "10-K", 500))));
         assertNull(UsFinancialFacts.operatingWithoutParentEquity(document, 1, SESSION));
     }

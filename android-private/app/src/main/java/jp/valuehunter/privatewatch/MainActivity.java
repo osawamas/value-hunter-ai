@@ -670,6 +670,34 @@ public final class MainActivity extends Activity {
                 .put("secConfigured", SecAccess.validEmail(SecAccess.contact(this)));
     }
 
+    private void showJpxIssuerReferences() {
+        var dialog = new AlertDialog.Builder(this).setTitle("日本株の参考候補").setPositiveButton("閉じる", null);
+        var savedDay = MarketCoverage.JPX.day(state);
+        var file = new android.util.AtomicFile(new java.io.File(getNoBackupFilesDir(), "jpx-assessment.json"));
+        var details = new java.util.ArrayList<String>();
+        try {
+            var snapshot = new org.json.JSONObject(new String(UsDailyWorker.readQuote(file),
+                    java.nio.charset.StandardCharsets.UTF_8));
+            var trial = snapshot.optJSONObject("issuer_totals_shadow");
+            var rows = trial == null ? null : trial.optJSONObject("by_symbol");
+            if (savedDay != null && savedDay.toString().equals(snapshot.optString("trading_date")) && rows != null) {
+                for (var codes = rows.keys(); codes.hasNext();) {
+                    String code = codes.next();
+                    var row = rows.optJSONObject(code);
+                    if (row == null || !row.optBoolean("additional_positive") || row.optInt("quantity") <= 0) continue;
+                    details.add(code + " " + row.optString("company") + " · " + row.optInt("quantity") + "株");
+                }
+            }
+        } catch (java.io.IOException | org.json.JSONException unavailable) {
+            dialog.setMessage("同日の参考評価はまだ取得できていません。").show();
+            return;
+        }
+        java.util.Collections.sort(details);
+        dialog.setMessage(details.isEmpty() ? "同日の企業全体財務による新規参考候補はありません。"
+                : "価格履歴と併せて、営業CF・営業利益の前年以上の水準を確認した参考候補です。"
+                    + " 株式異動の照合は未完了です。\n\n" + String.join("\n", details)).show();
+    }
+
     void approvedAction(String name, org.json.JSONObject data) {
         switch (name) {
             case "preferences", "wizard" -> {
@@ -702,6 +730,7 @@ public final class MainActivity extends Activity {
                         ? base | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : base);
             }
+            case "jpxIssuerReferences" -> showJpxIssuerReferences();
             case "diagnostics" -> startActivity(new Intent(this, DebugDiagnosticsActivity.class));
             case "history" -> startActivity(new Intent(this, RecentAlertsActivity.class));
             case "settings" -> {

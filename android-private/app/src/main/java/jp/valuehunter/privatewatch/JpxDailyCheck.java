@@ -344,7 +344,9 @@ final class JpxDailyCheck {
                             if (upgrade) totalsTierUpgrade++;
                             totalsDetails.put(code, new JSONObject().put("baseline_tier", before)
                                     .put("trial_tier", after).put("additional_positive", additional)
-                                    .put("tier_upgrade", upgrade).put("confidence", trial.confidence()));
+                                    .put("tier_upgrade", upgrade).put("confidence", trial.confidence())
+                                    .put("quantity", budgetQuantity(close))
+                                    .put("company", companyName(code, day, annual, finance)));
                         }
                     }
                     if (!apply) fusion.record(code, inputs, adverse);

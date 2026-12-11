@@ -187,7 +187,9 @@ final class UsDeviceFinancials {
         if (figures == null) {
             // Preserve a separate alternative evidence row; never invent missing aggregate figures.
             var partial = UsFinancialFacts.partialValue(payload,cik,day);
-            if ("parent_equity_missing".equals(assessed.hold())
+            if (Set.of("parent_equity_missing", "parent_equity_stale", "annual_profit_unconfirmed",
+                    "previous_annual_profit_unconfirmed", "current_ytd_profit_unconfirmed",
+                    "prior_ytd_profit_unconfirmed", "shares_for_filing_missing").contains(assessed.hold())
                     && (partial == null || partial.eps().isEmpty() || partial.eps().get(0).signum() <= 0)) {
                 var operating = UsFinancialFacts.operatingWithoutParentEquity(payload, cik, day);
                 if (operating != null) {
@@ -1490,7 +1492,11 @@ final class UsDeviceFinancials {
         var sales = new BigDecimal(facts.getString("sales"));
         var priorSales = new BigDecimal(facts.getString("prior_sales"));
         var cap = close.multiply(new BigDecimal(row.getString("shares")));
-        if (cash.signum() <= 0 || priorCash.signum() <= 0 || priorSales.signum() <= 0 || cap.signum() <= 0) return null;
+        if (cash.signum() <= 0 || priorCash.signum() <= 0 || sales.signum() <= 0
+                || priorSales.signum() <= 0 || cap.signum() <= 0) return null;
+        var evidence = String.format(java.util.Locale.ROOT, "営業CF利回り %.1f%% · PSR %.2f倍",
+                cash.divide(cap, java.math.MathContext.DECIMAL64).movePointRight(2).doubleValue(),
+                cap.divide(sales, java.math.MathContext.DECIMAL64).doubleValue());
         if (supportedByHistory) {
             // Consider limited softness only with cash generation in both periods,
             // stable revenue and a large discount to cash flow as well as price evidence.
@@ -1498,14 +1504,14 @@ final class UsDeviceFinancials {
                     || sales.compareTo(priorSales) < 0
                     || cash.multiply(BigDecimal.valueOf(6)).compareTo(cap) < 0
                     || sales.compareTo(cap.multiply(BigDecimal.valueOf(2))) < 0) return null;
-            return new ValueAlertMeter.Score(78, 2, 5);
+            return new ValueAlertMeter.Score(78, 2, 5, evidence);
         }
         if (cash.compareTo(priorCash) < 0 || sales.compareTo(priorSales) < 0) return null;
         boolean lowPrice = cash.multiply(BigDecimal.TEN).compareTo(cap) >= 0 && sales.compareTo(cap) >= 0;
         boolean strongDiscount = cash.multiply(BigDecimal.valueOf(5)).compareTo(cap) >= 0
                 && sales.compareTo(cap.multiply(BigDecimal.valueOf(2))) >= 0 && balance == 100;
-        return strongDiscount ? new ValueAlertMeter.Score(82, 2, 4)
-                : lowPrice ? new ValueAlertMeter.Score(66, 1, 4) : new ValueAlertMeter.Score(0, 0, 4);
+        return strongDiscount ? new ValueAlertMeter.Score(82, 2, 4, evidence)
+                : lowPrice ? new ValueAlertMeter.Score(66, 1, 4, evidence) : new ValueAlertMeter.Score(0, 0, 4);
     }
 
     static JSONArray ultraAudit(LocalDate day, String provider, String hash, JSONArray records,

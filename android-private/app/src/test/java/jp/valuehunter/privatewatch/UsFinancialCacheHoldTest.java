@@ -20,7 +20,7 @@ public final class UsFinancialCacheHoldTest {
     }
 
     @Test public void keepsOnlyHoldReasonsForReusedPartialRows() throws Exception {
-        var old = new JSONObject().put("full_refresh_day", "2026-12-07")
+        var old = new JSONObject().put("day", "2026-12-09").put("full_refresh_day", "2026-12-07")
                 .put("results", new JSONArray()
                         .put(cached("AAA", 1, true))
                         .put(cached("BBB", 2, true).put("strict_hold", "annual_profit_unconfirmed"))
@@ -44,6 +44,24 @@ public final class UsFinancialCacheHoldTest {
         assertFalse(holds.has("CCC"));
         assertFalse(holds.has("DDD"));
         assertFalse(holds.has("EEE"));
+    }
+
+    @Test public void newSessionAndLegacyCacheRefreshPartialRowsWithoutRebuildingCompleteRows() throws Exception {
+        var old = new JSONObject().put("full_refresh_day", "2026-12-07")
+                .put("results", new JSONArray().put(cached("AAA", 1, true))
+                        .put(cached("BBB", 2, false)).put(cached("CCC", 3, false)));
+        var targets = new JSONArray().put(target("AAA", 1)).put(target("BBB", 2))
+                .put(target("CCC", 30));
+        var day = LocalDate.of(2026, 12, 9);
+        for (String previousDay : new String[]{"", "2026-12-08"}) {
+            if (!previousDay.isEmpty()) old.put("day", previousDay);
+            var scan = UsDeviceFinancials.startScan("hash", day, targets, old, Set.of());
+            assertEquals(1, scan.getInt("reused"));
+            assertEquals("BBB", scan.getJSONArray("results").getJSONObject(0).getString("symbol"));
+            assertEquals(2, scan.getJSONArray("targets").length());
+            assertEquals("AAA", scan.getJSONArray("targets").getJSONObject(0).getString("symbol"));
+            assertEquals(0, scan.getJSONObject("fetch_holds").length());
+        }
     }
 
     @Test public void scopedReasonsPreserveSpecificPartialFinancialBarriers() throws Exception {

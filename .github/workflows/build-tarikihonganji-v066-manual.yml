@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       stable_fieldtest_signing:
-        description: Sign fieldtest10 with the owner-managed key and verify its pinned certificate
+        description: Sign wp100trial with the owner-managed key and verify its pinned certificate
         type: boolean
         default: false
       audit_only:
@@ -99,7 +99,7 @@ jobs:
       - name: Verify tests and build independent APK
         working-directory: android-private
         env:
-          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test || (github.event_name == 'pull_request' && github.head_ref == 'integration/valuehunter-flexible-coverage') }}
+          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210')) }}
         run: |
           options=()
           if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then options+=(-PisolatedDeviceTest=true); fi
@@ -136,7 +136,7 @@ jobs:
       - name: Apply owner-managed signature
         if: github.event_name == 'workflow_dispatch' && inputs.stable_fieldtest_signing
         env:
-          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test || (github.event_name == 'pull_request' && github.head_ref == 'integration/valuehunter-flexible-coverage') }}
+          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210')) }}
           KEYSTORE_BASE64: ${{ secrets.VH_FIELDTEST_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.VH_FIELDTEST_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.VH_FIELDTEST_KEY_PASSWORD }}
@@ -164,14 +164,14 @@ jobs:
           mv "$signing_dir/verified.apk" "$apk"
       - name: Verify installable APK signature and app identity
         env:
-          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test || (github.event_name == 'pull_request' && github.head_ref == 'integration/valuehunter-flexible-coverage') }}
+          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210')) }}
         run: |
           apk=android-private/app/build/outputs/apk/debug/app-debug.apk
           buildtools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$buildtools/apksigner" verify --verbose --print-certs "$apk"
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
           suffix=diagnostic19
-          if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=fieldtest10; fi
+          if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=wp100trial; fi
           grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='30'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
@@ -182,7 +182,7 @@ jobs:
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ (inputs.isolated_device_test || (github.event_name == 'pull_request' && github.head_ref == 'integration/valuehunter-flexible-coverage')) && 'tarikihonganji-v0624-build30-fieldtest10-apk' || 'tarikihonganji-v0624-build30-diagnostic19-ui-fixed-apk' }}
+          name: ${{ (inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210'))) && 'tarikihonganji-v0624-build30-wp100trial-apk' || 'tarikihonganji-v0624-build30-diagnostic19-ui-fixed-apk' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt
