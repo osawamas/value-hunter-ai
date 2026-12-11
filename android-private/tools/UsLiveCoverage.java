@@ -25,6 +25,10 @@ public final class UsLiveCoverage {
     private static final java.util.Set<String> SEEN_HOSTS = new java.util.HashSet<>();
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && args[1].equals("--parallel-sample")) {
+            System.out.println(compareSample(new JSONObject(Files.readString(Path.of(args[0])))));
+            return;
+        }
         var directory = Path.of(args[0]);
         var report = new JSONObject().put("status", "inputs_unavailable").put("stage", "listing_scope").put("sources", SOURCES);
         try {
@@ -377,6 +381,37 @@ public final class UsLiveCoverage {
         report.put("stage", "valuation").put("status", status)
                 .put("financial_targets", targets.length()).put("financial_processed", processed)
                 .put("valuation", measured);
+    }
+
+    private static JSONObject compareSample(JSONObject sample) throws JSONException {
+        var day = java.time.LocalDate.parse(sample.getString("day"));
+        var quotes = sample.getJSONArray("quotes");
+        var prices = UsDeviceFinancials.prices(quotes);
+        var hash = UsReferenceAlerts.sha256(quotes.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var splits = new java.util.HashMap<String, java.time.LocalDate>();
+        var events = sample.getJSONObject("splits");
+        for (var keys = events.keys(); keys.hasNext();) {
+            var code = keys.next();
+            splits.put(code, java.time.LocalDate.parse(events.getString(code)));
+        }
+        var targets = sample.getJSONArray("targets");
+        var rows = new JSONArray();
+        var fetchHolds = new java.util.TreeMap<String, Integer>();
+        var facts = sample.getJSONObject("facts");
+        for (int i = 0; i < targets.length(); i++) {
+            var target = targets.getJSONObject(i);
+            var payload = facts.optJSONObject(target.getString("symbol"));
+            if (payload == null) continue;
+            var fetched = UsDeviceFinancials.assessFetch(target, payload, day);
+            if (!fetched.hold().isEmpty()) fetchHolds.merge(fetched.hold(), 1, Integer::sum);
+            if (fetched.row() != null) rows.put(fetched.row());
+        }
+        return compareParallelOperating(day, "Alpaca SIP sample", hash, rows, prices,
+                new UsScreen.Fx(day, sample.getDouble("fx")), splits, new JSONObject())
+                .put("sample_scope", targets.length()).put("sample_targets", targets)
+                .put("fetch_holds", new JSONObject(fetchHolds)).put("sec_failures", sample.getJSONArray("failures"))
+                .put("sec_fetch_ms", sample.getLong("sec_fetch_ms"))
+                .put("sec_and_fx_bytes", sample.getLong("sec_and_fx_bytes"));
     }
 
     private static JSONObject compareParallelOperating(java.time.LocalDate day, String source, String hash,
