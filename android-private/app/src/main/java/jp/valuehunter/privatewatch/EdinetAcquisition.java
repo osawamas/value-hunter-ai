@@ -21,9 +21,13 @@ final class EdinetAcquisition {
         return !EdinetDirectoryCache.timestampFresh(attemptedAt, now, HISTORICAL_RETRY_MILLIS);
     }
     record Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded,
-                    java.util.Map<String, ConfirmedEvidence> confirmedEvidence) {
+                    java.util.Map<String, ConfirmedEvidence> confirmedEvidence, boolean fullWindowFresh) {
         Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded) {
-            this(status,days,requiredDays,eligible,cached,downloaded,java.util.Map.of());
+            this(status,days,requiredDays,eligible,cached,downloaded,java.util.Map.of(),false);
+        }
+        Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded,
+                 java.util.Map<String, ConfirmedEvidence> confirmedEvidence) {
+            this(status,days,requiredDays,eligible,cached,downloaded,confirmedEvidence,false);
         }
         Progress {
             confirmedEvidence = java.util.Map.copyOf(confirmedEvidence);
@@ -268,9 +272,14 @@ final class EdinetAcquisition {
                 !blockedIds.contains(filing.documentId())
                 && !storedFacts.containsKey(filing.documentId())
                 && retry.getLong(filing.documentId(),0) <= nextCheck);
+        // Only evaluate the expensive full-window gate when a caller has evidence to consider.
+        boolean windowFresh = !confirmedEvidence.isEmpty()
+                && fullWindowFresh(index,first,last,System.currentTimeMillis(),cancelled);
+        if (cancelled.getAsBoolean())
+            return new Progress("paused",progress.present(),progress.required(),queue.size(),cached,downloaded);
         return new Progress(pending ? "documents_pending" : "evidence_only",
                 progress.present(),progress.required(),queue.size(),cached,downloaded,
-                confirmedEvidence);
+                confirmedEvidence,windowFresh);
     }
 
     // Full-window freshness is a separate gate, not proof that a filing is usable.
