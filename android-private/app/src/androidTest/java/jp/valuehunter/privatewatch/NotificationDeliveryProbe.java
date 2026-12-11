@@ -553,33 +553,48 @@ final class NotificationDeliveryProbe {
         var state = ScanWorker.prefs(instrumentation.getTargetContext());
         require(state.edit().remove(ValueAlertPreview.SETTINGS).commit(), "Cannot reset the meter fixture");
         openValueMeter(instrumentation, activity);
-        require(await(() -> findDialogText(instrumentation, "割安 · 60点以上") != null
-                && findDialogText(instrumentation, "かなり割安 · 75点以上") != null
-                && findDialogText(instrumentation, "超割安 · 85点以上") != null), "Bad meter defaults");
-        var slider = findDialogText(instrumentation, "下限スライダー 超割安 · 85点以上");
-        var value = new android.os.Bundle();
-        value.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 90);
-        require(slider != null && slider.performAction(
-                AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId(), value),
-                "Cannot change the highest threshold");
-        require(await(() -> findDialogText(instrumentation, "超割安 · 90点以上") != null), "Meter did not update");
-        var save = findDialogText(instrumentation, "境界を保存");
-        require(save != null && save.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Cannot save the threshold");
-        require(await(() -> "60,75,90".equals(state.getString(ValueAlertPreview.SETTINGS, ""))),
-                "Meter did not persist thresholds");
+        var main = (MainActivity) activity;
+        instrumentation.runOnMainSync(() -> {
+            var dialog = main.valueMeterDialogView();
+            require(dialog != null && control(dialog, "割安 · 60点以上", TextView.class) != null
+                    && control(dialog, "かなり割安 · 75点以上", TextView.class) != null
+                    && control(dialog, "超割安 · 85点以上", TextView.class) != null, "Bad meter defaults");
+            var slider = meterSlider(dialog, "下限スライダー 超割安 · 85点以上");
+            var value = new android.os.Bundle();
+            value.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 90);
+            require(slider != null && slider.performAccessibilityAction(
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId(), value),
+                    "Cannot change the highest threshold");
+            require(control(dialog, "超割安 · 90点以上", TextView.class) != null, "Meter did not update");
+            require(control(dialog, "境界を保存", Button.class).performClick(), "Cannot save the threshold");
+        });
+        require("60,75,90".equals(state.getString(ValueAlertPreview.SETTINGS, "")), "Meter did not persist thresholds");
         openValueMeter(instrumentation, activity);
-        require(await(() -> findDialogText(instrumentation, "超割安 · 90点以上") != null), "Saved threshold did not reopen");
-        var reset = findDialogText(instrumentation, "初期値に戻す");
-        require(reset != null && reset.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Cannot reset the meter");
-        require(await(() -> findDialogText(instrumentation, "超割安 · 85点以上") != null), "Reset did not restore defaults");
-        var recreation = new android.os.Bundle();
-        instrumentation.runOnMainSync(() -> instrumentation.callActivityOnSaveInstanceState(activity, recreation));
-        require("60,75,85".equals(recreation.getString("valueMeterDraft")),
-                "Uncommitted thresholds were lost from the activity state");
-        var cancel = findDialogText(instrumentation, "キャンセル");
-        require(cancel != null && cancel.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Cannot close the meter");
+        instrumentation.runOnMainSync(() -> {
+            var dialog = main.valueMeterDialogView();
+            require(dialog != null && control(dialog, "超割安 · 90点以上", TextView.class) != null,
+                    "Saved threshold did not reopen");
+            require(control(dialog, "初期値に戻す", Button.class).performClick(), "Cannot reset the meter");
+            require(control(dialog, "超割安 · 85点以上", TextView.class) != null, "Reset did not restore defaults");
+            var recreation = new android.os.Bundle();
+            instrumentation.callActivityOnSaveInstanceState(activity, recreation);
+            require("60,75,85".equals(recreation.getString("valueMeterDraft")),
+                    "Uncommitted thresholds were lost from the activity state");
+            require(control(dialog, "キャンセル", Button.class).performClick(), "Cannot close the meter");
+        });
         require("60,75,90".equals(state.getString(ValueAlertPreview.SETTINGS, "")),
                 "Cancel persisted the reset without saving");
+    }
+
+    private static android.widget.SeekBar meterSlider(View view, String description) {
+        if (view instanceof android.widget.SeekBar slider && description.equals(slider.getContentDescription())) return slider;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                var match = meterSlider(group.getChildAt(i), description);
+                if (match != null) return match;
+            }
+        }
+        return null;
     }
 
     private static void openValueMeter(Instrumentation instrumentation, android.app.Activity activity) {

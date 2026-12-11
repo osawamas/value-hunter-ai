@@ -48,6 +48,29 @@ public class UsFinancialFactsTest {
         assertEquals("shares_for_filing_missing", missingShares.hold());
         assertTrue(missingShares.row().getBoolean("operating_only"));
         assertEquals("40", missingShares.row().getString("shares"));
+        gaap.put("EarningsPerShareBasic", units("USD/shares", new JSONArray()
+                .put(row("2025-01-01", end, filed, K, "10-K", 1).put("val", new BigDecimal("0.05")))));
+        var parallel = UsDeviceFinancials.assessFetch(target, document, SESSION).row();
+        assertEquals("0.05", parallel.getJSONArray("meter_eps").getString(0));
+        assertTrue(parallel.has("parallel_operating"));
+        var price = java.util.Map.of("ABC", BigDecimal.ONE);
+        var fx = new UsScreen.Fx(SESSION, 150);
+        var control = new JSONObject(parallel.toString());
+        control.remove("parallel_operating");
+        var old = UsDeviceFinancials.screen(SESSION, UsDoltCloses.SOURCE, "a".repeat(64),
+                new JSONArray().put(control), price, fx, java.util.Map.of()).getJSONObject("reference_screen");
+        var result = UsDeviceFinancials.screen(SESSION, UsDoltCloses.SOURCE, "a".repeat(64),
+                new JSONArray().put(parallel), price, fx, java.util.Map.of()).getJSONObject("reference_screen");
+        assertEquals(1, old.getJSONObject("diagnostics").getInt("total_assessed"));
+        assertEquals(0, old.getJSONObject("meter_rows").getJSONArray(UsReferenceAlerts.meterKey("NYSE", 1, "ABC")).getInt(1));
+        assertEquals(1, result.getJSONObject("diagnostics").getInt("parallel_operating_new_candidates"));
+        var meter = result.getJSONObject("meter_rows").getJSONArray(UsReferenceAlerts.meterKey("NYSE", 1, "ABC"));
+        assertEquals(2, meter.getInt(1));
+        assertTrue(meter.getString(4).contains("PSR 0.05倍"));
+        var split = UsDeviceFinancials.screen(SESSION, UsDoltCloses.SOURCE, "a".repeat(64),
+                new JSONArray().put(parallel), price, fx, java.util.Map.of("ABC", SESSION.minusDays(1)));
+        assertEquals(0, split.getJSONObject("reference_screen").getJSONObject("diagnostics")
+                .getInt("parallel_operating_new_candidates"));
         gaap.put("Liabilities", units("USD", new JSONArray().put(row(null, end, filed, Q, "10-K", 500))));
         assertNull(UsFinancialFacts.operatingWithoutParentEquity(document, 1, SESSION));
     }

@@ -336,6 +336,8 @@ public final class UsLiveCoverage {
                 .put("sec_original_disclosure_attempts_by_group", new JSONArray(originals.attemptsByGroup))
                 .put("sec_original_disclosure_by_symbol", originals.outcomes);
         var measured = UsDeviceFinancials.scopedAssessment(day, closeSource, hash, checkpoint, prices, fx, splits, priceHistory);
+        report.put("parallel_operating_comparison",
+                compareParallelOperating(day, closeSource, hash, rows, prices, fx, splits, priceHistory));
         report.put("expanded_facts_comparison", compareFinancialInputs(day, closeSource, hash, rows,
                 prices, fx, splits, priceHistory, beforeExpandedFacts)
                 .put("changed_input_rows", beforeExpandedFacts.size()));
@@ -375,6 +377,36 @@ public final class UsLiveCoverage {
         report.put("stage", "valuation").put("status", status)
                 .put("financial_targets", targets.length()).put("financial_processed", processed)
                 .put("valuation", measured);
+    }
+
+    private static JSONObject compareParallelOperating(java.time.LocalDate day, String source, String hash,
+            JSONArray rows, java.util.Map<String, java.math.BigDecimal> prices, UsScreen.Fx fx,
+            java.util.Map<String, java.time.LocalDate> splits, JSONObject history) throws JSONException {
+        var baseline = new JSONArray();
+        int parallelRows = 0;
+        for (int i = 0; i < rows.length(); i++) {
+            var row = rows.getJSONObject(i);
+            if (row.has("parallel_operating")) {
+                row = new JSONObject(row.toString());
+                row.remove("parallel_operating");
+                parallelRows++;
+            }
+            baseline.put(row);
+        }
+        var quiet = new JSONObject(history.toString()).put("activity_audit", false);
+        long started = System.nanoTime();
+        var before = UsDeviceFinancials.screen(day, source, hash, baseline, prices, fx, splits, quiet);
+        long baselineMillis = (System.nanoTime() - started) / 1_000_000;
+        started = System.nanoTime();
+        var after = UsDeviceFinancials.screen(day, source, hash, rows, prices, fx, splits, quiet);
+        long updatedMillis = (System.nanoTime() - started) / 1_000_000;
+        return new JSONObject().put("session", day.toString()).put("price_sha256", hash)
+                .put("scoped_close_symbols", prices.size()).put("financial_input_rows", rows.length())
+                .put("parallel_operating_input_rows", parallelRows)
+                .put("before", before.getJSONObject("reference_screen").getJSONObject("diagnostics"))
+                .put("after", after.getJSONObject("reference_screen").getJSONObject("diagnostics"))
+                .put("before_screen_ms", baselineMillis).put("after_screen_ms", updatedMillis)
+                .put("comparison_network_bytes", 0);
     }
 
     private static JSONObject compareFinancialInputs(java.time.LocalDate day, String source, String hash,

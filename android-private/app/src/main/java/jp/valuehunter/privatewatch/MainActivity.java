@@ -1011,6 +1011,11 @@ public final class MainActivity extends Activity {
         }
     }
 
+    View valueMeterDialogView() {
+        return valueMeterDialog == null || !valueMeterDialog.isShowing()
+                ? null : valueMeterDialog.getWindow().getDecorView();
+    }
+
     private void showValueAlertMeter() {
         showValueAlertMeter(ValueAlertMeter.Thresholds.read(state.getString(ValueAlertPreview.SETTINGS, "")));
     }

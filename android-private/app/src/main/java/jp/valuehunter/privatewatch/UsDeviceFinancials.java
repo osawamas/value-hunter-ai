@@ -187,26 +187,27 @@ final class UsDeviceFinancials {
         if (figures == null) {
             // Preserve a separate alternative evidence row; never invent missing aggregate figures.
             var partial = UsFinancialFacts.partialValue(payload,cik,day);
-            if (Set.of("parent_equity_missing", "parent_equity_stale", "annual_profit_unconfirmed",
-                    "previous_annual_profit_unconfirmed", "current_ytd_profit_unconfirmed",
-                    "prior_ytd_profit_unconfirmed", "shares_for_filing_missing").contains(assessed.hold())
-                    && (partial == null || partial.eps().isEmpty() || partial.eps().get(0).signum() <= 0)) {
+            boolean alternativeAllowed = Set.of("parent_equity_missing", "parent_equity_stale",
+                    "annual_profit_unconfirmed", "previous_annual_profit_unconfirmed", "current_ytd_profit_unconfirmed",
+                    "prior_ytd_profit_unconfirmed", "shares_for_filing_missing").contains(assessed.hold());
+            JSONObject operatingRow = null;
+            if (alternativeAllowed) {
                 var operating = UsFinancialFacts.operatingWithoutParentEquity(payload, cik, day);
                 if (operating != null) {
                     var evidence = operating.evidence();
-                    var alternative = new JSONObject().put("partial_value", true).put("operating_only", true)
+                    operatingRow = new JSONObject().put("partial_value", true).put("operating_only", true)
                             .put("symbol", target.getString("symbol")).put("exchange", target.getString("exchange"))
                             .put("cik", cik).put("meter_evidence_version", METER_EVIDENCE_VERSION)
                             .put("share_date", operating.shareDate().toString()).put("equity_date", evidence.end().toString())
                             .put("filed", operating.filed().toString()).put("accession", operating.accession())
                             .put("shares", operating.shares().toPlainString()).put("meter_balance", operating.balance())
                             .put("operating_recovery", operatingJson(evidence)).put("strict_hold", assessed.hold());
-                    return new FetchAssessment(alternative.put("independent_facts", independent), assessed.hold());
+                    if (partial == null || partial.eps().isEmpty() || partial.eps().get(0).signum() <= 0) {
+                        return new FetchAssessment(operatingRow.put("independent_facts", independent), assessed.hold());
+                    }
                 }
             }
-            if (partial == null || !List.of("parent_equity_missing","shares_for_filing_missing",
-                    "annual_profit_unconfirmed","previous_annual_profit_unconfirmed","parent_equity_stale",
-                    "current_ytd_profit_unconfirmed","prior_ytd_profit_unconfirmed").contains(assessed.hold()))
+            if (partial == null || !alternativeAllowed)
                 return new FetchAssessment(independent.length() == 0 ? null :
                         activityRow(target).put("independent_only", true)
                                 .put("strict_hold", assessed.hold()).put("independent_facts", independent), assessed.hold());
@@ -220,6 +221,7 @@ final class UsDeviceFinancials {
                 .put("meter_eps",eps).put("meter_cash",partial.cash()==null?JSONObject.NULL:partial.cash())
                 .put("meter_balance",partial.balance()==null?JSONObject.NULL:partial.balance())
                 .put("strict_hold",assessed.hold());
+            if (operatingRow != null) row.put("parallel_operating", operatingRow);
             return new FetchAssessment(row.put("independent_facts", independent),assessed.hold());
         }
         var history = UsFinancialFacts.meterHistory(payload, day);
@@ -336,6 +338,7 @@ final class UsDeviceFinancials {
         int industryRows = 0, sectorCandidates = 0, sparseCandidates = 0;
         var peers = peerGroups(records, prices, splits, day, history);
         int historyAssessed = 0, operatingHistoryAssessed = 0;
+        int parallelOperatingSelected = 0, parallelOperatingNewCandidates = 0;
         int operatingRecoveryAssessed = 0, bookRecoveryAssessed = 0, missingEquityOperatingAssessed = 0;
         int[] flexibleTiers = new int[4], strictTiers = new int[4];
         var seen = new HashSet<String>();
@@ -574,6 +577,17 @@ final class UsDeviceFinancials {
                 if (score.confirmed() < 2 && simple != null && !fusionAdverse) {
                     score = simple;
                     simpleAdded++;
+                }
+                var operatingAlternative = row.optJSONObject("parallel_operating");
+                var alternativeScore = scoreParallelOperating(operatingAlternative, close, day, split, verifiedHistory);
+                if (!fusionAdverse && alternativeScore != null) {
+                    alternativeScore = UsDisclosureEvidence.adjust(alternativeScore, row, day);
+                    int priorLevel = score.level(ValueAlertMeter.DEFAULT);
+                    if (alternativeScore.level(ValueAlertMeter.DEFAULT) > priorLevel) {
+                        if (priorLevel == 0 && quantity > 0) parallelOperatingNewCandidates++;
+                        parallelOperatingSelected++;
+                        score = alternativeScore;
+                    }
                 }
                 if (score.confirmed() < 2) {
                     pending.put(symbol, ScreenHold.PARTIAL);
@@ -847,6 +861,8 @@ final class UsDeviceFinancials {
                 .put("us_sparse_peer_cycle_added", cycleAssessed)
                 .put("us_peer_or_cycle_non_value", peerNonValue)
                 .put("operating_history_recovery_assessed", operatingHistoryAssessed)
+                .put("parallel_operating_selected", parallelOperatingSelected)
+                .put("parallel_operating_new_candidates", parallelOperatingNewCandidates)
                 .put("operating_recovery_assessed", operatingRecoveryAssessed)
                 .put("book_recovery_assessed", bookRecoveryAssessed)
                 .put("missing_equity_operating_assessed", missingEquityOperatingAssessed)
@@ -1475,6 +1491,21 @@ final class UsDeviceFinancials {
         // valuation. Non-positive trailing profit limits this route to the first tier.
         return cap.multiply(BigDecimal.valueOf(2)).compareTo(equity) <= 0
                 ? new ValueAlertMeter.Score(65, 1, 3) : new ValueAlertMeter.Score(0, 0, 3);
+    }
+
+    private static ValueAlertMeter.Score scoreParallelOperating(JSONObject evidence, BigDecimal close,
+            LocalDate day, LocalDate split, boolean verifiedHistory) throws JSONException {
+        if (evidence == null || !reusable(evidence, day)) return null;
+        LocalDate shares;
+        try {
+            shares = LocalDate.parse(evidence.getString("share_date"));
+        } catch (JSONException | DateTimeParseException invalid) {
+            return null;
+        }
+        if (shares.isAfter(LocalDate.parse(evidence.getString("filed")))
+                || split != null && !split.isBefore(shares)) return null;
+        var score = recoverFromCashAndSales(evidence, close, day, false);
+        return score == null && verifiedHistory ? recoverFromCashAndSales(evidence, close, day, true) : score;
     }
 
     private static ValueAlertMeter.Score recoverFromCashAndSales(JSONObject row, BigDecimal close, LocalDate day,
