@@ -38,6 +38,7 @@ final class ApprovedUi {
     private String focus;
     private JSONArray candidates = new JSONArray();
     private boolean loading;
+    private boolean refreshPending;
     private String candidateRevision;
     private final Runnable pendingRefresh = this::refreshNow;
     private final Runnable startupCheck;
@@ -138,23 +139,42 @@ final class ApprovedUi {
 
     private void refreshNow() {
         if (closed) return;
-        publish();
+        if (loading) {
+            refreshPending = true;
+            return;
+        }
         var state = ScanWorker.prefs(activity);
         String revision = state.getLong(MarketUpdate.US_CLOSE.lastUpdate, 0) + ":"
                 + state.getLong(MarketUpdate.US_FINANCE.lastUpdate, 0) + ":"
                 + state.getString(ValueAlertPreview.SETTINGS, "");
-        if (loading || revision.equals(candidateRevision)) return;
-        candidateRevision = revision;
+        String status = activity.approvedStatus();
+        final JSONObject preferences;
+        try {
+            preferences = activity.approvedPreferences();
+        } catch (JSONException invalid) {
+            return;
+        }
+        boolean load = !revision.equals(candidateRevision);
         loading = true;
+        var previous = candidates;
         new Thread(() -> {
-            JSONArray results = loadCandidates();
+            JSONArray results = load ? loadCandidates() : previous;
+            String json = buildSnapshot(state, results, status, preferences);
             activity.runOnUiThread(() -> {
                 if (closed) return;
-                loading = false;
+                candidateRevision = revision;
                 candidates = results;
-                refreshNow();
+                loading = false;
+                if (json != null && !json.equals(lastSnapshot)) {
+                    lastSnapshot = json;
+                    view.evaluateJavascript("receive(JSON.parse(" + JSONObject.quote(json) + "))", null);
+                }
+                if (refreshPending) {
+                    refreshPending = false;
+                    refresh();
+                }
             });
-        }, "approved-ui-cached-candidates").start();
+        }, "approved-ui-snapshot").start();
     }
 
     private JSONArray loadCandidates() {
@@ -174,8 +194,7 @@ final class ApprovedUi {
         return results;
     }
 
-    private void publish() {
-        SharedPreferences state = ScanWorker.prefs(activity);
+    private String buildSnapshot(SharedPreferences state, JSONArray candidates, String status, JSONObject preferences) {
         try {
             String jpx = MarketUpdate.JPX.display(state);
             String us = MarketUpdate.US_CLOSE.display(state);
@@ -197,7 +216,7 @@ final class ApprovedUi {
             var seenUs = new java.util.HashMap<String, JSONObject>();
             var usNames = UsCompanyNames.read(activity);
             for (int i = 0; i < candidates.length(); i++) {
-                var row = candidates.getJSONObject(i);
+                var row = new JSONObject(candidates.getJSONObject(i).toString());
                 stocks.put(row);
                 seenUs.put(row.getString("code"), row);
             }
@@ -245,17 +264,13 @@ final class ApprovedUi {
             var data = new JSONObject().put("phase", phase).put("active", active).put("error", error)
                     .put("markets", markets).put("counts", countArray).put("stocks", stocks)
                     .put("stages", stages).put("events", notifications()).put("latest", latestText)
-                    .put("status", activity.approvedStatus()).put("log", DiagnosticLog.read(activity))
+                    .put("status", status).put("log", DiagnosticLog.read(activity))
                     .put("firstRun", !MarketNetwork.noticeRequired(activity)
                             && !state.getBoolean("brand_setup_confirmed", false))
-                    .put("prefs", activity.approvedPreferences());
-            String json = data.toString();
-            if (!json.equals(lastSnapshot)) {
-                lastSnapshot = json;
-                view.evaluateJavascript("receive(JSON.parse(" + JSONObject.quote(json) + "))", null);
-            }
+                    .put("prefs", preferences);
+            return data.toString();
         } catch (JSONException malformed) {
-            // Do not display a partially serialized snapshot.
+            return null;
         }
     }
 

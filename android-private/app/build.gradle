@@ -100,8 +100,8 @@ android {
             applicationIdSuffix '.diagnostic19'
             versionNameSuffix '-separate19'
             if (isolatedDeviceTest) {
-                applicationIdSuffix '.wp100trial'
-                versionNameSuffix '-wp100trial'
+                applicationIdSuffix '.wp100trial2'
+                versionNameSuffix '-wp100trial2'
             }
         }
     }

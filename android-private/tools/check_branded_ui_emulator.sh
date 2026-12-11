@@ -132,6 +132,8 @@ if [[ "$home_ready" != true ]]; then
     adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity' || true
     adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
     adb logcat -d -s 'AndroidRuntime:E' 'chromium:E' 'VhCinematic:I'
+    adb shell dumpsys activity lastanr > "brand-ui-artifacts/lastanr-${PROBE_API}.txt" 2>&1 || true
+    adb logcat -b events -d -s am_anr > "brand-ui-artifacts/anr-events-${PROBE_API}.txt" || true
     exit 1
 fi
 # Configuration changes can recreate the activity. Do not photograph the

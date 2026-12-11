@@ -1506,7 +1506,15 @@ final class UsDeviceFinancials {
                     || sales.compareTo(cap.multiply(BigDecimal.valueOf(2))) < 0) return null;
             return new ValueAlertMeter.Score(78, 2, 5, evidence);
         }
-        if (cash.compareTo(priorCash) < 0 || sales.compareTo(priorSales) < 0) return null;
+        if (cash.compareTo(priorCash) < 0 || sales.compareTo(priorSales) < 0) {
+            // Weakening operations plus both expensive multiples are enough for a non-match.
+            // A discount on either measure still needs the independent checks or price history.
+            if (row.optBoolean("operating_only") && cash.multiply(BigDecimal.valueOf(20)).compareTo(cap) < 0
+                    && cap.compareTo(sales.multiply(BigDecimal.valueOf(2))) > 0) {
+                return new ValueAlertMeter.Score(0, 0, 4, evidence + " · 前年比で営業CFまたは売上が低下");
+            }
+            return null;
+        }
         boolean lowPrice = cash.multiply(BigDecimal.TEN).compareTo(cap) >= 0 && sales.compareTo(cap) >= 0;
         boolean strongDiscount = cash.multiply(BigDecimal.valueOf(5)).compareTo(cap) >= 0
                 && sales.compareTo(cap.multiply(BigDecimal.valueOf(2))) >= 0 && balance == 100;

@@ -52,6 +52,25 @@ public class UsFinancialFactsTest {
         assertNull(UsFinancialFacts.operatingWithoutParentEquity(document, 1, SESSION));
     }
 
+    @Test public void weakeningOperationsWithTwoExpensiveMultiplesIsAnAssessedNonMatch() throws Exception {
+        var operating = new JSONObject().put("end", "2025-12-31")
+                .put("cash", "40").put("prior_cash", "60").put("sales", "400").put("prior_sales", "500");
+        var row = new JSONObject().put("symbol", "ABC").put("exchange", "NYSE").put("cik", 1)
+                .put("partial_value", true).put("operating_only", true).put("share_date", "2026-02-14")
+                .put("shares", "100").put("meter_balance", 100).put("operating_recovery", operating);
+        var fx = new UsScreen.Fx(SESSION, 150);
+        var prices = java.util.Map.of("ABC", BigDecimal.TEN);
+        var rows = new JSONArray().put(row);
+        var result = UsDeviceFinancials.screen(SESSION, UsDoltCloses.SOURCE, "a".repeat(64), rows, prices, fx, java.util.Map.of());
+        assertEquals(1, result.getJSONObject("reference_screen").getJSONObject("diagnostics").getInt("total_assessed"));
+        var meter = result.getJSONObject("reference_screen").getJSONObject("meter_rows").getJSONArray(UsReferenceAlerts.meterKey("NYSE", 1, "ABC"));
+        assertEquals(0, meter.getInt(1));
+        assertTrue(meter.getString(4).contains("PSR 2.50倍"));
+        var ambiguous = UsDeviceFinancials.screen(SESSION, UsDoltCloses.SOURCE, "a".repeat(64), rows,
+                java.util.Map.of("ABC", BigDecimal.valueOf(5)), fx, java.util.Map.of());
+        assertEquals(0, ambiguous.getJSONObject("reference_screen").getJSONObject("diagnostics").getInt("total_assessed"));
+    }
+
     @Test public void usesIndependentIfrsOperatingEvidenceForForeignFilers() throws Exception {
         var date = "2025-12-31";
         var filed = "2026-02-15";

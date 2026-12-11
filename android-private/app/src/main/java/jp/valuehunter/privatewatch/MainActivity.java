@@ -89,6 +89,9 @@ public final class MainActivity extends Activity {
     private TextView usCoverage;
     private Thread detailThread;
     private boolean communicationPreferenceSaved = true;
+    private boolean savingCommunication;
+    private static final java.util.concurrent.ExecutorService MARKET_SETTINGS =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
 
     private final SharedPreferences.OnSharedPreferenceChangeListener onChange = (prefs, name) -> render();
     private final Runnable onRouteChange = this::render;
@@ -107,7 +110,8 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(PAGE);
         getWindow().getDecorView().setSystemUiVisibility(0);
         state = ScanWorker.prefs(this);
-        ScanWorker.cancelLegacyApiWork(this);
+        var application = getApplicationContext();
+        MARKET_SETTINGS.execute(() -> ScanWorker.cancelLegacyApiWork(application));
 
         var scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -329,7 +333,7 @@ public final class MainActivity extends Activity {
         showDetail.setOnClickListener(view -> checkDetails());
 
         render();
-        installApprovedUi();
+        if (!MarketNetwork.noticeRequired(this)) installApprovedUi();
         scrollToFocus(getIntent().getStringExtra("focus"));
         String draft = saved == null ? null : saved.getString(METER_DRAFT);
         if (draft != null && !MarketNetwork.noticeRequired(this)) {
@@ -374,20 +378,34 @@ public final class MainActivity extends Activity {
     }
 
     private void applyMarketNetworkPreference(boolean allowed) {
-        communicationPreferenceSaved = MarketNetwork.setAllowed(this, allowed);
-        DiagnosticLog.record(this, DiagnosticLog.Area.NETWORK,
-                "相場通信の設定" + (communicationPreferenceSaved ? "を変更" : "を保存できず")
-                        + " · " + DiagnosticLog.route());
-        if (MarketNetwork.requested()) {
-            scheduleMarketChecks();
-        } else {
-            androidx.work.WorkManager.getInstance(this).cancelAllWork();
-            if (detailThread != null) {
-                detailThread.interrupt();
-                detail.setText("通信を停止した");
-            }
-        }
-        render();
+        if (savingCommunication) return;
+        savingCommunication = true;
+        networkSwitch.setEnabled(false);
+        wifiSwitch.setEnabled(false);
+        var application = getApplicationContext();
+        boolean watchJpx = monitorSwitch.isChecked();
+        MARKET_SETTINGS.execute(() -> {
+            boolean saved = MarketNetwork.setAllowed(application, allowed);
+            DiagnosticLog.record(application, DiagnosticLog.Area.NETWORK,
+                    "相場通信の設定" + (saved ? "を変更" : "を保存できず") + " · " + DiagnosticLog.route());
+            if (MarketNetwork.requested()) scheduleMarketChecks(application, watchJpx);
+            else androidx.work.WorkManager.getInstance(application).cancelAllWork();
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                savingCommunication = false;
+                communicationPreferenceSaved = saved;
+                if (!MarketNetwork.requested() && detailThread != null) {
+                    detailThread.interrupt();
+                    detail.setText("通信を停止した");
+                }
+                if (MarketNetwork.noticeRequired(this)) showCommunicationNotice(true);
+                else if (approvedUi == null && saved) {
+                    installApprovedUi();
+                    scrollToFocus(getIntent().getStringExtra("focus"));
+                }
+                render();
+            });
+        });
     }
 
     private void showSecContactSettings() {
@@ -519,14 +537,21 @@ public final class MainActivity extends Activity {
 
     private void scheduleMarketChecks() {
         if (!MarketNetwork.requested()) return;
-        if (monitorSwitch.isChecked() || JpxWatchWorker.enabled(this)) {
-            JpxWatchWorker.setEnabled(this, monitorSwitch.isChecked());
-            if (monitorSwitch.isChecked() && !MarketCoverage.JPX.available(state)) {
-                JpxWatchWorker.ensureInitialCheck(this);
+        var application = getApplicationContext();
+        boolean watchJpx = monitorSwitch.isChecked();
+        MARKET_SETTINGS.execute(() -> scheduleMarketChecks(application, watchJpx));
+    }
+
+    private static void scheduleMarketChecks(android.content.Context context, boolean watchJpx) {
+        if (!MarketNetwork.requested()) return;
+        if (watchJpx || JpxWatchWorker.enabled(context)) {
+            JpxWatchWorker.setEnabled(context, watchJpx);
+            if (watchJpx && !MarketCoverage.JPX.available(ScanWorker.prefs(context))) {
+                JpxWatchWorker.ensureInitialCheck(context);
             }
         }
-        UsDailyWorker.schedule(this);
-        UsListingArchiveWorker.schedule(this);
+        UsDailyWorker.schedule(context);
+        UsListingArchiveWorker.schedule(context);
     }
 
     @Override protected void onResume() {
@@ -582,9 +607,9 @@ public final class MainActivity extends Activity {
         boolean connected = MarketNetwork.allowed();
         boolean awaitingNotice = MarketNetwork.noticeRequired(this);
         networkSwitch.setChecked(MarketNetwork.requested());
-        networkSwitch.setEnabled(!awaitingNotice);
+        networkSwitch.setEnabled(!awaitingNotice && !savingCommunication);
         wifiSwitch.setChecked(MarketNetwork.wifiOnly());
-        wifiSwitch.setEnabled(!awaitingNotice);
+        wifiSwitch.setEnabled(!awaitingNotice && !savingCommunication);
         boolean active = monitorSwitch.isChecked();
         String status = !MarketNetwork.requested() ? "通信オフ · 自動更新・手動更新を停止中"
                 : MarketNetwork.waitingForWifi() ? "Wi-Fi接続待ち · 更新を一時停止中"
