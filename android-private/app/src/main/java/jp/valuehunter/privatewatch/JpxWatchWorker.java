@@ -538,6 +538,8 @@ public final class JpxWatchWorker extends Worker {
                     "jpx-assessment.json"));
             DiagnosticLog.record(getApplicationContext(), DiagnosticLog.Area.JPX,
                     "東証判定可能数実測 · 取引日 " + report.date() + " · " + assessment);
+            if (meter.issuerTotalsShadow() != null)
+                assessment.put("issuer_totals_shadow", meter.issuerTotalsShadow());
             UsDailyWorker.writeSnapshot(file, assessment.put("financial_reason_by_issuer", financeReasons));
         } catch (IOException | JSONException invalid) {
             DiagnosticLog.record(getApplicationContext(), DiagnosticLog.Area.JPX, "東証判定可能数の集計を保留");
@@ -577,7 +579,9 @@ public final class JpxWatchWorker extends Worker {
         }
     }
 
-    record MeterPair(JSONObject rows, ValueAlertPreview.Session prior) {}
+    record MeterPair(JSONObject rows, ValueAlertPreview.Session prior, JSONObject issuerTotalsShadow) {
+        MeterPair(JSONObject rows, ValueAlertPreview.Session prior) { this(rows, prior, null); }
+    }
 
     static MeterPair saveMeter(SharedPreferences state, SharedPreferences.Editor edit, JpxDailyCheck.Comparison comparison,
                                JpxDailyCheck.Screening screen, JpxAutomaticFinance.Batch finance, JpxShareRights rights) {
@@ -596,7 +600,19 @@ public final class JpxWatchWorker extends Worker {
                     ? comparison.previousMeterRows(screen, finance, rights, history) : null;
             ValueAlertPreview.save(state, edit, market, date, "JPX", rows, priorRows);
             var prior = priorRows == null ? null : ValueAlertPreview.session(expected, "JPX", priorRows);
-            return new MeterPair(rows, prior);
+            JSONObject shadow = null;
+            if (history.operatingPeersEnabled() && finance.entries().values().stream()
+                    .anyMatch(entry -> JpxAutomaticFinance.SHARE_BASIS_HOLD.equals(entry.hold()))) {
+                try {
+                    // Use the completed production rows: only still-unassessed issuers
+                    // can count as additional recoveries. Never mutate notification rows.
+                    shadow = comparison.marketActivityAudit(screen, finance, rights, rows, history)
+                            .optJSONObject("issuer_totals_shadow");
+                } catch (JSONException | RuntimeException unavailable) {
+                    // Optional shadow diagnostics must not prevent the normal meter save.
+                }
+            }
+            return new MeterPair(rows, prior, shadow);
         } catch (JSONException unavailable) {
             return null;
         }
