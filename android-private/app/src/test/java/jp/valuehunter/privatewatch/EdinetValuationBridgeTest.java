@@ -90,4 +90,38 @@ public class EdinetValuationBridgeTest {
         assertNull(result.candidate());
         assertNull(EdinetValuationBridge.review(evidence(),"1234",DAY,completeRights(),Map.of(DAY,clear),"9999",page,coverage).candidate());
     }
+
+    @Test public void acquiredFreshnessCannotBypassDisclosureOrRightsChecks() {
+        var progress = new EdinetAcquisition.Progress("evidence_only",490,490,1,1,0,
+                Map.of("1234",evidence()),true);
+        assertNull(EdinetValuationBridge.reviewAcquired(progress,"1234",DAY,null,Map.of(),
+                null,null,null).candidate());
+        assertNull(EdinetValuationBridge.reviewAcquired(progress,"1234",DAY,completeRights(),Map.of(),
+                null,null,null).candidate());
+        assertNull(EdinetValuationBridge.reviewAcquired(progress,"9999",DAY,completeRights(),Map.of(),
+                null,null,null).candidate());
+        var coverage = new JpxIssuerArchive.Review(FILING.submitted().toLocalDate(),DAY.minusDays(1));
+        var page = new JpxIssuerArchive.Page(java.util.List.of());
+        var updates = Map.of(DAY,new JpxDisclosureCalendar.Day(java.util.Set.of(),java.util.Set.of(),java.util.Set.of()));
+        var result = EdinetValuationBridge.reviewAcquired(progress,"1234",DAY,completeRights(),updates,
+                "1234",page,coverage);
+        assertNotNull(result.candidate());
+        assertEquals("publication_window_fresh_review_required",result.hold());
+    }
+
+    @Test public void issuerPageDetectsEventsButNeverCertifiesAbsence() {
+        var start = FILING.submitted().toLocalDate();
+        assertEquals("archive_unavailable",EdinetBackgroundWorker.archiveAdverseFinding(null,start,DAY));
+        assertEquals("archive_coverage_unverified",EdinetBackgroundWorker.archiveAdverseFinding(
+                new JpxIssuerArchive.Page(java.util.List.of()),start,DAY));
+        var split = new JpxIssuerArchive.Disclosure(start,"株式分割のお知らせ",null,null,false);
+        var annual = new JpxIssuerArchive.Disclosure(DAY,"2026年3月期 決算短信",null,null,true);
+        assertEquals("share_basis_review_required",EdinetBackgroundWorker.archiveAdverseFinding(
+                new JpxIssuerArchive.Page(java.util.List.of(annual,split)),start,DAY));
+        assertEquals("new_annual_review_required",EdinetBackgroundWorker.archiveAdverseFinding(
+                new JpxIssuerArchive.Page(java.util.List.of(annual)),start,DAY));
+        var future = new JpxIssuerArchive.Disclosure(DAY.plusDays(1),"株式分割のお知らせ",null,null,false);
+        assertEquals("archive_coverage_unverified",EdinetBackgroundWorker.archiveAdverseFinding(
+                new JpxIssuerArchive.Page(java.util.List.of(future)),start,DAY));
+    }
 }
