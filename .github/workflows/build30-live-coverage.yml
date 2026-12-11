@@ -139,6 +139,7 @@ jobs:
           run-id: ${{ inputs.replay_listing_run_id }}
           github-token: ${{ github.token }}
       - name: Replay verified current or historical US listing pair
+        if: ${{ !inputs.us_minimum_sample_only }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPLAY_BRANCH: ${{ github.head_ref || github.ref_name }}
@@ -270,6 +271,7 @@ jobs:
           status = {
               "session": report["session"], "scope": report["sample_scope"],
               "closes": report["scoped_close_symbols"], "history": comparison["price_history_rows"],
+              "fx_source": report["fx_source"],
               "formal": [before["total_assessed"], after["total_assessed"]],
               "tiers": [[a+b for a,b in zip(row["strict_tiers"], row["flexible_tiers"])] for row in (before, after)],
               "changed": changed, "lost": sorted(first.keys() - last.keys()),

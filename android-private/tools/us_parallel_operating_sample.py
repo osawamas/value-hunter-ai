@@ -1,5 +1,7 @@
 """Collect a small fixed US sample for the same-input operating comparison."""
+from csv import DictReader
 from datetime import date, timedelta
+from decimal import Decimal
 import json
 import os
 import re
@@ -15,6 +17,29 @@ from us_sec_original_cover import verify
 
 SYMBOLS = set("AAL AAPL ABNB BBY BWA CCL CROX CVS DELL ETSY F FSLR GM HBI HPQ IBM JBL KSS MAT MU NKE PARA PYPL TGT UAL WBA WDC ZM".split())
 
+
+def daily_fx(day):
+    def get(url):
+        with build_opener(NoRedirect()).open(Request(url, headers={"User-Agent": "ValueHunterMarketReplay/1"}),
+                                             timeout=10) as response:
+            return response.read(16_384)
+
+    try:
+        raw = get(f"https://api.frankfurter.dev/v2/rates?date={day}&base=USD&quotes=JPY")
+        rates = json.loads(raw)
+        if len(rates) == 1 and (rates[0]["date"], rates[0]["base"], rates[0]["quote"]) == (str(day), "USD", "JPY"):
+            rate = Decimal(str(rates[0]["rate"]))
+            if rate.is_finite() and rate > 0:
+                return float(rate), "frankfurter", len(raw)
+    except (OSError, ValueError, ArithmeticError, KeyError):
+        pass
+    raw = get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXJPUS&cosd={day}&coed={day}")
+    for row in DictReader(raw.decode().splitlines()):
+        if row.get("observation_date") == str(day) and row.get("DEXJPUS") not in (None, ".", ""):
+            rate = Decimal(row["DEXJPUS"])
+            if rate.is_finite() and rate > 0:
+                return float(rate), "FRED DEXJPUS", len(raw)
+    raise ValueError("No exact-session USD/JPY reference")
 
 def main(root, day):
     agent = os.environ["SEC_USER_AGENT"].strip()
@@ -56,9 +81,8 @@ def main(root, day):
     if splits is None or splits.get("NFLX") != "2025-11-17" or not quotes:
         raise ValueError(f"Unverified prices or splits: {quote_status['status']}/{split_status['status']}")
     splits = {symbol: effective for symbol, effective in splits.items() if symbol in scope}
-    rates = read(f"https://api.frankfurter.dev/v2/rates?date={day}&base=USD&quotes=JPY")
-    if len(rates) != 1 or (rates[0]["date"], rates[0]["base"], rates[0]["quote"]) != (str(day), "USD", "JPY"):
-        raise ValueError("Unexpected USD/JPY session")
+    fx, fx_source, fx_bytes = daily_fx(day)
+    bytes_read += fx_bytes
     facts = {}
     failures = []
     started = time.monotonic()
@@ -86,7 +110,7 @@ def main(root, day):
     except (OSError, ValueError):
         pass  # The no-history comparison remains meaningful.
     root.write_text(json.dumps({"day": str(day), "targets": targets, "quotes": quotes, "splits": splits,
-                                "fx": rates[0]["rate"], "facts": facts, "failures": failures,
+                                "fx": fx, "fx_source": fx_source, "facts": facts, "failures": failures,
                                 "sec_fetch_ms": sec_fetch_ms,
                                 "history": {"date": str(day), "benchmark": "IWV", "one_year_price_ratio": ratios},
                                 "sec_and_fx_bytes": bytes_read}))

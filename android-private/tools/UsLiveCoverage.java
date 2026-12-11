@@ -473,7 +473,7 @@ public final class UsLiveCoverage {
         return compareParallelOperating(day, "Alpaca SIP sample", hash, rows, prices,
                 new UsScreen.Fx(day, sample.getDouble("fx")), splits, new JSONObject())
                 .put("minimum_evidence_comparison", minimum)
-                .put("sample_scope", targets.length()).put("sample_targets", targets)
+                .put("sample_scope", targets.length()).put("fx_source", sample.optString("fx_source")).put("sample_targets", targets)
                 .put("fetch_holds", new JSONObject(fetchHolds)).put("sec_failures", sample.getJSONArray("failures"))
                 .put("sec_fetch_ms", sample.getLong("sec_fetch_ms"))
                 .put("sec_and_fx_bytes", sample.getLong("sec_and_fx_bytes"))
