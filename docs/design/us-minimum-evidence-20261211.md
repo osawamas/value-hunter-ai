@@ -30,3 +30,7 @@ Draft PR #163。基準 f0b10786。実装 595af36d、c08bb0b2。単体試験 5fe8
 Huawei API 28・WP100 Titan API 35では、旧版を保持し、該当パッケージ未導入端末で試作を起動する。通信許可・拒否、日米の監視と診断、通知の無音・点灯・重複、再起動後の履歴を確認する。「監視レポート → 端末の詳細診断 → 共有」から、端末・OS・発生時刻と起動または点灯観測行を添付する。
 
 [負の純資産の条件を分離した後の比較](https://github.com/osawamas/value-hunter-ai/actions/runs/48789766628/artifacts/16523964168) でも20/24 (83.33%)から20/24、三段階1/0/1、純増0、消失0。DELLを含め評価表示の変更はない。財務取得時の厳格経路の株数保留3件は、最終未判定4件と重複する別指標。比較時の判定は39ms・9msの単発値。通信量削減・実機高速化は未測定。日本株は同一日の終値3,658件を取得したが財務再判定未実施。
+
+[署名付き試作APK](https://github.com/osawamas/value-hunter-ai/actions/runs/48790150278/artifacts/16525490804) 0.6.24-test-wp100trial3、Build 31、jp.valuehunter.privatewatch.wp100trial3、min API 26。ビルド元PR検証用コミット 35b817947b7ab0d2a86c74afa138ce7622985a9e。保存期限 2026-12-18 22:16 JST。APK SHA-256 8f395b732d883633aa39367a5d083196a57d5bf6f7cee92d960d0f155f4c08db。署名 SHA-256 ff3137cd1f71dcc0a73e5737b66c92a7d14904b53cb97ce04914d24410f5ec4a。今回の証明書は既配布の同ID・Build 31と異なるため上書き不可。署名検査で使用する Android Build Tools 新旧の出力表記に対応した。署名付き試作のCIは合格、固定鍵は未検証。
+
+[通知再試験](https://github.com/osawamas/value-hunter-ai/actions/runs/48789135355) API 28合格、34は archive_repair_prep のInstrumentation接続失敗、35は診断コピーのスクロール検査で失敗。[画面回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48789135391) API 35合格、28はUI階層取得と撮影に失敗。[米国回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48790150282) 合格。
