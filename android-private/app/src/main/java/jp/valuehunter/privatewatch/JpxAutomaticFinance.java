@@ -34,7 +34,12 @@ final class JpxAutomaticFinance {
     private static final long MAX_INITIAL_NANOS = TimeUnit.SECONDS.toNanos(165);
     private static final int RECHECK_DAYS = 21;
     private static final int RETRY_MISSING_DAYS = 7;
+    private static final int ANNUAL_PARSER_VERSION = 5;
+    private static final int SHARE_BASIS_REVIEW_VERSION = 5;
+    static final String SHARE_BASIS_HOLD = "株式分割・併合等の開示を確認中";
+    private static final String ANNUAL_PARSE_HOLD = "通期EPS・BPSを照合できなかった";
     private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
+    private static final String SHARE_REVIEW_PREFIX = "official-share-review-v1:";
     private static final String PREFIX = "annual-";
     private static final String RETRY_PREFIX = "retry-after-";
     private static final String MISSING_RETRY_PREFIX = "repair-after-";
@@ -42,7 +47,17 @@ final class JpxAutomaticFinance {
     private static final String ARCHIVE_RETRY = "archive-retry-after";
 
     record Entry(LocalDate checkedThrough, JpxAnnualSummary.Annual annual, String hold,
-                 JpxAnnualSummary.Annual previousAnnual) {
+                 JpxAnnualSummary.Annual previousAnnual, List<JpxDisclosureEvidence.Event> events,
+                 int parserVersion) {
+        Entry(LocalDate checkedThrough, JpxAnnualSummary.Annual annual, String hold,
+              JpxAnnualSummary.Annual previousAnnual, List<JpxDisclosureEvidence.Event> events) {
+            this(checkedThrough, annual, hold, previousAnnual, events, ANNUAL_PARSER_VERSION);
+        }
+
+        Entry(LocalDate checkedThrough, JpxAnnualSummary.Annual annual, String hold,
+              JpxAnnualSummary.Annual previousAnnual) {
+            this(checkedThrough, annual, hold, previousAnnual, List.of());
+        }
         Entry(LocalDate checkedThrough, JpxAnnualSummary.Annual annual, String hold) {
             this(checkedThrough, annual, hold, null);
         }
@@ -53,10 +68,17 @@ final class JpxAutomaticFinance {
         }
 
         String failure(String code, LocalDate day, Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
-            if (annual == null || !hold.isEmpty()) return hold;
             var asOf = annualFor(day);
-            if (asOf == null) return "立会日時点の通期決算なし";
-            if (asOf.eps().signum() <= 0 || asOf.bps().signum() <= 0) return "実績EPS・BPSのいずれかがゼロ以下";
+            String failure = evidenceFailure(code, day, updates);
+            if (!failure.isEmpty() || asOf == null) return failure;
+            if (asOf.eps().signum() <= 0 || asOf.bps() != null && asOf.bps().signum() <= 0)
+                return "実績EPS・BPSのいずれかがゼロ以下";
+            return "";
+        }
+
+        String evidenceFailure(String code, LocalDate day, Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
+            if (annual == null || !hold.isEmpty()) return hold;
+            if (annualFor(day) == null) return "立会日時点の通期決算なし";
             for (LocalDate next = checkedThrough.plusDays(1); !next.isAfter(day); next = next.plusDays(1)) {
                 var update = updates.get(next);
                 if (update == null) return "TDnet日次開示の確認待ち";
@@ -68,9 +90,13 @@ final class JpxAutomaticFinance {
     }
 
     record Batch(Map<String, Entry> entries, Map<LocalDate, JpxDisclosureCalendar.Day> updates,
-                 int budget, int fetched, boolean continueInitial) {
+                 int budget, int fetched, boolean continueInitial, long archiveResumeAt) {
+        Batch(Map<String, Entry> entries, Map<LocalDate, JpxDisclosureCalendar.Day> updates,
+              int budget, int fetched, boolean continueInitial) {
+            this(entries, updates, budget, fetched, continueInitial, 0);
+        }
         Batch(Map<String, Entry> entries, Map<LocalDate, JpxDisclosureCalendar.Day> updates, int budget, int fetched) {
-            this(entries, updates, budget, fetched, false);
+            this(entries, updates, budget, fetched, false, 0);
         }
         static Batch empty() { return new Batch(Map.of(), Map.of(), 0, 0); }
 
@@ -92,21 +118,89 @@ final class JpxAutomaticFinance {
 
     private JpxAutomaticFinance() {}
 
+    @FunctionalInterface
+    interface AcquisitionAudit {
+        void record(String code, String stage, String source, String result);
+    }
+
     static Batch refresh(Context context, JpxDailyCheck.Comparison comparison, JpxShareRights rights,
                          BooleanSupplier stopped) {
+        return refresh(context, comparison, rights, stopped, null);
+    }
+
+    static Batch refresh(Context context, JpxDailyCheck.Comparison comparison, JpxShareRights rights,
+                         BooleanSupplier stopped, AcquisitionAudit audit) {
         var state = context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE);
         var report = comparison.latest();
         var session = new JpxIssuerArchive.Session();
         // The company archive receives the current TDnet documents on the following day.
         // Use completed archive days and reconcile later dates against the dated TDnet lists.
         LocalDate through = LocalDate.now(TOKYO).minusDays(2);
+        var history = JpxHistoryReference.load(context);
         return refresh(state, report, through, new Sources() {
+            private int originalBudget = 3;
+
+            @Override public boolean verifyActivity(JpxDisclosureEvidence.Event event) {
+                if (originalBudget == 0 || stopped.getAsBoolean()
+                        || !JpxDisclosureEvidence.verifiable(event.kind())) return false;
+                originalBudget--;
+                try {
+                    return JpxDisclosureEvidence.supportsOriginal(event,
+                            JpxCorporateActionDate.readPdf(java.net.URI.create(event.source()), context));
+                } catch (JpxIssuerArchive.HttpFailure unavailable) {
+                    if (unavailable.status == 429 || unavailable.status == 503) originalBudget = 0;
+                    return false;
+                } catch (IOException unavailable) {
+                    return false;
+                }
+            }
+
+            @Override public void exploration(String code, String outcome) {
+                if (audit != null) audit.record(code, "exploration", JpxIssuerArchive.archiveEndpoint(), outcome);
+            }
+
+            @Override public LocalDate historyCheckpoint(String code) {
+                return history.recoveryCheckpoint(code, report.date());
+            }
+
             @Override public JpxIssuerArchive.Page archive(String code) throws IOException {
-                return session.archive(code);
+                if (audit == null) return session.archive(code);
+                var source = JpxIssuerArchive.archiveEndpoint();
+                try {
+                    var page = session.archive(code);
+                    audit.record(code, "company_archive", source, page == null ? "archive_parse_rejected" : "parsed");
+                    return page;
+                } catch (IOException failure) {
+                    audit.record(code, "company_archive", source, acquisitionFailure(failure));
+                    throw failure;
+                }
+            }
+
+            @Override public boolean hasShareAdjustments(String code) {
+                return rights.adjustments().stream().anyMatch(action -> action.code().equals(code));
+            }
+
+            @Override public String shareAdjustmentRevision(String code, LocalDate basisEnd) {
+                return rights.adjustments().stream()
+                        .filter(action -> action.code().equals(code) && action.exDay().isAfter(basisEnd))
+                        .map(action -> action.exDay() + "/" + action.recordDay() + "/"
+                                + action.oldShares().stripTrailingZeros().toPlainString() + "/"
+                                + action.newShares().stripTrailingZeros().toPlainString())
+                        .distinct().sorted().collect(Collectors.joining(","));
             }
 
             @Override public String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException {
-                return session.annual(disclosure.annualLink());
+                var link = disclosure.annualLink();
+                if (audit == null) return session.annual(link);
+                String code = link.getPath().split("/")[2].substring(0, 4);
+                try {
+                    String body = session.annual(link);
+                    audit.record(code, "inline_xbrl_download", link.toString(), "received");
+                    return body;
+                } catch (IOException failure) {
+                    audit.record(code, "inline_xbrl_download", link.toString(), acquisitionFailure(failure));
+                    throw failure;
+                }
             }
 
             @Override public LocalDate effective(JpxIssuerArchive.Disclosure disclosure) throws IOException {
@@ -149,6 +243,93 @@ final class JpxAutomaticFinance {
                 comparison.previous() == null ? report.date() : comparison.previous().date());
     }
 
+    private static final String FEED_URL =
+            "https://raw.githubusercontent.com/osawamas/value-hunter-ai/jpx-finance-feed/finance.json";
+    private static final String FEED_CHECKED = "official-finance-feed-checked";
+    private static final int MAX_FEED_BYTES = 8_000_000;
+
+    /** Refresh derived official filings without bypassing the existing date or share-basis checks. */
+    static void refreshPublishedFinance(Context context, BooleanSupplier stopped) {
+        var state = context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        long checked = state.getLong(FEED_CHECKED, 0);
+        if (stopped.getAsBoolean() || checked <= now && now - checked < TimeUnit.MINUTES.toMillis(30)) return;
+        javax.net.ssl.HttpsURLConnection connection = null;
+        try {
+            connection = MarketNetwork.open(new java.net.URL(FEED_URL));
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(10000);
+            connection.setInstanceFollowRedirects(false);
+            String previousTag = state.getString("official-finance-feed-etag", "");
+            if (!previousTag.isEmpty()) connection.setRequestProperty("If-None-Match", previousTag);
+            int status = MarketNetwork.response(connection);
+            if (status == 304) {
+                if (!stopped.getAsBoolean()) state.edit().putLong(FEED_CHECKED, now).apply();
+                return;
+            }
+            if (status != 200) throw new IOException("HTTP " + status);
+            var bytes = new java.io.ByteArrayOutputStream();
+            try (var stream = MarketNetwork.input(connection)) {
+                byte[] buffer = new byte[8192];
+                for (int count; (count = stream.read(buffer)) != -1;) {
+                    if (stopped.getAsBoolean()) return;
+                    if (bytes.size() + count > MAX_FEED_BYTES) throw new IOException("JPX feed exceeds limit");
+                    bytes.write(buffer, 0, count);
+                }
+            }
+            var rows = publishedRows(bytes.toString("UTF-8"));
+            var edit = state.edit();
+            LocalDate through = LocalDate.now(TOKYO).minusDays(2);
+            int added = 0;
+            for (var codes = rows.keys(); codes.hasNext();) {
+                if (stopped.getAsBoolean()) return;
+                String code = codes.next();
+                var incoming = decodeEntry(rows.getJSONObject(code), code, through);
+                var current = read(state, code, LocalDate.MAX);
+                if (incoming == null || incoming.annual() == null || !incoming.hold().isEmpty()
+                        || !incoming.annual().usable(through)
+                        || incoming.parserVersion() != ANNUAL_PARSER_VERSION
+                        || current != null && (!incoming.checkedThrough().isAfter(current.checkedThrough())
+                        || current.annual() != null && incoming.annual().released().isBefore(current.annual().released()))) continue;
+                edit.putString(PREFIX + code, encode(incoming).toString());
+                added++;
+            }
+            if (stopped.getAsBoolean()) return;
+            String tag = MarketNetwork.header(connection, "ETag");
+            if (!edit.putString("official-finance-feed-etag", tag == null ? "" : tag)
+                    .putLong(FEED_CHECKED, now).commit()) throw new IOException("JPX feed save failed");
+            DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "配信の公式財務を保存 " + added + "件");
+        } catch (IOException | JSONException | IllegalArgumentException | java.time.DateTimeException failure) {
+            if (!stopped.getAsBoolean()) {
+                state.edit().putLong(FEED_CHECKED, now).apply();
+                DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "公式財務配信を保留 · "
+                        + failure.getClass().getSimpleName() + " · " + failure.getMessage());
+            }
+        } finally {
+            if (connection != null) MarketNetwork.close(connection);
+        }
+    }
+
+    static JSONObject publishedRows(String body) throws JSONException {
+        var json = new JSONObject(body);
+        if (json.getInt("schema") != 1) throw new JSONException("Unknown JPX feed version");
+        var rows = json.getJSONObject("rows");
+        if (rows.length() < 1 || rows.length() > 5000) throw new JSONException("Unexpected JPX feed size");
+        for (var codes = rows.keys(); codes.hasNext();) {
+            String code = codes.next();
+            if (!code.matches("[0-9][0-9A-Z]{3}")) throw new JSONException("Invalid JPX issuer");
+            var row = rows.getJSONObject(code);
+            if (!JpxIssuerArchive.annualSource(row.getString("source"), code))
+                throw new JSONException("Invalid JPX filing source");
+        }
+        return rows;
+    }
+
+    private static String acquisitionFailure(IOException failure) {
+        return failure instanceof JpxIssuerArchive.HttpFailure http ? "http_" + http.status
+                : failure.getClass().getSimpleName();
+    }
+
     static Set<String> failedAcquisitions(Context context) {
         var state = context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE);
         var failed = new java.util.HashSet<String>();
@@ -163,9 +344,20 @@ final class JpxAutomaticFinance {
         return refresh(state, report, LocalDate.now(TOKYO).minusDays(2), null, () -> true);
     }
 
+    /** Check dated amendments for downloaded rows before starting issuer-by-issuer acquisition. */
+    static Batch reconcileCached(Context context, JpxDailyCheck.Report report, BooleanSupplier stopped) {
+        var state = context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE);
+        return refresh(state, report, LocalDate.now(TOKYO).minusDays(2), null, stopped);
+    }
+
     interface Sources {
         JpxIssuerArchive.Page archive(String code) throws IOException;
         String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException;
+        default boolean verifyActivity(JpxDisclosureEvidence.Event event) { return false; }
+        default void exploration(String code, String outcome) {}
+        default LocalDate historyCheckpoint(String code) { return null; }
+        default boolean hasShareAdjustments(String code) { return false; }
+        default String shareAdjustmentRevision(String code, LocalDate basisEnd) { return ""; }
         default LocalDate effective(JpxIssuerArchive.Disclosure disclosure) throws IOException { return null; }
         default JpxShareRights.Adjustment adjustment(String code, JpxIssuerArchive.Disclosure disclosure)
                 throws IOException { return null; }
@@ -196,26 +388,58 @@ final class JpxAutomaticFinance {
             entries.put(code, entry);
             LocalDate tomorrow = entry.checkedThrough().plusDays(1);
             if (entry.annual() != null && entry.hold().isEmpty() && tomorrow.isBefore(earliest)) earliest = tomorrow;
+            if (sources != null && entry.annual() != null && entry.annual().operating() != null
+                    && SHARE_BASIS_HOLD.equals(entry.hold())) {
+                LocalDate checkpoint = sources.historyCheckpoint(code);
+                if (checkpoint != null && checkpoint.plusDays(1).isBefore(earliest)) earliest = checkpoint.plusDays(1);
+            }
         }
         var updates = JpxDisclosureCalendar.refresh(state, report.date(), earliest, stopped,
                 disclosureLoader, recheckFrom);
         long now = clock.getAsLong();
-        if (sources == null || stopped.getAsBoolean() || state.getLong(ARCHIVE_RETRY, 0L) > now) {
+        if (sources == null || stopped.getAsBoolean()) {
             return new Batch(Map.copyOf(entries), updates, eligible.size(), 0);
         }
-        var pending = eligible.stream()
+        long archiveResumeAt = state.getLong(ARCHIVE_RETRY, 0L);
+        if (archiveResumeAt > now) {
+            return new Batch(Map.copyOf(entries), updates, eligible.size(), 0, false, archiveResumeAt);
+        }
+        archiveResumeAt = 0;
+        var newShareReviews = new java.util.HashMap<String, String>();
+        for (var code : eligible) {
+            var entry = entries.get(code);
+            if (entry == null || entry.annual() == null || !SHARE_BASIS_HOLD.equals(entry.hold())) continue;
+            var revision = sources.shareAdjustmentRevision(code, entry.annual().end());
+            if (!revision.isEmpty() && !revision.equals(state.getString(SHARE_REVIEW_PREFIX + code, ""))) {
+                newShareReviews.put(code, revision);
+            }
+        }
+        var ordered = eligible.stream()
                 .filter(code -> state.getLong(RETRY_PREFIX + code, 0L) <= now)
-                .filter(code -> state.getLong(MISSING_RETRY_PREFIX + code, 0L) <= now)
+                .filter(code -> state.getLong(MISSING_RETRY_PREFIX + code, 0L) <= now
+                        || needsPriorityReview(entries.get(code), code, sources) || newShareReviews.containsKey(code))
                 .filter(code -> due(entries.get(code), code, through, report.date(), updates)
+                        || needsPriorityReview(entries.get(code), code, sources) || newShareReviews.containsKey(code)
                         || state.getLong(RETRY_PREFIX + code, Long.MAX_VALUE) <= now
                         || state.getLong(MISSING_RETRY_PREFIX + code, Long.MAX_VALUE) <= now)
-                .sorted(Comparator.<String>comparingInt(code -> urgent(entries.get(code), code, report.date(), updates) ? 0 : 1)
+                .sorted(Comparator.<String>comparingInt(code -> newShareReviews.containsKey(code) || shareBasisReviewPending(entries.get(code)) ? 0
+                                : urgent(entries.get(code), code, report.date(), updates) ? 1 : 2)
+                        .thenComparingInt(code -> shareBasisReviewPending(entries.get(code))
+                                && sources.hasShareAdjustments(code) ? 0 : 1)
+                        .thenComparingInt(code -> needsPriorityReview(entries.get(code), code, sources) ? 0 : 1)
                         // Finish first-time coverage before routine rechecks so the one-share queue can advance.
                         .thenComparingInt(code -> entries.containsKey(code) ? 1 : 0)
                         .thenComparingInt(code -> -JpxDailyCheck.budgetQuantity(report.close(code)))
                         .thenComparing(code -> entries.containsKey(code) ? entries.get(code).checkedThrough() : LocalDate.MIN)
                         .thenComparing(Comparator.naturalOrder()))
                 .collect(Collectors.toUnmodifiableList());
+
+        var exploration = new java.util.HashSet<String>();
+        var pending = explorationOrder(ordered, report.date(), code -> {
+            var entry = entries.get(code);
+            return !urgent(entry, code, report.date(), updates)
+                    && (entry == null || entry.annual() == null || needsOperatingUpgrade(entry));
+        }, exploration);
 
         int checked = 0;
         int attempted = 0;
@@ -245,10 +469,15 @@ final class JpxAutomaticFinance {
                 }
             }
             attempted++;
+            boolean explored = exploration.contains(code);
+            if (explored) sources.exploration(code, "attempted");
             try {
-                var entry = acquire(code, through, entries.get(code), sources);
+                var previous = entries.get(code);
+                var entry = acquire(code, through, previous, sources);
                 if (stopped.getAsBoolean()) break;
                 var edit = state.edit().putString(PREFIX + code, encode(entry).toString()).remove(RETRY_PREFIX + code);
+                var review = newShareReviews.get(code);
+                if (review != null) edit.putString(SHARE_REVIEW_PREFIX + code, review);
                 if (entry.annual() == null || !entry.hold().isEmpty()) {
                     edit.putLong(MISSING_RETRY_PREFIX + code, now + SAME_DAY_RECHECK);
                 } else {
@@ -256,6 +485,7 @@ final class JpxAutomaticFinance {
                 }
                 edit.apply();
                 entries.put(code, entry);
+                if (explored && newEvidence(previous, entry)) sources.exploration(code, "new_evidence");
                 checked++;
                 consecutiveFailures = 0;
             } catch (IOException unavailable) {
@@ -264,7 +494,8 @@ final class JpxAutomaticFinance {
                 if (unavailable instanceof JpxIssuerArchive.HttpFailure http
                         && (http.status == 429 || http.status == 503)) {
                     long retryAt = archiveRetryAt(clock.getAsLong(), http.retryAfter);
-                    state.edit().putLong(ARCHIVE_RETRY, retryAt).putLong(RETRY_PREFIX + code, retryAt).commit();
+                    if (state.edit().putLong(ARCHIVE_RETRY, retryAt)
+                            .putLong(RETRY_PREFIX + code, retryAt).commit()) archiveResumeAt = retryAt;
                     limited = true;
                     break;
                 }
@@ -283,11 +514,21 @@ final class JpxAutomaticFinance {
         }
         boolean interrupted = stopped.getAsBoolean();
         boolean more = checked > 0 && !limited && consecutiveFailures < 3 && !interrupted
-                && pending.subList(attempted, pending.size()).stream().anyMatch(code -> !entries.containsKey(code));
+                && pending.subList(attempted, pending.size()).stream()
+                        .anyMatch(code -> !entries.containsKey(code) || needsOperatingUpgrade(entries.get(code))
+                                || shareBasisReviewPending(entries.get(code)) || newShareReviews.containsKey(code));
         // Flush acquired issuers before the next run, even if this run ended on a lost connection.
         boolean saved = !(more || (interrupted && checked > 0)) || state.edit().commit();
         boolean continueInitial = more && saved;
-        return new Batch(Map.copyOf(entries), updates, eligible.size(), checked, continueInitial);
+        return new Batch(Map.copyOf(entries), updates, eligible.size(), checked, continueInitial, archiveResumeAt);
+    }
+
+    private static boolean newEvidence(Entry old, Entry entry) {
+        var annual = entry.annual();
+        var previous = old == null ? null : old.annual();
+        return annual != null && (previous == null || !annual.source().equals(previous.source())
+                    || previous.operating() == null && annual.operating() != null)
+                || entry.events().stream().anyMatch(event -> old == null || !old.events().contains(event));
     }
 
     static long archiveRetryAt(long now, String retryAfter) {
@@ -303,6 +544,57 @@ final class JpxAutomaticFinance {
         } catch (java.time.DateTimeException | IllegalArgumentException | ArithmeticException invalid) {
             return fallback;
         }
+    }
+
+    // Reserve three slots for unverified names in the normal-sized batch, then keep
+    // existing exploration slots in larger batches. The request count is unchanged.
+    static List<String> explorationOrder(List<String> ordered, LocalDate day,
+                                         java.util.function.Predicate<String> mayExplore) {
+        return explorationOrder(ordered, day, mayExplore, new java.util.HashSet<>());
+    }
+
+    static List<String> explorationOrder(List<String> ordered, LocalDate day,
+                                        java.util.function.Predicate<String> mayExplore, Set<String> selectedCodes) {
+        if (ordered.size() <= 4) return ordered;
+        var result = new ArrayList<>(ordered);
+        var random = new java.util.Random(day.toEpochDay());
+        for (int slot = 3; slot < result.size(); slot = slot < 8 ? 8 : slot < 15 ? 15 : slot < 49 ? 49 : slot + 50) {
+            if (slot >= 49 && !mayExplore.test(result.get(slot))) continue;
+            int selected = -1;
+            int candidates = 0;
+            for (int index = slot + 1; index < result.size(); index++) {
+                if (mayExplore.test(result.get(index)) && random.nextInt(++candidates) == 0) selected = index;
+            }
+            if (selected >= 0) {
+                selectedCodes.add(result.get(selected));
+                java.util.Collections.swap(result, slot, selected);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static boolean needsPriorityReview(Entry entry, String code, Sources sources) {
+        return staleParserHold(entry) || needsOperatingUpgrade(entry) || shareBasisReviewPending(entry)
+                || entry != null && entry.parserVersion() < SHARE_BASIS_REVIEW_VERSION
+                    && SHARE_BASIS_HOLD.equals(entry.hold()) && sources.hasShareAdjustments(code);
+    }
+
+    static boolean shareBasisReviewPending(Entry entry) {
+        return entry != null && entry.parserVersion() < SHARE_BASIS_REVIEW_VERSION
+                && SHARE_BASIS_HOLD.equals(entry.hold()) && entry.annual() != null
+                && entry.annual().operating() != null;
+    }
+
+    private static boolean staleParserHold(Entry entry) {
+        return entry != null && entry.parserVersion() < 1
+                && ANNUAL_PARSE_HOLD.equals(entry.hold());
+    }
+
+    private static boolean needsOperatingUpgrade(Entry entry) {
+        if (entry == null || entry.parserVersion() >= 3 || !entry.hold().isEmpty()) return false;
+        var annual = entry.annual();
+        return annual != null && annual.operating() == null && annual.reportingBasis().endsWith("/NetIncomePerShare")
+                && (annual.eps().signum() <= 0 || annual.bps() == null || annual.bps().signum() <= 0);
     }
 
     private static boolean urgent(Entry entry, String code, LocalDate day,
@@ -335,6 +627,20 @@ final class JpxAutomaticFinance {
     private static Entry fromPublicFiling(String code, LocalDate through, Entry old, Sources sources) throws IOException {
         var page = sources.archive(code);
         if (page == null) return held(through, old, "東証の決算開示一覧を確認できなかった");
+        var events = new ArrayList<JpxDisclosureEvidence.Event>();
+        for (var event : JpxDisclosureEvidence.extract(code, through, page)) {
+            boolean alreadyVerified = old != null && old.events().stream().anyMatch(previous ->
+                    previous.originalVerified() && previous.source().equals(event.source()));
+            boolean verified = alreadyVerified || event.day().isAfter(through.minusDays(30))
+                    && sources.verifyActivity(event);
+            events.add(new JpxDisclosureEvidence.Event(event.day(), event.title(), event.source(), event.kind(), verified));
+        }
+        var result = fromArchive(code, through, old, sources, page);
+        return new Entry(result.checkedThrough(), result.annual(), result.hold(), result.previousAnnual(), List.copyOf(events));
+    }
+
+    private static Entry fromArchive(String code, LocalDate through, Entry old, Sources sources,
+                                     JpxIssuerArchive.Page page) throws IOException {
         LocalDate followingDay = through.plusDays(1);
         var filing = page.annualOn(followingDay);
         if (filing == null) return held(through, old, "通期決算の開示を特定できなかった");
@@ -343,11 +649,12 @@ final class JpxAutomaticFinance {
             return held(through, old, reason);
         }
         String source = filing.annualLink().toString();
-        var annual = old != null && old.annual() != null && source.equals(old.annual().source())
+        var annual = old != null && old.annual() != null && !needsOperatingUpgrade(old)
+                && source.equals(old.annual().source())
                 && filing.day().equals(old.annual().released()) ? old.annual()
                 : JpxAnnualSummary.read(sources.financial(filing), code, filing.day(), source, filing.corrected());
         if (annual == null || !annual.usable(followingDay)
-                || filing.fiscalMonth() != null && !filing.fiscalMonth().equals(java.time.YearMonth.from(annual.end()))) return held(through, old, "通期EPS・BPSを照合できなかった");
+                || filing.fiscalMonth() != null && !filing.fiscalMonth().equals(java.time.YearMonth.from(annual.end()))) return held(through, old, ANNUAL_PARSE_HOLD);
         JpxAnnualSummary.Annual previous = null;
         if (old != null) {
             // A session must only be valued with a filing that was already public.
@@ -356,21 +663,45 @@ final class JpxAutomaticFinance {
             if (previous != null && (!previous.released().isBefore(annual.released())
                     || !previous.usable(annual.released()))) previous = null;
         }
-        var resolved = withShareBasis(code, page, annual, sources);
-        if (previous != null) previous = withShareBasis(code, page, previous, sources);
-        return resolved == null ? new Entry(through, annual, "株式分割・併合等の開示を確認中", previous)
+        if (previous == null && annual.bps() == null) {
+            previous = archivedPreviousAnnual(code, annual, page, sources);
+        }
+        var resolved = withShareBasis(code, page, annual, through, sources);
+        if (previous != null) previous = withShareBasis(code, page, previous, through, sources);
+        return resolved == null ? new Entry(through, annual, SHARE_BASIS_HOLD, previous)
                 : new Entry(through, resolved, "", previous);
+    }
+
+    private static JpxAnnualSummary.Annual archivedPreviousAnnual(String code, JpxAnnualSummary.Annual annual,
+                                                                  JpxIssuerArchive.Page page, Sources sources)
+            throws IOException {
+        var filing = page.annualOn(annual.released());
+        if (filing == null || filing.annualLink() == null || filing.fiscalMonth() == null) return null;
+        var expected = java.time.YearMonth.from(annual.end()).minusYears(1);
+        if (!expected.equals(filing.fiscalMonth())) return null;
+        JpxAnnualSummary.Annual previous;
+        try {
+            previous = JpxAnnualSummary.read(sources.financial(filing), code, filing.day(),
+                    filing.annualLink().toString(), filing.corrected());
+        } catch (JpxIssuerArchive.HttpFailure unavailable) {
+            if (unavailable.status == 404 || unavailable.status == 410) return null;
+            throw unavailable;
+        }
+        if (previous == null || !expected.equals(java.time.YearMonth.from(previous.end()))
+                || !previous.reportingBasis().equals(annual.reportingBasis())
+                || !previous.usable(annual.released())) return null;
+        return previous;
     }
 
     private static Entry held(LocalDate through, Entry old, String reason) {
         var previous = old == null ? null : old.annual() != null ? old.annual() : old.previousAnnual();
-        return new Entry(through, null, reason, previous);
+        return new Entry(through, null, reason, previous, old == null ? List.of() : old.events());
     }
 
     private static JpxAnnualSummary.Annual withShareBasis(String code, JpxIssuerArchive.Page page,
-                                                        JpxAnnualSummary.Annual annual, Sources sources) throws IOException {
+                                                        JpxAnnualSummary.Annual annual, LocalDate through, Sources sources) throws IOException {
         var since = annual.end().minusYears(1);
-        var relevant = page.disclosures().stream().filter(d -> !d.day().isBefore(since)
+        var relevant = page.disclosures().stream().filter(d -> !d.day().isBefore(since) && !d.day().isAfter(through)
                 && JpxIssuerArchive.shareChange(d.title())).distinct().collect(Collectors.toUnmodifiableList());
         if (relevant.size() > 6) return null;
         for (var disclosure : relevant) {
@@ -389,7 +720,9 @@ final class JpxAutomaticFinance {
             }
         }
         return new JpxAnnualSummary.Annual(annual.end(), annual.released(), annual.eps(), annual.bps(),
-                annual.source(), List.copyOf(adjustments));
+                annual.source(), List.copyOf(adjustments), annual.reportingBasis(),
+                page.disclosures().stream().anyMatch(d -> d.day().isAfter(annual.end()) && !d.day().isAfter(through)
+                        && JpxIssuerArchive.dilutiveEvent(d.title())) ? null : annual.operating(), annual.name());
     }
 
     private static Entry read(SharedPreferences state, String code, LocalDate through) {
@@ -397,15 +730,21 @@ final class JpxAutomaticFinance {
         if (saved == null || saved.isEmpty()) return null;
         try {
             var json = new JSONObject(saved);
-            LocalDate checked = LocalDate.parse(json.getString("checked"));
-            if (checked.isAfter(through)) return null;
-            String hold = json.getString("hold");
-            var annual = decodeAnnual(json, code);
-            var previous = json.optJSONObject("previous");
-            return new Entry(checked, annual, hold, previous == null ? null : decodeAnnual(previous, code));
+            return decodeEntry(json, code, through);
         } catch (JSONException | IllegalArgumentException | java.time.DateTimeException invalid) {
             return null;
         }
+    }
+
+    private static Entry decodeEntry(JSONObject json, String code, LocalDate through) throws JSONException {
+    LocalDate checked = LocalDate.parse(json.getString("checked"));
+    if (checked.isAfter(through)) return null;
+    String hold = json.getString("hold");
+    var annual = decodeAnnual(json, code);
+    var previous = json.optJSONObject("previous");
+    return new Entry(checked, annual, hold, previous == null ? null : decodeAnnual(previous, code),
+            JpxDisclosureEvidence.decode(code, json.optJSONArray("events"), checked),
+            json.optInt("parser_version"));
     }
 
     private static JpxAnnualSummary.Annual decodeAnnual(JSONObject object, String code) throws JSONException {
@@ -422,12 +761,38 @@ final class JpxAutomaticFinance {
         }
         return new JpxAnnualSummary.Annual(LocalDate.parse(object.getString("end")),
                 LocalDate.parse(object.getString("released")), new BigDecimal(object.getString("eps")),
-                new BigDecimal(object.getString("bps")), source, List.copyOf(adjustments));
+                object.isNull("bps") ? null : new BigDecimal(object.getString("bps")), source, List.copyOf(adjustments),
+                object.optString("reporting_basis"), decodeOperating(object.optJSONArray("operating")), object.optString("company_name", ""));
+    }
+
+    private static JpxAnnualSummary.OperatingFacts decodeOperating(JSONArray row) {
+        if (row == null || (row.length() != 7 && row.length() != 8)) return null;
+        try {
+            var facts = new JpxAnnualSummary.OperatingFacts(decimal(row, 0), decimal(row, 1),
+                    decimal(row, 2), decimal(row, 3), decimal(row, 4), decimal(row, 5), decimal(row, 6),
+                    row.length() == 8 ? decimal(row, 7) : null);
+            return facts.revenue() != null && facts.revenue().signum() > 0
+                    && facts.assets() != null && facts.assets().signum() > 0 && facts.netAssets() != null
+                    && facts.netAssets().compareTo(facts.assets()) <= 0 && facts.issuedShares() != null
+                    && facts.issuedShares().signum() > 0 && facts.issuedShares().stripTrailingZeros().scale() <= 0
+                    ? facts : null;
+        } catch (JSONException | IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    private static BigDecimal decimal(JSONArray row, int index) throws JSONException {
+        if (row.isNull(index)) return null;
+        String value = row.getString(index);
+        if (value.length() > 45 || !value.matches("-?[0-9]+(?:[.][0-9]+)?"))
+            throw new IllegalArgumentException("Invalid cached operating fact");
+        return new BigDecimal(value);
     }
 
     private static JSONObject encode(Entry entry) {
         try {
-            var json = new JSONObject().put("checked", entry.checkedThrough().toString()).put("hold", entry.hold());
+            var json = new JSONObject().put("checked", entry.checkedThrough().toString()).put("hold", entry.hold())
+                    .put("parser_version", entry.parserVersion()).put("events", JpxDisclosureEvidence.encode(entry.events()));
             if (entry.annual() != null) encodeAnnual(json, entry.annual());
             if (entry.previousAnnual() != null) {
                 json.put("previous", encodeAnnual(new JSONObject(), entry.previousAnnual()));
@@ -447,8 +812,19 @@ final class JpxAutomaticFinance {
             }
             destination.put("basis", rows);
         }
+        var facts = annual.operating();
+        if (facts != null) {
+            var row = new JSONArray();
+            for (var value : new BigDecimal[]{facts.cashFlow(), facts.revenue(), facts.assets(),
+                    facts.netAssets(), facts.issuedShares(), facts.operatingProfit(), facts.priorProfit(), facts.priorCashFlow()}) {
+                row.put(value == null ? JSONObject.NULL : value.toPlainString());
+            }
+            destination.put("operating", row);
+        }
+        if (!annual.reportingBasis().isEmpty()) destination.put("reporting_basis", annual.reportingBasis());
+        if (!annual.name().isEmpty()) destination.put("company_name", annual.name());
         return destination.put("end", annual.end().toString()).put("released", annual.released().toString())
-                .put("eps", annual.eps().toPlainString()).put("bps", annual.bps().toPlainString())
+                .put("eps", annual.eps().toPlainString()).put("bps", annual.bps()==null ? JSONObject.NULL : annual.bps().toPlainString())
                 .put("source", annual.source());
     }
 }

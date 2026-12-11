@@ -259,10 +259,14 @@ public final class ScanWorker extends Worker {
     }
 
     static boolean postNotification(Context context, int id, String title, String detail) {
+        return postNotification(context, id, title, detail, notificationReceipt(title, detail), () -> true);
+    }
+
+    static boolean postNotification(Context context, int id, String title, String detail, String receipt,
+                                    java.util.function.BooleanSupplier enabled) {
         boolean trackInteraction = id != TEST_NOTIFICATION_ID;
         String kind = trackInteraction ? "相場通知" : "テスト通知";
         var manager = context.getSystemService(NotificationManager.class);
-        String receipt = notificationReceipt(title, detail);
         String receiptKey = id + "-" + receipt;
         var tap = trackInteraction ? NotificationDismissal.openIntent(context, receiptKey)
                 : PendingIntent.getActivity(context, 0, new Intent(context, MainActivity.class),
@@ -274,7 +278,7 @@ public final class ScanWorker extends Worker {
             boolean[] submitted = {false};
             Runnable post = () -> {
                 String blocked = alertBlockReason(context);
-                if (!blocked.isEmpty() || (trackInteraction && !MarketNetwork.allowed())) {
+                if (!enabled.getAsBoolean() || !blocked.isEmpty() || (trackInteraction && !MarketNetwork.allowed())) {
                     DiagnosticLog.record(context, DiagnosticLog.Area.ALERT,
                             kind + "を投稿せず: " + (blocked.isEmpty() ? DiagnosticLog.route() : blocked));
                     throw new SecurityException("Notifications disabled before submission");

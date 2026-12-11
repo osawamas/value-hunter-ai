@@ -22,6 +22,7 @@ import java.util.function.Supplier;
 final class DiagnosticLog {
     private static final String PREFS = "diagnostic-log";
     private static final String EVENTS = "events";
+    private static final String JPX_EVENTS = "jpx_recent_events";
     private static final String STRUCTURED = "structured_events";
     private static final long RETENTION_MS = 7L * 24 * 60 * 60 * 1000;
     private static final Pattern SECRET = Pattern.compile("(?i)(api[_-]?key|token|authorization|password|secret)\\s*[:=]\\s*[^\\s,;]+");
@@ -42,7 +43,11 @@ final class DiagnosticLog {
         Log.i("ValueHunterDiag", row);
         try {
             var state = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            state.edit().putString(EVENTS, append(state.getString(EVENTS, ""), row)).apply();
+            var editor = state.edit().putString(EVENTS, append(state.getString(EVENTS, ""), row));
+            if (area == Area.JPX) {
+                editor.putString(JPX_EVENTS, append(state.getString(JPX_EVENTS, ""), row, 24));
+            }
+            editor.apply();
             String level = classify(event);
             String location = "";
             String trace = "";
@@ -94,10 +99,14 @@ final class DiagnosticLog {
     }
 
     static String classify(String event) {
-        if (event.contains("再試行") || event.contains("待ち") || event.contains("タイムアウト")) return "RETRY";
+        // Counts in a completed screen are not worker retries (including nonzero holds).
+        if (event.startsWith("東証の条件入り:") || event.startsWith("割安判定の除外理由を集計")) return "INFO";
+        // A finance phase is not evidence of a failed write.
+        if (event.equals("保存状態: 財務・株数などの照合待ち")) return "INFO";
         if (event.contains("失敗") || event.contains("例外") || event.contains("エラー")
                 || event.contains("保存できず") || event.contains("取得できず")
                 || event.contains("読み込めなかった")) return "ERROR";
+        if (event.contains("再試行") || event.contains("待ち") || event.contains("タイムアウト")) return "RETRY";
         return "INFO";
     }
 
@@ -174,9 +183,13 @@ final class DiagnosticLog {
     }
 
     static String append(String saved, String row) {
+        return append(saved, row, LIMIT);
+    }
+
+    private static String append(String saved, String row, int limit) {
         var entries = new ArrayList<>(saved.isEmpty() ? List.<String>of() : List.of(saved.split("\n")));
         entries.add(row);
-        return String.join("\n", entries.subList(Math.max(0, entries.size() - LIMIT), entries.size()));
+        return String.join("\n", entries.subList(Math.max(0, entries.size() - limit), entries.size()));
     }
 
     static synchronized String read(Context context) {
@@ -189,12 +202,14 @@ final class DiagnosticLog {
 
     static String report(Context context) {
         String events = read(context);
+        String jpx = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(JPX_EVENTS, "");
         return context.getString(R.string.app_name) + " 診断ログ（日本時間）\n"
                 + Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE
                 + "（API " + Build.VERSION.SDK_INT + "）\n"
                 + "アプリ: " + appVersion(context) + "\n"
                 + "現在の通信状態: " + route() + "\n\n"
-                + (events.isEmpty() ? "診断の記録はまだありません" : events);
+                + (events.isEmpty() ? "診断の記録はまだありません" : events)
+                + (jpx.isEmpty() ? "" : "\n\n東証更新の直近記録（最大24件）\n" + jpx);
     }
 
     @SuppressWarnings("deprecation")

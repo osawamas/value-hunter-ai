@@ -19,12 +19,12 @@ import java.util.Locale;
 
 /** Current fundamentals-based candidates, not restricted to new alert entrants. */
 public final class CurrentCandidatesActivity extends Activity {
-    private static final int INK=0xff142336, MUTED=0xff536071, COPPER=0xffa65b36;
+    private static final int INK=0xffedf1f7, MUTED=0xffa8b9cb, COPPER=0xffefc760;
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         var root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xfffffbf6);
+        root.setBackgroundColor(0xff071320);
         setContentView(root);
         var title=new TextView(this);title.setText("現在の米国株 割安候補");
         title.setTextColor(Color.WHITE);title.setTextSize(22);title.setPadding(dp(18),dp(17),dp(16),dp(17));

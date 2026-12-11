@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.ValueHunter" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.ValueHunter" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#EFC760</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:statusBarColor">#05111D</item>
         <item name="android:navigationBarColor">#05111D</item>

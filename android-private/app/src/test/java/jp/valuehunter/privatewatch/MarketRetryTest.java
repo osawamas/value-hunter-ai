@@ -21,7 +21,12 @@ public final class MarketRetryTest {
         var targets = new JSONArray(List.of(ticker("READY"), ticker("MISSING")));
         var ledger = new JSONObject().put("split_holds", new JSONArray(List.of("SPLIT")));
         var scan = new JSONObject().put("results", rows).put("targets", targets).put("ledger", ledger);
+        scan.put("budget_input", "saved-close").put("budget_retry_after", 300);
+        assertTrue(UsSecFinanceWorker.budgetCoolingDown(scan, "saved-close", 299));
+        assertFalse(UsSecFinanceWorker.budgetCoolingDown(scan, "saved-close", 300));
+        assertFalse(UsSecFinanceWorker.budgetCoolingDown(scan, "new-close", 299));
         assertTrue(UsSecFinanceWorker.prepareRepair(scan));
+        assertFalse(UsSecFinanceWorker.budgetCoolingDown(scan, "saved-close", 299));
         assertEquals(2, scan.getJSONArray("targets").length());
         assertEquals("SPLIT", scan.getJSONArray("targets").getJSONObject(0).getString("symbol"));
         assertEquals("MISSING", scan.getJSONArray("targets").getJSONObject(1).getString("symbol"));

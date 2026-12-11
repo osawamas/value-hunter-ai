@@ -2,6 +2,11 @@ name: Android silent notifications and history
 
 on:
   workflow_dispatch:
+    inputs:
+      composite_only:
+        description: Verify the monitoring to composite notification path only
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -30,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [28, 34, 35]
+        api: ${{ fromJSON(inputs.composite_only && '[35]' || '[28,34,35]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,10 +60,11 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           PROBE_API: ${{ matrix.api }}
+          COMPOSITE_ONLY: ${{ inputs.composite_only }}
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu swiftshader -noaudio -no-boot-anim -no-snapshot
           script: bash android-private/tools/check_notification_emulator.sh
