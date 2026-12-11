@@ -178,7 +178,12 @@ jobs:
         run: |
           mkdir -p apk-provenance
           git rev-parse HEAD > apk-provenance/SOURCE_SHA.txt
-          sha256sum android-private/app/build/outputs/apk/debug/app-debug.apk > apk-provenance/APK_SHA256.txt
+          apk=android-private/app/build/outputs/apk/debug/app-debug.apk
+          sha256sum "$apk" > apk-provenance/APK_SHA256.txt
+          buildtools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          cert="$("$buildtools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          read -r sha _ < apk-provenance/APK_SHA256.txt
+          echo "::notice title=Verified APK::Source $(cat apk-provenance/SOURCE_SHA.txt), APK SHA-256 $sha, certificate SHA-256 $cert"
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
