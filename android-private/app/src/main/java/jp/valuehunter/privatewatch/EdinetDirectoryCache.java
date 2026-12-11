@@ -35,7 +35,10 @@ final class EdinetDirectoryCache {
 
     private JSONObject readRaw(LocalDate day) throws IOException, JSONException {
         try (var in = file(day).openRead()) {
-            return new JSONObject(new String(EdinetClient.boundedRead(in, LIMIT), StandardCharsets.UTF_8));
+            var stored = new JSONObject(new String(EdinetClient.boundedRead(in, LIMIT), StandardCharsets.UTF_8));
+            // Legacy raw lists remain usable as evidence, never as timestamped lists.
+            return stored.optJSONObject("vhDirectoryPayload") != null
+                    ? stored.getJSONObject("vhDirectoryPayload") : stored;
         }
     }
 
@@ -51,7 +54,10 @@ final class EdinetDirectoryCache {
 
     void save(LocalDate day, JSONObject data) throws IOException, JSONException {
         EdinetAnnualDirectory.parse(data, day);
-        byte[] bytes = data.toString().getBytes(StandardCharsets.UTF_8);
+        var stored = new JSONObject();
+        stored.put("vhDirectoryPayload", data);
+        stored.put("vhValidatedAtMillis", System.currentTimeMillis());
+        byte[] bytes = stored.toString().getBytes(StandardCharsets.UTF_8);
         if (bytes.length > LIMIT) throw new IOException("EDINET directory exceeds cache limit");
         if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory())
             throw new IOException("Cannot create EDINET directory cache");
