@@ -2,6 +2,7 @@
 from datetime import date
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -9,6 +10,7 @@ from urllib.request import Request, build_opener
 
 from us_alpaca_close_probe import collect, split_audit
 from us_finzdata_probe import NoRedirect
+from us_sec_original_cover import verify
 
 SYMBOLS = set("AAL AAPL ABNB BBY BWA CCL CROX CVS DELL ETSY F FSLR GM HBI HPQ IBM JBL KSS MAT MU NKE PARA PYPL TGT UAL WBA WDC ZM".split())
 
@@ -33,18 +35,18 @@ def main(root, day):
     directory = read("https://www.sec.gov/files/company_tickers_exchange.json")
     issuers = {}
     tickers = {}
-    for cik, _, symbol, exchange in directory["data"]:
+    for cik, name, symbol, exchange in directory["data"]:
         if exchange in ("Nasdaq", "NYSE"):
             issuers.setdefault(cik, set()).add(symbol)
-            tickers.setdefault(symbol, set()).add((cik, exchange))
+            tickers.setdefault(symbol, set()).add((cik, exchange, name))
     targets = []
     for symbol in sorted(SYMBOLS):
         listings = tickers.get(symbol, set())
         if len(listings) != 1:
             continue
-        cik, exchange = next(iter(listings))
+        cik, exchange, name = next(iter(listings))
         if issuers[cik] == {symbol}:
-            targets.append({"symbol": symbol, "exchange": exchange, "cik": cik})
+            targets.append({"symbol": symbol, "exchange": exchange, "cik": cik, "name": name})
     scope = [row["symbol"] for row in targets]
     if not scope:
         raise ValueError("No unambiguous listed symbols")
@@ -74,5 +76,44 @@ def main(root, day):
                                 "sec_and_fx_bytes": bytes_read}))
 
 
+def original_covers(path, holds):
+    from xml.etree.ElementTree import ParseError
+
+    sample = json.loads(path.read_text())
+    work = json.loads(holds.read_text())
+    agent = os.environ["SEC_USER_AGENT"].strip()
+    received = 0
+
+    def fetch(url):
+        nonlocal received
+        time.sleep(.20)
+        with build_opener(NoRedirect()).open(Request(url, headers={"User-Agent": agent}), timeout=12) as response:
+            body = response.read(32_000_001)
+        received += len(body)
+        if not 0 < len(body) <= 32_000_000:
+            raise ValueError("Original document exceeds the limit")
+        return body
+
+    results = {}
+    for item in work[:12]:
+        symbol = item["symbol"]
+        cik, accession = item["cik"], item["accession"]
+        if (item["form"] not in ("10-K", "10-Q", "20-F", "40-F")
+                or not re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", accession)):
+            results[symbol] = {"status": "unsupported_filing"}
+            continue
+        try:
+            result = verify(cik, (date.fromisoformat(item["filed"]), str(cik), accession), fetch, symbol, False)
+            results[symbol] = {**result, "accession": accession}
+        except (OSError, ValueError, ParseError) as error:
+            results[symbol] = {"status": "held", "reason": str(error)[:240]}
+    sample["original_cover"] = results
+    sample["original_cover_bytes"] = received
+    path.write_text(json.dumps(sample))
+
+
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), date.fromisoformat(sys.argv[2]))
+    if len(sys.argv) == 4 and sys.argv[2] == "--original-covers":
+        original_covers(Path(sys.argv[1]), Path(sys.argv[3]))
+    else:
+        main(Path(sys.argv[1]), date.fromisoformat(sys.argv[2]))

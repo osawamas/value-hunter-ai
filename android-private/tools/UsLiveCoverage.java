@@ -25,6 +25,10 @@ public final class UsLiveCoverage {
     private static final java.util.Set<String> SEEN_HOSTS = new java.util.HashSet<>();
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && args[1].equals("--share-holds")) {
+            System.out.println(sampleShareHolds(new JSONObject(Files.readString(Path.of(args[0])))));
+            return;
+        }
         if (args.length == 2 && args[1].equals("--parallel-sample")) {
             System.out.println(compareSample(new JSONObject(Files.readString(Path.of(args[0])))));
             return;
@@ -383,6 +387,25 @@ public final class UsLiveCoverage {
                 .put("valuation", measured);
     }
 
+    private static JSONArray sampleShareHolds(JSONObject sample) throws JSONException {
+        var day = java.time.LocalDate.parse(sample.getString("day"));
+        var outputs = new JSONArray();
+        var targets = sample.getJSONArray("targets");
+        for (int i = 0; i < targets.length(); i++) {
+            var target = targets.getJSONObject(i);
+            String symbol = target.getString("symbol");
+            var payload = sample.getJSONObject("facts").optJSONObject(symbol);
+            if (payload == null) continue;
+            var assessment = UsFinancialFacts.assess(payload, target.getInt("cik"), day);
+            var filing = assessment.filing();
+            if (!"shares_for_filing_missing".equals(assessment.hold()) || filing == null) continue;
+            outputs.put(new JSONObject(target.toString()).put("period_end", filing.periodEnd().toString())
+                    .put("filed", filing.filed().toString()).put("form", filing.form())
+                    .put("accession", filing.accession()));
+        }
+        return outputs;
+    }
+
     private static JSONObject compareSample(JSONObject sample) throws JSONException {
         var day = java.time.LocalDate.parse(sample.getString("day"));
         var quotes = sample.getJSONArray("quotes");
@@ -398,6 +421,9 @@ public final class UsLiveCoverage {
         var rows = new JSONArray();
         var fetchHolds = new java.util.TreeMap<String, Integer>();
         var facts = sample.getJSONObject("facts");
+        var originals = sample.optJSONObject("original_cover");
+        var originalRows = new JSONArray();
+        var verifiedHolds = new JSONArray();
         for (int i = 0; i < targets.length(); i++) {
             var target = targets.getJSONObject(i);
             var payload = facts.optJSONObject(target.getString("symbol"));
@@ -405,13 +431,59 @@ public final class UsLiveCoverage {
             var fetched = UsDeviceFinancials.assessFetch(target, payload, day);
             if (!fetched.hold().isEmpty()) fetchHolds.merge(fetched.hold(), 1, Integer::sum);
             if (fetched.row() != null) rows.put(fetched.row());
+            var candidate = originals == null ? null : originals.optJSONObject(target.getString("symbol"));
+            if (candidate != null && "exact_as_disclosed".equals(candidate.optString("status"))
+                    && "shares_for_filing_missing".equals(fetched.hold())) {
+                var repair = UsFinancialFacts.assess(payload, target.getInt("cik"), day).filing();
+                if (repair != null) {
+                    var updated = appendOriginalCover(payload, repair, candidate, target.getInt("cik"));
+                    var reassessed = UsDeviceFinancials.assessFetch(target, updated, day);
+                    verifiedHolds.put(new JSONObject().put("symbol", target.getString("symbol"))
+                            .put("name", target.optString("name")).put("before_hold", fetched.hold())
+                            .put("after_hold", reassessed.hold()).put("original", candidate));
+                    if (reassessed.row() != null) originalRows.put(reassessed.row());
+                    else if (fetched.row() != null) originalRows.put(fetched.row());
+                } else if (fetched.row() != null) originalRows.put(fetched.row());
+            } else if (fetched.row() != null) originalRows.put(fetched.row());
         }
+        var rate = new UsScreen.Fx(day, sample.getDouble("fx"));
+        var baseline = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, rows, prices, rate, splits)
+                .getJSONObject("reference_screen");
+        var recovered = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, originalRows, prices, rate, splits)
+                .getJSONObject("reference_screen");
         return compareParallelOperating(day, "Alpaca SIP sample", hash, rows, prices,
                 new UsScreen.Fx(day, sample.getDouble("fx")), splits, new JSONObject())
                 .put("sample_scope", targets.length()).put("sample_targets", targets)
                 .put("fetch_holds", new JSONObject(fetchHolds)).put("sec_failures", sample.getJSONArray("failures"))
                 .put("sec_fetch_ms", sample.getLong("sec_fetch_ms"))
-                .put("sec_and_fx_bytes", sample.getLong("sec_and_fx_bytes"));
+                .put("sec_and_fx_bytes", sample.getLong("sec_and_fx_bytes"))
+                .put("original_cover_bytes", sample.optLong("original_cover_bytes"))
+                .put("original_cover_results", originals == null ? new JSONObject() : originals)
+                .put("original_cover_reassessment", verifiedHolds)
+                .put("original_cover_before", baseline.getJSONObject("diagnostics"))
+                .put("original_cover_after", recovered.getJSONObject("diagnostics"))
+                .put("original_cover_meter_before", baseline.getJSONObject("meter_rows"))
+                .put("original_cover_meter_after", recovered.getJSONObject("meter_rows"));
+    }
+
+    private static JSONObject appendOriginalCover(JSONObject payload, UsFinancialFacts.Filing filing,
+            JSONObject candidate, int cik) throws JSONException {
+        if (candidate.optInt("cik") != cik || !candidate.optString("filed").equals(filing.filed().toString())
+                || !candidate.optString("accession").equals(filing.accession())
+                || !"issuer".equals(candidate.optString("share_scope"))) return payload;
+        var day = java.time.LocalDate.parse(candidate.getString("share_date"));
+        long shares = candidate.getLong("shares");
+        if (day.isBefore(filing.periodEnd()) || day.isAfter(filing.filed()) || shares <= 0) return payload;
+        var copy = new JSONObject(payload.toString());
+        var facts = copy.getJSONObject("facts");
+        if (!facts.has("dei")) facts.put("dei", new JSONObject());
+        var dei = facts.getJSONObject("dei");
+        String tag = "EntityCommonStockSharesOutstanding";
+        if (!dei.has(tag)) dei.put(tag, new JSONObject().put("units", new JSONObject().put("shares", new JSONArray())));
+        dei.getJSONObject(tag).getJSONObject("units").getJSONArray("shares")
+                .put(new JSONObject().put("end", day.toString()).put("val", shares)
+                        .put("filed", filing.filed().toString()).put("form", filing.form()).put("accn", filing.accession()));
+        return copy;
     }
 
     private static JSONObject compareParallelOperating(java.time.LocalDate day, String source, String hash,
