@@ -125,8 +125,10 @@ final class EdinetAcquisition {
             if (changed) cleanup.apply();
         }
         long now = System.currentTimeMillis();
-        // Oldest due time first prevents alphabetical starvation; new documents have due time zero.
-        queue.sort(Comparator.comparingLong((EdinetAnnualDirectory.Filing f) -> retry.getLong(f.documentId(),0))
+        // Prioritize missing facts over cached rechecks; within each group rotate oldest due first.
+        // Cooldown checks below still apply to both groups.
+        queue.sort(Comparator.comparing((EdinetAnnualDirectory.Filing f) -> storedFacts.containsKey(f.documentId()))
+                .thenComparingLong(f -> retry.getLong(f.documentId(),0))
                 .thenComparing(EdinetAnnualDirectory.Filing::code));
         cached = storedFacts.size();
         var confirmedEvidence = new java.util.HashMap<String, ConfirmedEvidence>();
