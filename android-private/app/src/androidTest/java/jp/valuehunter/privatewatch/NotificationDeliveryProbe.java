@@ -728,22 +728,34 @@ final class NotificationDeliveryProbe {
 
     private static void exerciseDiagnosticCopy(Instrumentation instrumentation, android.app.Activity activity) {
         var context = instrumentation.getTargetContext();
-        instrumentation.runOnMainSync(() -> {
-            var button = control(activity.getWindow().getDecorView(), "デバッグ診断・エラー一覧", Button.class);
-            require(button != null && button.performClick(), "Cannot open diagnostics offline");
-        });
-        require(await(() -> findDialogText(instrumentation, "診断ログをすべてコピー") != null), "Branded diagnostics screen is not visible");
-        var copy = findDialogText(instrumentation, "診断ログをすべてコピー");
-        // Scroll the dedicated diagnostics page so its action is visible on
-        // small Android 9, 14 and 15 emulator screens.
-        if (copy != null && !copy.isVisibleToUser())
-            copy.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
+        var monitor = instrumentation.addMonitor(DebugDiagnosticsActivity.class.getName(), null, false);
+        final android.app.Activity diagnostics;
+        try {
+            instrumentation.runOnMainSync(() -> {
+                var button = control(activity.getWindow().getDecorView(), "デバッグ診断・エラー一覧", Button.class);
+                require(button != null && button.performClick(), "Cannot open diagnostics offline");
+            });
+            diagnostics = instrumentation.waitForMonitorWithTimeout(monitor, 12_000);
+            require(diagnostics != null, "Branded diagnostics activity did not start");
+        } finally {
+            instrumentation.removeMonitor(monitor);
+        }
+        var visible = new java.util.concurrent.atomic.AtomicBoolean();
         require(await(() -> {
-            var node = findDialogText(instrumentation, "診断ログをすべてコピー");
-            return node != null && node.isVisibleToUser();
+            instrumentation.runOnMainSync(() -> {
+                var copy = control(diagnostics.getWindow().getDecorView(), "診断ログをすべてコピー", Button.class);
+                if (copy == null || copy.getHeight() == 0 || !diagnostics.hasWindowFocus()) return;
+                var bounds = new android.graphics.Rect();
+                copy.getDrawingRect(bounds);
+                copy.requestRectangleOnScreen(bounds, true);
+                visible.set(copy.isShown() && copy.getGlobalVisibleRect(bounds) && bounds.height() >= copy.getHeight() / 2);
+            });
+            return visible.get();
         }), "Diagnostic copy control could not be scrolled into view");
-        copy = findDialogText(instrumentation, "診断ログをすべてコピー");
-        require(copy != null && copy.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Cannot copy the diagnostic report");
+        instrumentation.runOnMainSync(() -> {
+            var copy = control(diagnostics.getWindow().getDecorView(), "診断ログをすべてコピー", Button.class);
+            require(copy != null && copy.performClick(), "Cannot copy the diagnostic report");
+        });
         var clipboard = context.getSystemService(android.content.ClipboardManager.class);
         require(await(() -> {
             var clip = clipboard.getPrimaryClip();
