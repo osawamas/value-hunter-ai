@@ -168,4 +168,23 @@ public class EdinetValuationBridgeTest {
         assertNull(EdinetValuationBridge.previewAdjusted(inputs,FILING,"1234",DAY,
                 officialRatios(event,ratio("1","3")),java.util.List.of(event)));
     }
+
+    @Test public void adjustedSharePreviewHandlesSplitsConsolidationsAndDuplicates() {
+        var input = facts("Japan GAAP","consolidated");
+        var split = ratio("1","2");
+        var consolidation = ratio("5","1");
+        assertEquals(new BigDecimal("2000000"),EdinetValuationBridge.previewAdjustedShares(
+                input,FILING,"1234",DAY,officialRatios(split),java.util.List.of(split,ratio("100","200"))));
+        assertEquals(new BigDecimal("200000"),EdinetValuationBridge.previewAdjustedShares(
+                input,FILING,"1234",DAY,officialRatios(consolidation),java.util.List.of(consolidation)));
+        var later = new JpxShareRights.Adjustment("1234",DAY.minusDays(4),DAY.minusDays(1),
+                new BigDecimal("2"),new BigDecimal("3"));
+        assertEquals(new BigDecimal("3000000"),EdinetValuationBridge.previewAdjustedShares(
+                input,FILING,"1234",DAY,officialRatios(split,later),java.util.List.of(split,later)));
+        var fractional = ratio("3","1");
+        assertNull(EdinetValuationBridge.previewAdjustedShares(input,FILING,"1234",DAY,
+                officialRatios(fractional),java.util.List.of(fractional)));
+        assertNull(EdinetValuationBridge.previewAdjustedShares(input,FILING,"1234",DAY,
+                completeRights(),java.util.List.of(split)));
+    }
 }
