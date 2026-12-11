@@ -86,5 +86,28 @@ final class EdinetValuationBridge {
                 annual.source(),List.copyOf(applied),annual.reportingBasis(),null,annual.name());
     }
 
+    /** Hypothetical issued shares after verified split ratios, for shadow diagnostics only.
+     * Never attach this count to Annual.operating: the existing evaluator uses raw
+     * period-end shares together with ratio-scaled prices and financial totals.
+     */
+    static java.math.BigDecimal previewAdjustedShares(EdinetCsvFacts.Facts facts,
+            EdinetAnnualDirectory.Filing filing, String code, LocalDate day,
+            JpxShareRights rights, List<JpxShareRights.Adjustment> verifiedEvents) {
+        var annual = previewAdjusted(facts,filing,code,day,rights,verifiedEvents);
+        if (annual == null || facts.shares() == null || facts.shares().signum() <= 0) return null;
+        var numerator = facts.shares();
+        var denominator = java.math.BigDecimal.ONE;
+        for (var action : annual.adjustments()) {
+            numerator = numerator.multiply(action.newShares());
+            denominator = denominator.multiply(action.oldShares());
+        }
+        try {
+            // Fractional issued shares after a consolidation cannot be inferred.
+            return numerator.divide(denominator,0,java.math.RoundingMode.UNNECESSARY);
+        } catch (ArithmeticException fractional) {
+            return null;
+        }
+    }
+
     private EdinetValuationBridge() {}
 }
