@@ -380,6 +380,11 @@ public final class MainActivity extends Activity {
     private void applyMarketNetworkPreference(boolean allowed) {
         if (savingCommunication) return;
         savingCommunication = true;
+        if (!allowed) {
+            MarketNetwork.stopImmediately();
+            checkNow.setEnabled(false);
+            showDetail.setEnabled(false);
+        }
         networkSwitch.setEnabled(false);
         wifiSwitch.setEnabled(false);
         var application = getApplicationContext();

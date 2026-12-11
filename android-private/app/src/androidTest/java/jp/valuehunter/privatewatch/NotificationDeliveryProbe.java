@@ -349,7 +349,12 @@ final class NotificationDeliveryProbe {
                 require(wifi != null && network != null && !network.isChecked(), "Communication options missing");
                 wifi.performClick();
                 network.performClick();
-                require(wifi.isChecked() && network.isChecked() && MarketNetwork.requested()
+            });
+            awaitCommunicationSave(instrumentation, activity);
+            instrumentation.runOnMainSync(() -> {
+                var root = activity.getWindow().getDecorView();
+                require(control(root, "Wi-Fi接続時のみ更新", Switch.class).isChecked()
+                        && control(root, "相場データの通信", Switch.class).isChecked() && MarketNetwork.requested()
                         && MarketNetwork.wifiOnly(), "Wi-Fi wait changed the user's ON setting");
             });
             require(await(MarketNetwork::waitingForWifi, 25_000), "App did not wait while Wi-Fi was disabled");
@@ -386,6 +391,7 @@ final class NotificationDeliveryProbe {
                 network.performClick();
             });
             require(MarketNetwork.wifiOnly() && !MarketNetwork.requested(), "OFF did not keep the Wi-Fi preference");
+            awaitCommunicationSave(instrumentation, activity);
         } finally {
             shell(instrumentation, "svc wifi enable");
             shell(instrumentation, "svc data enable");
@@ -629,12 +635,20 @@ final class NotificationDeliveryProbe {
                         "Manual network actions are available with communication off");
                 require(control(root, "通知履歴（7日間）", Button.class).isEnabled(), "Offline history is unavailable");
                 require(!alerts.isChecked() && wake.isChecked(), "Communication toggle affected notification options");
-                network.performClick();
+            });
+            awaitCommunicationSave(instrumentation, activity);
+            instrumentation.runOnMainSync(() -> control(activity.getWindow().getDecorView(),
+                    "相場データの通信", Switch.class).performClick());
+            awaitCommunicationSave(instrumentation, activity);
+            instrumentation.runOnMainSync(() -> {
+                var root = activity.getWindow().getDecorView();
+                var network = control(root, "相場データの通信", Switch.class);
                 require(network.isChecked() && MarketNetwork.allowed()
                         && control(root, "終値と判定の詳細", Button.class).isEnabled(),
                         "Turning communication on did not restore manual updates");
                 network.performClick();
             });
+            awaitCommunicationSave(instrumentation, activity);
             exerciseValueMeter(instrumentation, activity);
             exerciseMeterEntries(context);
             exerciseDiagnosticCopy(instrumentation, activity);
@@ -642,6 +656,15 @@ final class NotificationDeliveryProbe {
         } finally {
             instrumentation.runOnMainSync(activity::finish);
         }
+    }
+
+    private static void awaitCommunicationSave(Instrumentation instrumentation, android.app.Activity activity) {
+        var ready = new java.util.concurrent.atomic.AtomicBoolean();
+        require(await(() -> {
+            instrumentation.runOnMainSync(() -> ready.set(control(activity.getWindow().getDecorView(),
+                    "相場データの通信", Switch.class).isEnabled()));
+            return ready.get();
+        }), "Communication settings did not finish saving");
     }
 
     private static void exerciseMeterEntries(android.content.Context context) {
