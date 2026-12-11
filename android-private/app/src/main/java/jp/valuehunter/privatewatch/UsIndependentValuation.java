@@ -218,8 +218,9 @@ final class UsIndependentValuation {
                     || sales != null && usable(sales, day, split) && number(sales, "profit").signum() < 0;
             boolean shrinkingCash = cash != null && usable(cash, day, split) && number(cash, "prior").signum() > 0
                     && number(cash, "value").compareTo(number(cash, "prior").multiply(new BigDecimal("0.8"))) < 0;
+            boolean preferred = preferredEquity(row, evidence, day, split);
             boolean financialRisk = disclosureRisk || negativeEquity || row.optInt("meter_balance", -1) == 0
-                    || preferredEquity(row, evidence, day, split);
+                    || preferred;
             boolean ownGrowth = sales != null && usable(sales, day, split) && number(sales, "prior").signum() > 0
                     && number(sales, "value").compareTo(number(sales, "prior").multiply(new BigDecimal("1.25"))) > 0;
             var cheap = new HashSet<String>();
@@ -321,7 +322,9 @@ final class UsIndependentValuation {
                     && (sic.isEmpty() || industry(sic)) && directHigh.isEmpty()) {
                 decision = operatingDivergence(cash, sales, day, split, yearlyPriceRatio, recentLoss);
             }
-            if (decision == null && minimumEvidence && !financialRisk && !ownGrowth && !recentLoss
+            // Negative book equity can prevent a buy, but cannot erase a measured premium
+            // in both earnings and cash flow. Keep the book risk in the diagnostic.
+            if (decision == null && minimumEvidence && !disclosureRisk && !preferred && !ownGrowth && !recentLoss
                     && directCheap.isEmpty() && belowGrowthRisk(cash)
                     && above(metrics, "reported_eps", 35) && above(metrics, "normalized_eps", 30)
                     && above(metrics, "free_cash_flow", 24)) {
