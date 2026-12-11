@@ -86,6 +86,8 @@ final class JpxAutomaticFinance {
                 var update = updates.get(next);
                 if (update == null) return "TDnet日次開示の確認待ち";
                 if (update.rights().contains(code)) return "新しい分割・併合等の開示を確認中";
+                if (update.dilution() != null && update.dilution().contains(code))
+                    return "新しい希薄化関連の開示を確認中";
                 if (next.isBefore(day) && update.annual().contains(code)) return "新しい通期決算の取得待ち";
             }
             return "";
