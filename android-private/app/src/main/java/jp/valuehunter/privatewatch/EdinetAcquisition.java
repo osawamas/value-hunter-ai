@@ -51,14 +51,13 @@ final class EdinetAcquisition {
             return new Progress("directory_pending",progress.present(),progress.required(),0,0,0);
         // Recent cached lists can change even if the trading date has not advanced.
         // Bound rechecks by the existing directory request and time budgets.
-        var recent = context.getSharedPreferences("edinet-recent-directory-v1", Context.MODE_PRIVATE);
         long recheckNow = System.currentTimeMillis();
         int remaining = DIRECTORY_BUDGET - progress.fetched();
         var recentDays = java.util.List.of(last, last.minusDays(1));
         for (var date : recentDays) {
             if (cancelled.getAsBoolean())
                 return new Progress("paused",progress.present(),progress.required(),0,0,0);
-            if (!recentRecheckDue(recent.getLong(date.toString(),0L), recheckNow)) continue;
+            if (EdinetDirectoryCache.timestampFresh(index.validatedAt(date),recheckNow,RECENT_RECHECK_MILLIS)) continue;
             if (remaining <= 0 || directoryTimeExhausted(directoryStarted,System.nanoTime()))
                 return new Progress("recent_directory_pending",progress.present(),progress.required(),0,0,0);
             var fresh = client.directory(date);
@@ -66,16 +65,7 @@ final class EdinetAcquisition {
                 return new Progress("paused",progress.present(),progress.required(),0,0,0);
             index.save(date, fresh);
             remaining--;
-            if (!recent.edit().putLong(date.toString(),recheckNow).commit())
-                return new Progress("recent_directory_pending",progress.present(),progress.required(),0,0,0);
         }
-        var cleanupRecent = recent.edit();
-        for (String keyName : recent.getAll().keySet()) {
-            if (keyName.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") &&
-                    recentDays.stream().noneMatch(date -> date.toString().equals(keyName)))
-                cleanupRecent.remove(keyName);
-        }
-        cleanupRecent.apply();
         var filings = index.filings(first,last,cancelled);
         for (String documentId : EdinetAnnualDirectory.blockedDocumentIds(filings, valuationDay)) {
             if (cancelled.getAsBoolean())
