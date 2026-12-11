@@ -62,5 +62,29 @@ final class EdinetValuationBridge {
                 List.of(), basis, operating);
     }
 
+    /** Shadow-only ratio arithmetic. Caller must separately verify disclosure
+     * completeness, original event PDFs and the reporting-period share basis.
+     * The returned annual retains raw values: Annual.level applies ratios once.
+     * Operating facts are withheld to prevent mixing raw share counts and prices.
+     */
+    static JpxAnnualSummary.Annual previewAdjusted(EdinetCsvFacts.Facts facts,
+            EdinetAnnualDirectory.Filing filing, String code, LocalDate day,
+            JpxShareRights rights, List<JpxShareRights.Adjustment> verifiedEvents) {
+        var annual = preview(facts,filing,code,day);
+        if (annual == null || rights == null || verifiedEvents == null || verifiedEvents.isEmpty()
+                || verifiedEvents.size() > 6) return null;
+        var applied = new java.util.ArrayList<JpxShareRights.Adjustment>();
+        for (var event : verifiedEvents) {
+            if (event == null || !code.equals(event.code()) || event.exDay() == null
+                    || event.recordDay() == null || event.oldShares() == null || event.newShares() == null
+                    || !event.exDay().isAfter(annual.released()) || event.exDay().isAfter(day)
+                    || !JpxAutomaticFinance.mergeShareAdjustment(applied,event,code)) return null;
+        }
+        if (!rights.confirmsAdjustments(applied)
+                || rights.firstUnadjustedChange(code,annual.end(),day,applied) != null) return null;
+        return new JpxAnnualSummary.Annual(annual.end(),annual.released(),annual.eps(),annual.bps(),
+                annual.source(),List.copyOf(applied),annual.reportingBasis(),null,annual.name());
+    }
+
     private EdinetValuationBridge() {}
 }
