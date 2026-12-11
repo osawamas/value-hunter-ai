@@ -118,7 +118,8 @@ public final class EdinetBackgroundWorker extends Worker {
                 String hold = EdinetCsvFacts.independentFactsHold(evidence.facts(),evidence.filing(),item.getKey(),day);
                 if (hold.isEmpty()) fiscalReady++;
                 else holds.merge(hold,1,Integer::sum);
-                var review = EdinetValuationBridge.review(evidence, item.getKey(), day, rights, updates);
+                var review = EdinetValuationBridge.reviewAcquired(progress, item.getKey(), day, rights, updates,
+                        null, null, null);
                 if (review.candidate() != null) staged++;
                 reviewHolds.merge(review.hold(),1,Integer::sum);
                 // Same-pass evidence was reselected against the cached directory by acquisition.
@@ -139,6 +140,7 @@ public final class EdinetBackgroundWorker extends Worker {
                         + " · 財務適格 " + fiscalReady + " · 保留内訳 " + holds);
                 DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
                         "EDINET接続準備（正式判定外・保存済み開示のみ） " + day
+                        + " · 全期間鮮度 " + (progress.fullWindowFresh() ? "条件内" : "未確認")
                         + " · 変換候補 " + staged + " · 照合保留内訳 " + reviewHolds);
                 DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
                         "EDINET独立試算（正式判定外・今回のみ） " + day
