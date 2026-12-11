@@ -273,6 +273,18 @@ final class EdinetAcquisition {
                 confirmedEvidence);
     }
 
+    // Full-window freshness is a separate gate, not proof that a filing is usable.
+    static boolean fullWindowFresh(EdinetDirectoryCache index, LocalDate first, LocalDate last,
+                                   long now, BooleanSupplier stopped) {
+        for (var date : EdinetDirectoryCache.days(first,last)) {
+            if (stopped.getAsBoolean()) return false;
+            long maxAge = date.isBefore(last.minusDays(1))
+                    ? java.util.concurrent.TimeUnit.DAYS.toMillis(7) : RECENT_RECHECK_MILLIS;
+            if (!EdinetDirectoryCache.timestampFresh(index.validatedAt(date),now,maxAge)) return false;
+        }
+        return !stopped.getAsBoolean();
+    }
+
     static boolean recentRecheckDue(long checkedAt, long now) {
         return checkedAt <= 0 || checkedAt > now || now - checkedAt >= RECENT_RECHECK_MILLIS;
     }
