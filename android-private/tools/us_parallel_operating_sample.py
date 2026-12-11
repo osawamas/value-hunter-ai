@@ -1,5 +1,5 @@
 """Collect a small fixed US sample for the same-input operating comparison."""
-from datetime import date
+from datetime import date, timedelta
 import json
 import os
 import re
@@ -8,7 +8,8 @@ import sys
 import time
 from urllib.request import Request, build_opener
 
-from us_alpaca_close_probe import collect, split_audit
+from us_alpaca_close_probe import collect, request_bars, split_audit
+from us_alpaca_history import pages
 from us_finzdata_probe import NoRedirect
 from us_sec_original_cover import verify
 
@@ -70,9 +71,24 @@ def main(root, day):
             failures.append({"symbol": symbol, "error": type(error).__name__})
     if not facts:
         raise ValueError("No SEC financial responses")
+    sec_fetch_ms = round((time.monotonic() - started) * 1000)
+    ratios = {}
+    cutoff = day - timedelta(days=365)
+    try:
+        bars = pages(cutoff, day, scope,
+                     lambda start, end, symbols, token:
+                     request_bars(start, end, symbols, "split", 7500, key, secret, token))
+        for symbol in scope:
+            sessions = sorted(session for code, session in bars if code == symbol)
+            if len(sessions) >= 235 and sessions[0] <= cutoff + timedelta(days=7) and sessions[-1] == day:
+                close = bars[symbol, day]
+                ratios[symbol] = [str(close), format(close / bars[symbol, sessions[0]], ".8g")]
+    except (OSError, ValueError):
+        pass  # The no-history comparison remains meaningful.
     root.write_text(json.dumps({"day": str(day), "targets": targets, "quotes": quotes, "splits": splits,
                                 "fx": rates[0]["rate"], "facts": facts, "failures": failures,
-                                "sec_fetch_ms": round((time.monotonic() - started) * 1000),
+                                "sec_fetch_ms": sec_fetch_ms,
+                                "history": {"date": str(day), "benchmark": "IWV", "one_year_price_ratio": ratios},
                                 "sec_and_fx_bytes": bytes_read}))
 
 

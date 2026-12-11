@@ -16,7 +16,11 @@ final class UsIndependentValuation {
     private enum Signal { ESTIMATE, CHEAP, NON_MATCH }
     private record Result(String route, Signal signal, String multiple) {}
     private record Peer(int cik, double multiple) {}
-    record Decision(String route, boolean cheap, int confidence) {}
+    record Decision(String route, boolean cheap, int confidence, int points, int ceiling, String evidence) {
+        Decision(String route, boolean cheap, int confidence) {
+            this(route, cheap, confidence, cheap ? 64 : 0, cheap ? 1 : 0, "");
+        }
+    }
 
     private static BigDecimal number(JSONObject row, String field) {
         return decimal(row.optString(field, "0"));
@@ -129,7 +133,7 @@ final class UsIndependentValuation {
     }
 
     record Assessment(List<Result> direct, JSONObject detail, Decision decision) {
-        boolean assessed() { return !direct.isEmpty(); }
+        boolean assessed() { return !direct.isEmpty() || decision != null; }
     }
 
     private static String family(String route) {
@@ -192,12 +196,18 @@ final class UsIndependentValuation {
 
         Assessment evaluate(JSONObject row, BigDecimal price, LocalDate day, LocalDate split,
                             boolean pairedOperating, boolean verifiedHistory) throws JSONException {
+            return evaluate(row, price, day, split, pairedOperating, verifiedHistory, Double.NaN, true);
+        }
+
+        Assessment evaluate(JSONObject row, BigDecimal price, LocalDate day, LocalDate split,
+                            boolean pairedOperating, boolean verifiedHistory, double yearlyPriceRatio,
+                            boolean minimumEvidence) throws JSONException {
             var direct = assess(row, price, day, split);
             var detail = new JSONObject();
-            if (direct.isEmpty()) return new Assessment(direct, detail, null);
+            var evidence = row.optJSONObject("independent_facts");
+            if (evidence == null) return new Assessment(direct, detail, null);
             String sic = row.optString("sec_sic");
             int cik = row.getInt("cik");
-            var evidence = row.getJSONObject("independent_facts");
             var book = evidence.optJSONObject("book");
             var sales = evidence.optJSONObject("sales");
             var cash = evidence.optJSONObject("cash_flow");
@@ -307,7 +317,51 @@ final class UsIndependentValuation {
                 decision = pairedOperatingDecision(cash, sales, price, day, split, verifiedHistory,
                         directHigh.isEmpty(), directCheap.isEmpty());
             }
+            if (decision == null && minimumEvidence && !financialRisk && !shrinkingCash
+                    && (sic.isEmpty() || industry(sic)) && directHigh.isEmpty()) {
+                decision = operatingDivergence(cash, sales, day, split, yearlyPriceRatio, recentLoss);
+            }
+            if (decision == null && minimumEvidence && !financialRisk && !ownGrowth && !recentLoss
+                    && directCheap.isEmpty() && belowGrowthRisk(cash)
+                    && above(metrics, "reported_eps", 35) && above(metrics, "normalized_eps", 30)
+                    && above(metrics, "free_cash_flow", 24)) {
+                decision = new Decision("earnings_and_fcf_premium", false, 65, 0, 0,
+                        "実績・正常化PERとFCF倍率が高水準");
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        private static boolean belowGrowthRisk(JSONObject cash) {
+            if (cash == null || number(cash, "prior").signum() <= 0) return false;
+            return number(cash, "value").compareTo(number(cash, "prior").multiply(new BigDecimal("1.20"))) <= 0;
+        }
+
+        private static Decision operatingDivergence(JSONObject cash, JSONObject sales, LocalDate day,
+                LocalDate split, double priceRatio, boolean loss) {
+            if (!(priceRatio >= 0.35 && priceRatio <= 0.80) || cash == null || sales == null
+                    || split != null && !split.isBefore(day.minusYears(1))
+                    || !usable(cash, day, split) || !usable(sales, day, split)
+                    || cash.optString("accession").isEmpty()
+                    || !cash.optString("accession").equals(sales.optString("accession"))
+                    || !cash.optString("end").equals(sales.optString("end"))
+                    || cash.optString("prior_end").isEmpty()
+                    || !cash.optString("prior_end").equals(sales.optString("prior_end"))) return null;
+            var priorCash = number(cash, "prior");
+            var priorSales = number(sales, "prior");
+            var currentCash = number(cash, "value");
+            var currentSales = number(sales, "value");
+            if (priorCash.signum() <= 0 || priorSales.signum() <= 0
+                    || currentSales.compareTo(priorSales) < 0) return null;
+            double cashGrowth = currentCash.divide(priorCash, java.math.MathContext.DECIMAL64).doubleValue();
+            double salesGrowth = currentSales.divide(priorSales, java.math.MathContext.DECIMAL64).doubleValue();
+            double margin = currentCash.divide(currentSales, java.math.MathContext.DECIMAL64).doubleValue();
+            if (!Double.isFinite(cashGrowth) || !Double.isFinite(salesGrowth) || !Double.isFinite(margin)
+                    || cashGrowth < 1.20 || cashGrowth <= salesGrowth || margin < 0.08
+                    || cash.has("fcf") && number(cash, "fcf").signum() < 0
+                    || loss && (!cash.has("fcf") || number(cash, "fcf").signum() <= 0)) return null;
+            String evidence = String.format(java.util.Locale.ROOT, "1年株価 %+.0f%% · 年間営業CF %+.0f%% · 売上 %+.0f%%",
+                    (priceRatio - 1) * 100, (cashGrowth - 1) * 100, (salesGrowth - 1) * 100);
+            return new Decision("share_independent_operating_divergence", true, 63, 62, 1, evidence);
         }
 
         private static Decision pairedOperatingDecision(JSONObject cash, JSONObject sales, BigDecimal price,
@@ -482,7 +536,7 @@ final class UsIndependentValuation {
 
         ValueAlertMeter.Score record(String symbol, Assessment assessment, boolean detailed) throws JSONException {
             var results = assessment.direct();
-            if (results.isEmpty()) return null;
+            if (!assessment.assessed()) return null;
             evaluated.add(symbol);
             if (detailed) trials(results);
             var detail = assessment.detail();
@@ -509,6 +563,7 @@ final class UsIndependentValuation {
                 nonMatch |= !decision.cheap();
             }
             if (names.size() > 1) overlap.merge(String.join("+", names), 1, Integer::sum);
+            boolean usesDecision = decision != null && chosen != null && chosen.equals(decision.route());
             if (chosen == null || cheap && nonMatch) {
                 detail.put("status", "provisional").put("confidence", 45)
                         .put("hold_reason", cheap && nonMatch ? "conflicting_evidence" : "insufficient_support");
@@ -522,11 +577,13 @@ final class UsIndependentValuation {
                 }
                 return null;
             }
+            int points = usesDecision ? decision.points() : cheap ? 64 : 0;
             detail.put("status", cheap ? "cheap" : "non_match").put("selected_route", chosen)
-                    .put("confidence", confidence).put("value_score", cheap ? 64 : 0);
+                    .put("confidence", confidence).put("value_score", points);
             selected.merge(chosen, 1, Integer::sum);
             (cheap ? formalCheap : formalNonMatch).merge(chosen, 1, Integer::sum);
-            return new ValueAlertMeter.Score(cheap ? 64 : 0, cheap ? 1 : 0, 2);
+            return usesDecision ? new ValueAlertMeter.Score(points, decision.ceiling(), 2, decision.evidence())
+                    : new ValueAlertMeter.Score(points, cheap ? 1 : 0, 2);
         }
 
         JSONObject summary() throws JSONException {

@@ -447,12 +447,32 @@ public final class UsLiveCoverage {
             } else if (fetched.row() != null) originalRows.put(fetched.row());
         }
         var rate = new UsScreen.Fx(day, sample.getDouble("fx"));
+        var history = sample.optJSONObject("history");
+        if (history == null) history = new JSONObject();
+        history.put("activity_audit", true);
+        long started = System.nanoTime();
+        var minimumBefore = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, rows, prices, rate, splits,
+                new JSONObject(history.toString()).put("disable_minimum_evidence", true))
+                .getJSONObject("reference_screen");
+        long afterBaseline = System.nanoTime();
+        var minimumAfter = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, rows, prices, rate, splits, history)
+                .getJSONObject("reference_screen");
+        var minimum = new JSONObject().put("before_ms", (afterBaseline - started) / 1_000_000)
+                .put("after_ms", (System.nanoTime() - afterBaseline) / 1_000_000)
+                .put("comparison_network_bytes", 0)
+                .put("price_history_rows", history.optJSONObject("one_year_price_ratio") == null ? 0
+                        : history.getJSONObject("one_year_price_ratio").length())
+                .put("before", minimumBefore.getJSONObject("diagnostics"))
+                .put("after", minimumAfter.getJSONObject("diagnostics"))
+                .put("before_meter", minimumBefore.getJSONObject("meter_rows"))
+                .put("after_meter", minimumAfter.getJSONObject("meter_rows"));
         var baseline = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, rows, prices, rate, splits)
                 .getJSONObject("reference_screen");
         var recovered = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, originalRows, prices, rate, splits)
                 .getJSONObject("reference_screen");
         return compareParallelOperating(day, "Alpaca SIP sample", hash, rows, prices,
                 new UsScreen.Fx(day, sample.getDouble("fx")), splits, new JSONObject())
+                .put("minimum_evidence_comparison", minimum)
                 .put("sample_scope", targets.length()).put("sample_targets", targets)
                 .put("fetch_holds", new JSONObject(fetchHolds)).put("sec_failures", sample.getJSONArray("failures"))
                 .put("sec_fetch_ms", sample.getLong("sec_fetch_ms"))

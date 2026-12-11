@@ -694,7 +694,9 @@ final class UsDeviceFinancials {
             var assessment = stage == null
                     ? new UsIndependentValuation.Assessment(UsIndependentValuation.assess(row, close, day, splits.get(symbol)), new JSONObject(), null)
                     : stage.evaluate(row, close, day, splits.get(symbol),
-                            !history.optBoolean("disable_paired_operating"), historySupports(history, symbol, day, close));
+                            !history.optBoolean("disable_paired_operating"), historySupports(history, symbol, day, close),
+                            historicPriceRatio(history, symbol, day, close),
+                            !history.optBoolean("disable_minimum_evidence"));
             var score = independentAudit.record(symbol, assessment, auditActivity);
             if (score == null) {
                 if (assessment.assessed()) provisional.put(symbol, assessment.detail());
@@ -710,7 +712,7 @@ final class UsDeviceFinancials {
             else partialWithinBudget++;
             if (quantity > 0 && score.level(ValueAlertMeter.DEFAULT) > 0) {
                 partialEligible++;
-                flexibleTiers[1]++;
+                flexibleTiers[score.level(ValueAlertMeter.DEFAULT)]++;
             }
             int cik = row.getInt("cik");
             String exchange = row.getString("exchange");
