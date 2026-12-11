@@ -12,14 +12,20 @@ set_rotation() {
     if (( PROBE_API >= 35 )); then
         adb shell wm user-rotation lock "$rotation"
     else
-        adb shell settings put system user_rotation "$rotation"
+        # Legacy WindowManager may ignore the setting alone while an activity is resumed.
+        # Try the explicit rotation command first; retain settings fallback on older builds.
+        if ! adb shell wm user-rotation lock "$rotation" 2>/dev/null; then
+            adb shell settings put system user_rotation "$rotation"
+        else
+            adb shell settings put system user_rotation "$rotation"
+        fi
     fi
 }
 restore_rotation() {
     if (( PROBE_API >= 35 )); then
         adb shell wm fixed-to-user-rotation default >/dev/null || true
-        adb shell wm user-rotation free >/dev/null || true
     fi
+    adb shell wm user-rotation free >/dev/null 2>&1 || true
     for key in user_rotation accelerometer_rotation; do
         local value=$old_rotation
         [[ "$key" != accelerometer_rotation ]] || value=$old_auto
@@ -150,6 +156,9 @@ PY_ORIENTATION
         sleep 1
     done
     echo "Home did not rotate to $orientation" >&2
+    adb shell settings get system user_rotation || true
+    adb shell settings get system accelerometer_rotation || true
+    adb shell dumpsys input | grep -E "SurfaceOrientation|SurfaceWidth|SurfaceHeight" || true
     adb shell dumpsys window displays || true
     adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity' || true
     return 1
