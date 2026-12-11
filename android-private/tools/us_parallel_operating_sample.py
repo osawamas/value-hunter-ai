@@ -49,9 +49,10 @@ def main(root, day):
     if not scope:
         raise ValueError("No unambiguous listed symbols")
     quote_status, quotes = collect(day, scope, key, secret)
-    split_status, splits = split_audit(day, scope, key, secret)
-    if splits is None or not quotes:
+    split_status, splits = split_audit(day, [*scope, "NFLX"], key, secret)
+    if splits is None or splits.get("NFLX") != "2025-11-17" or not quotes:
         raise ValueError(f"Unverified prices or splits: {quote_status['status']}/{split_status['status']}")
+    splits = {symbol: effective for symbol, effective in splits.items() if symbol in scope}
     rates = read(f"https://api.frankfurter.dev/v2/rates?date={day}&base=USD&quotes=JPY")
     if len(rates) != 1 or (rates[0]["date"], rates[0]["base"], rates[0]["quote"]) != (str(day), "USD", "JPY"):
         raise ValueError("Unexpected USD/JPY session")
