@@ -68,6 +68,36 @@ public final class EdinetBackgroundWorker extends Worker {
         return annual ? "new_annual_review_required" : "archive_coverage_unverified";
     }
 
+    // Diagnostic-only: a parsed issuer page does not certify historical coverage.
+    static java.util.List<JpxShareRights.Adjustment> verifiedSplitEvents(
+            Context context, JpxIssuerArchive.Page page, String code,
+            LocalDate periodEnd, LocalDate released, LocalDate day, JpxShareRights rights,
+            java.util.function.BooleanSupplier cancelled, long deadline) throws java.io.IOException {
+        if (page == null || rights == null) return null;
+        var events = new java.util.ArrayList<JpxShareRights.Adjustment>();
+        int requests = 0;
+        for (var disclosure : page.disclosures()) {
+            if (disclosure.day().isBefore(periodEnd) || disclosure.day().isAfter(day)) continue;
+            if (JpxIssuerArchive.dilutiveEvent(disclosure.title())
+                    || (disclosure.day().isAfter(released) && JpxIssuerArchive.annualTitle(disclosure.title())))
+                return null;
+            if (!JpxIssuerArchive.shareChange(disclosure.title())) continue;
+            if (!disclosure.day().isAfter(released) || !JpxCorporateActionDate.supported(disclosure.title())
+                    || disclosure.pdfLink() == null || requests >= 2 || cancelled.getAsBoolean()
+                    || android.os.SystemClock.elapsedRealtime() >= deadline) return null;
+            requests++;
+            String body = JpxCorporateActionDate.readPdf(disclosure.pdfLink(),context);
+            if (cancelled.getAsBoolean()) return null;
+            var effective = JpxCorporateActionDate.effective(body,disclosure);
+            var record = JpxCorporateActionDate.recordDay(body,disclosure,effective);
+            if (effective == null || record == null) return null;
+            var event = rights.adjustment(code,disclosure,record);
+            if (event == null || event.exDay().isAfter(day)
+                    || !JpxAutomaticFinance.mergeShareAdjustment(events,event,code)) return null;
+        }
+        return events.isEmpty() ? null : java.util.List.copyOf(events);
+    }
+
     @Override public Result doWork() {
         var context = getApplicationContext();
         if (stopped()) return MarketNetwork.pausedWork(generation);
@@ -131,6 +161,7 @@ public final class EdinetBackgroundWorker extends Worker {
             var archiveSession = new JpxIssuerArchive.Session();
             int archiveRequests = 0;
             var archiveFindings = new java.util.TreeMap<String,Integer>();
+            var splitPreviews = new java.util.TreeMap<String,Integer>();
             long archiveDeadline = android.os.SystemClock.elapsedRealtime() + 20000L;
             for (var item : progress.confirmedEvidence().entrySet()) {
                 if (stopped()) return MarketNetwork.pausedWork(generation);
@@ -141,7 +172,9 @@ public final class EdinetBackgroundWorker extends Worker {
                 else holds.merge(hold,1,Integer::sum);
                 var review = EdinetValuationBridge.reviewAcquired(progress, item.getKey(), day, rights, updates,
                         null, null, null);
-                if ("unverified_disclosure_window".equals(review.hold())
+                if (("unverified_disclosure_window".equals(review.hold())
+                        || "unverified_share_basis".equals(review.hold())
+                        || "share_basis_review_required".equals(review.hold()))
                         && archiveRequests < 2
                         && android.os.SystemClock.elapsedRealtime() < archiveDeadline) {
                     archiveRequests++;
@@ -152,6 +185,18 @@ public final class EdinetBackgroundWorker extends Worker {
                         String finding = archiveAdverseFinding(page,
                                 evidence.filing().submitted().toLocalDate(), day);
                         archiveFindings.merge(finding,1,Integer::sum);
+                        var events = verifiedSplitEvents(context,page,item.getKey(),evidence.filing().periodEnd(),
+                                evidence.filing().submitted().toLocalDate(),day,rights,
+                                () -> stopped() || scopeChanged.getAsBoolean(),archiveDeadline);
+                        if (events != null) {
+                            var candidate = EdinetValuationBridge.previewAdjusted(evidence.facts(),evidence.filing(),
+                                    item.getKey(),day,rights,events);
+                            var shares = EdinetValuationBridge.previewAdjustedShares(evidence.facts(),evidence.filing(),
+                                    item.getKey(),day,rights,events);
+                            var price = prices.get(item.getKey());
+                            if (candidate != null && shares != null && price != null && price.signum() > 0)
+                                splitPreviews.merge(candidate.level(day,price).name(),1,Integer::sum);
+                        }
                     } catch (java.io.IOException | RuntimeException unavailable) {
                         archiveFindings.merge("archive_unavailable",1,Integer::sum);
                     }
@@ -178,7 +223,8 @@ public final class EdinetBackgroundWorker extends Worker {
                         "EDINET接続準備（正式判定外・保存済み開示のみ） " + day
                         + " · 全期間鮮度 " + (progress.fullWindowFresh() ? "条件内" : "未確認")
                         + " · 変換候補 " + staged + " · 照合保留内訳 " + reviewHolds
-                        + " · 企業別開示の検出（網羅性未認証） " + archiveFindings);
+                        + " · 企業別開示の検出（網羅性未認証） " + archiveFindings
+                        + " · 株式異動補正試算（正式判定外） " + splitPreviews);
                 DiagnosticLog.record(context, DiagnosticLog.Area.JPX,
                         "EDINET独立試算（正式判定外・今回のみ） " + day
                         + " · 確認済み終値 " + prices.size()
