@@ -16,6 +16,10 @@ final class EdinetAcquisition {
     private static final long DIRECTORY_TIME_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(90);
     private static final int DOCUMENT_BUDGET = 2;
     private static final long RECENT_RECHECK_MILLIS = java.util.concurrent.TimeUnit.HOURS.toMillis(6);
+    private static final long HISTORICAL_RETRY_MILLIS = java.util.concurrent.TimeUnit.HOURS.toMillis(1);
+    static boolean historicalRetryDue(long attemptedAt, long now) {
+        return !EdinetDirectoryCache.timestampFresh(attemptedAt, now, HISTORICAL_RETRY_MILLIS);
+    }
     record Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded,
                     java.util.Map<String, ConfirmedEvidence> confirmedEvidence) {
         Progress(String status, int days, int requiredDays, int eligible, int cached, int downloaded) {
@@ -69,12 +73,22 @@ final class EdinetAcquisition {
         // Reserve a bounded slice for historical revalidation, leaving document acquisition intact.
         // Walk oldest validated dates first, including legacy caches without timestamps.
         if (remaining > 0 && !directoryTimeExhausted(directoryStarted,System.nanoTime())) {
+            var historyRetry = context.getSharedPreferences("edinet-history-retry-v1", Context.MODE_PRIVATE);
+            var cleanupHistory = historyRetry.edit();
+            for (String name : historyRetry.getAll().keySet()) {
+                try {
+                    var date = LocalDate.parse(name);
+                    if (date.isBefore(first) || date.isAfter(last.minusDays(2))) cleanupHistory.remove(name);
+                } catch (java.time.format.DateTimeParseException ignored) { }
+            }
+            cleanupHistory.apply();
             var historical = new ArrayList<LocalDate>();
             var checkedAt = new java.util.HashMap<LocalDate, Long>();
             for (var date : EdinetDirectoryCache.days(first,last.minusDays(2))) {
                 if (cancelled.getAsBoolean())
                     return new Progress("paused",progress.present(),progress.required(),0,0,0);
                 if (directoryTimeExhausted(directoryStarted,System.nanoTime())) break;
+                if (!historicalRetryDue(historyRetry.getLong(date.toString(),0L),recheckNow)) continue;
                 long checked = index.validatedAt(date);
                 if (!EdinetDirectoryCache.timestampFresh(checked,recheckNow,
                         java.util.concurrent.TimeUnit.DAYS.toMillis(7))) {
@@ -90,11 +104,15 @@ final class EdinetAcquisition {
                     return new Progress("paused",progress.present(),progress.required(),0,0,0);
                 if (refreshBudget <= 0 || directoryTimeExhausted(directoryStarted,System.nanoTime())) break;
                 refreshBudget--;
+                // Record attempts separately from validated payload timestamps.
+                // A failure must rotate out temporarily, not certify stale data.
+                historyRetry.edit().putLong(date.toString(),System.currentTimeMillis()).apply();
                 try {
                     var fresh = client.directory(date);
                     if (cancelled.getAsBoolean())
                         return new Progress("paused",progress.present(),progress.required(),0,0,0);
                     index.save(date,fresh);
+                    historyRetry.edit().remove(date.toString()).apply();
                 } catch (EdinetClient.Status status) {
                     throw status;
                 } catch (IOException | JSONException unavailable) {
