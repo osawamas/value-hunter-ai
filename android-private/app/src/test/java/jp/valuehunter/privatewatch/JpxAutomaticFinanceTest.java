@@ -850,6 +850,18 @@ public class JpxAutomaticFinanceTest {
         assertFalse(JpxAutomaticFinance.freshRepairDisclosure(null, CODE, DAY, Map.of(DAY, annual)));
     }
 
+    @Test public void newDilutionDisclosureBlocksStalePerShareEvidence() throws Exception {
+        var filing = acquire(archive("決算短信〔日本基準〕(連結)", PATH), filing());
+        var entry = new JpxAutomaticFinance.Entry(DAY.minusDays(1), filing.annual(), "");
+        var dilution = new JpxDisclosureCalendar.Day(Set.of(), Set.of(), Set.of(CODE));
+        var unrelated = new JpxDisclosureCalendar.Day(Set.of(), Set.of(), Set.of("9999"));
+        assertEquals("新しい希薄化関連の開示を確認中",
+                entry.evidenceFailure(CODE, DAY, Map.of(DAY, dilution)));
+        assertEquals("", entry.evidenceFailure(CODE, DAY, Map.of(DAY, unrelated)));
+        var reviewed = new JpxAutomaticFinance.Entry(DAY, filing.annual(), "");
+        assertEquals("", reviewed.evidenceFailure(CODE, DAY, Map.of(DAY, dilution)));
+    }
+
     @Test public void dilutionDisclosureTriggersHeldIssuerRepairOnlyWithinEligibleWindow() {
         var held = new JpxAutomaticFinance.Entry(DAY.minusDays(2), null, "財務不足");
         var dilution = new JpxDisclosureCalendar.Day(Set.of(), Set.of(), Set.of(CODE));
