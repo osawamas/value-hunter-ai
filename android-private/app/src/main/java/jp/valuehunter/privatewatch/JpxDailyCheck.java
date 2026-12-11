@@ -319,6 +319,15 @@ final class JpxDailyCheck {
                             && rights.firstUnadjustedChange(code, annual.end(), day, annual.adjustments()) == null) {
                         ParallelValuation.book(inputs, close, bookPerTradingShare(annual, day), 89);
                     }
+                    if (!apply && basis && annual != null && entry != null
+                            && JpxAutomaticFinance.SHARE_BASIS_HOLD.equals(entry.hold())
+                            && annual.end().isBefore(day)
+                            && !annual.end().isBefore(day.minusMonths(13))
+                            && operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())
+                            && freshIssuerTotals(code, entry.checkedThrough(), day, finance.updates())) {
+                        var health = issuerTotalsEvidence(annual.operating());
+                        if (health != null) inputs.add(health);
+                    }
                     if (!apply) fusion.record(code, inputs, adverse);
                     var combined = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.HYBRID);
                     var relativeScore = new ValueAlertMeter.Score(result.points(), 1, 2);
@@ -427,6 +436,34 @@ final class JpxDailyCheck {
             // Margins and operating trends use issuer totals. The history independently
             // verifies its own share basis, and no financial multiple uses a share count.
             return new ValueAlertMeter.Score(65, 1, 4);
+        }
+
+        // Diagnostic-only corroboration: issuer totals are not a price anchor.
+        static ParallelValuation.Evidence issuerTotalsEvidence(JpxAnnualSummary.OperatingFacts facts) {
+            if (facts == null || facts.revenue() == null || facts.assets() == null
+                    || facts.netAssets() == null || facts.cashFlow() == null
+                    || facts.operatingProfit() == null || facts.priorProfit() == null
+                    || facts.priorCashFlow() == null || facts.revenue().signum() <= 0
+                    || facts.assets().signum() <= 0 || facts.priorProfit().signum() <= 0
+                    || facts.priorCashFlow().signum() <= 0
+                    || facts.operatingProfit().compareTo(facts.priorProfit()) < 0
+                    || facts.cashFlow().compareTo(facts.priorCashFlow()) < 0
+                    || facts.netAssets().compareTo(facts.assets()) > 0
+                    || facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.40"))) < 0
+                    || facts.cashFlow().compareTo(facts.revenue().multiply(new BigDecimal("0.10"))) < 0)
+                return null;
+            return new ParallelValuation.Evidence(ParallelValuation.Origin.FINANCIAL_STATEMENTS, 70, 75, false);
+        }
+
+        private static boolean freshIssuerTotals(String code, LocalDate through, LocalDate day,
+                Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
+            if (through.isAfter(day)) return false;
+            for (var next = through.plusDays(1); !next.isAfter(day); next = next.plusDays(1)) {
+                var update = updates.get(next);
+                if (update == null || update.rights().contains(code) || update.annual().contains(code))
+                    return false;
+            }
+            return true;
         }
 
         private record OperatingMultiples(BigDecimal priceToSales, BigDecimal cashYield) {}
