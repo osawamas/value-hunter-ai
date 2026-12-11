@@ -34,6 +34,21 @@ final class EdinetValuationBridge {
         return new Review("publication_window_not_certified", annual);
     }
 
+    /** Candidate eligible for downstream review only, never a formal cache write. */
+    static Review reviewAcquired(EdinetAcquisition.Progress progress, String code,
+                         LocalDate day, JpxShareRights rights,
+                         Map<LocalDate, JpxDisclosureCalendar.Day> updates,
+                         String verifiedCode, JpxIssuerArchive.Page archive,
+                         JpxIssuerArchive.Review coverage) {
+        if (progress == null || code == null) return new Review("unverified_filing", null);
+        var result = review(progress.confirmedEvidence().get(code), code, day, rights,
+                updates, verifiedCode, archive, coverage);
+        if (!"publication_window_not_certified".equals(result.hold())) return result;
+        if (result.candidate() == null || !progress.fullWindowFresh()) return result;
+        // A bounded refresh window is not a live publication certificate.
+        return new Review("publication_window_fresh_review_required", result.candidate());
+    }
+
     static JpxAnnualSummary.Annual preview(EdinetCsvFacts.Facts facts,
             EdinetAnnualDirectory.Filing filing, String code, LocalDate day) {
         if (!EdinetCsvFacts.independentFactsHold(facts, filing, code, day).isEmpty()) return null;
