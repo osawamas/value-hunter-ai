@@ -124,4 +124,48 @@ public class EdinetValuationBridgeTest {
         assertEquals("archive_coverage_unverified",EdinetBackgroundWorker.archiveAdverseFinding(
                 new JpxIssuerArchive.Page(java.util.List.of(future)),start,DAY));
     }
+
+    private static JpxShareRights.Adjustment ratio(String oldShares, String newShares) {
+        return new JpxShareRights.Adjustment("1234",DAY.minusDays(10),DAY.minusDays(7),
+                new BigDecimal(oldShares),new BigDecimal(newShares));
+    }
+
+    private static JpxShareRights officialRatios(JpxShareRights.Adjustment... events) {
+        var rights = completeRights();
+        return new JpxShareRights(rights.coveredCodes(),rights.months(),rights.notices(),
+                rights.issuerReviews(),java.util.List.of(events));
+    }
+
+    @Test public void splitPreviewMatchesEconomicallyEquivalentUnsplitValuation() {
+        var event = ratio("1","2");
+        var annual = EdinetValuationBridge.previewAdjusted(facts("Japan GAAP","consolidated"),
+                FILING,"1234",DAY,officialRatios(event),java.util.List.of(event,ratio("100","200")));
+        assertNotNull(annual);
+        assertEquals(1,annual.adjustments().size());
+        assertEquals(0,new BigDecimal("50").compareTo(annual.eps()));
+        assertEquals(0,new BigDecimal("500").compareTo(annual.bps()));
+        assertNull(annual.operating());
+        var raw = EdinetValuationBridge.preview(facts("Japan GAAP","consolidated"),FILING,"1234",DAY);
+        assertEquals(raw.level(DAY,new BigDecimal("400")),annual.level(DAY,new BigDecimal("200")));
+    }
+
+    @Test public void consolidationPreviewMatchesEconomicallyEquivalentUnadjustedValuation() {
+        var event = ratio("5","1");
+        var annual = EdinetValuationBridge.previewAdjusted(facts("Japan GAAP","consolidated"),
+                FILING,"1234",DAY,officialRatios(event),java.util.List.of(event));
+        assertNotNull(annual);
+        var raw = EdinetValuationBridge.preview(facts("Japan GAAP","consolidated"),FILING,"1234",DAY);
+        assertEquals(raw.level(DAY,new BigDecimal("400")),annual.level(DAY,new BigDecimal("2000")));
+    }
+
+    @Test public void splitPreviewRejectsUnofficialAndConflictingRatios() {
+        var event = ratio("1","2");
+        var inputs = facts("Japan GAAP","consolidated");
+        assertNull(EdinetValuationBridge.previewAdjusted(inputs,FILING,"1234",DAY,
+                completeRights(),java.util.List.of(event)));
+        assertNull(EdinetValuationBridge.previewAdjusted(inputs,FILING,"1234",DAY,
+                officialRatios(event),java.util.List.of(ratio("1","3"))));
+        assertNull(EdinetValuationBridge.previewAdjusted(inputs,FILING,"1234",DAY,
+                officialRatios(event,ratio("1","3")),java.util.List.of(event)));
+    }
 }
