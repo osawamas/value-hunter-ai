@@ -103,6 +103,9 @@ final class UsDeviceFinancials {
             var oldResults = previous.getJSONArray("results");
             for (int index = 0; index < oldResults.length(); index++) {
                 var item = oldResults.getJSONObject(index);
+                // Partial rows can hide a newly recoverable fact even without a new filing.
+                // Refresh them on a new market session, but preserve same-session reuse.
+                if (item.optBoolean("partial_value") && !day.toString().equals(previous.optString("day"))) continue;
                 if (reusable(item, day) && item.has("meter_balance")
                         && item.optInt("meter_evidence_version", 0) == METER_EVIDENCE_VERSION
                         && !changed.contains(item.getInt("cik"))) {
