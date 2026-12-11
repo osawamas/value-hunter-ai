@@ -155,9 +155,13 @@ final class ValueAlertPreview {
     }
 
     static String title(String market, Map<String, Entry> entries) {
-        int strongest = entries.values().stream().mapToInt(Entry::level).max().orElseThrow();
-        return market + " · " + ValueAlertMeter.LABELS.get(strongest)
-                + " · 割安度の新規・昇格 " + entries.size() + "銘柄";
+        int[] levels = new int[4];
+        for (var entry : entries.values()) levels[entry.level()]++;
+        var details = new java.util.StringJoiner(" / ");
+        for (int level = 1; level < levels.length; level++) {
+            if (levels[level] > 0) details.add(ValueAlertMeter.LABELS.get(level) + " " + levels[level]);
+        }
+        return market + " · 新規・昇格 " + entries.size() + "銘柄 · " + details;
     }
 
     private static int promotion(Row prior, Row current, ValueAlertMeter.Thresholds thresholds) {

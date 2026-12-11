@@ -176,7 +176,7 @@ public final class UsLiveCoverage {
         report.put("financial_targets", targets.length()).put("financial_processed", 0);
         var rows = new JSONArray();
         var checkpoint = new JSONObject().put("coverage_listing_date", day.toString())
-                .put("replay_condition_audit", true)
+                .put("replay_condition_audit", true).put("host_replay_export", true)
                 .put("coverage_symbols", new JSONArray(scope)).put("results", rows);
         var deadline = Instant.now().plus(Duration.ofMinutes(useAlpaca ? 5 : 7));
         int processed = 0;
@@ -452,11 +452,17 @@ public final class UsLiveCoverage {
         history.put("activity_audit", true);
         long started = System.nanoTime();
         var minimumBefore = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, rows, prices, rate, splits,
-                new JSONObject(history.toString()).put("disable_minimum_evidence", true))
+                new JSONObject(history.toString()).put("disable_build32_eps", true))
                 .getJSONObject("reference_screen");
         long afterBaseline = System.nanoTime();
         var minimumAfter = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, rows, prices, rate, splits, history)
                 .getJSONObject("reference_screen");
+        var scopeCodes = new JSONArray();
+        for (int i = 0; i < targets.length(); i++) scopeCodes.put(targets.getJSONObject(i).getString("symbol"));
+        var replay = new JSONObject().put("coverage_listing_date", day.toString()).put("coverage_symbols", scopeCodes)
+                .put("results", rows).put("host_replay_export", true).put("replay_condition_audit", true);
+        var export = UsDeviceFinancials.scopedAssessment(day, "Alpaca SIP sample", hash, replay, prices, rate, splits,
+                new JSONObject(history.toString()).put("disable_build32_eps", true)).getJSONObject("host_replay");
         var minimum = new JSONObject().put("before_ms", (afterBaseline - started) / 1_000_000)
                 .put("after_ms", (System.nanoTime() - afterBaseline) / 1_000_000)
                 .put("comparison_network_bytes", 0)
@@ -472,6 +478,7 @@ public final class UsLiveCoverage {
                 .getJSONObject("reference_screen");
         return compareParallelOperating(day, "Alpaca SIP sample", hash, rows, prices,
                 new UsScreen.Fx(day, sample.getDouble("fx")), splits, new JSONObject())
+                .put("host_replay_before", export)
                 .put("minimum_evidence_comparison", minimum)
                 .put("sample_scope", targets.length()).put("fx_source", sample.optString("fx_source")).put("sample_targets", targets)
                 .put("fetch_holds", new JSONObject(fetchHolds)).put("sec_failures", sample.getJSONArray("failures"))

@@ -272,7 +272,7 @@ final class UsDeviceFinancials {
         return counts;
     }
 
-    static final int ASSESSMENT_COUNT_VERSION = 12;
+    static final int ASSESSMENT_COUNT_VERSION = 13;
 
     static boolean currentScreenVersion(JSONObject ledger) {
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");
@@ -696,7 +696,8 @@ final class UsDeviceFinancials {
                     : stage.evaluate(row, close, day, splits.get(symbol),
                             !history.optBoolean("disable_paired_operating"), historySupports(history, symbol, day, close),
                             historicPriceRatio(history, symbol, day, close),
-                            !history.optBoolean("disable_minimum_evidence"));
+                            !history.optBoolean("disable_minimum_evidence"),
+                            !history.optBoolean("disable_build32_eps"));
             var score = independentAudit.record(symbol, assessment, auditActivity);
             if (score == null) {
                 if (assessment.assessed()) provisional.put(symbol, assessment.detail());
@@ -942,11 +943,13 @@ final class UsDeviceFinancials {
         var conditionTrialRisk = new java.util.TreeMap<String, Integer>();
         var symbolBarriers = new JSONObject();
         var symbolEvidence = new JSONObject();
+        var replayRows = new JSONArray();
+        boolean exportRows = checkpoint.optBoolean("host_replay_export");
         boolean auditConditions = checkpoint.optBoolean("replay_condition_audit");
         var splitHolds = new java.util.HashSet<String>();
         var heldSplits = ledger.getJSONArray("split_holds");
         for (int i = 0; i < heldSplits.length(); i++) splitHolds.add(heldSplits.getString(i));
-        for (String symbol : scope) {
+        for (String symbol : exportRows ? new java.util.TreeSet<>(scope) : scope) {
             var price = prices.get(symbol);
             var financial = recordsBySymbol.get(symbol);
             if (price != null && price.multiply(BigDecimal.valueOf(fx.yenPerDollar())).compareTo(BUDGET) <= 0) {
@@ -954,6 +957,22 @@ final class UsDeviceFinancials {
                 if (assessed.containsKey(symbol)) budgetAssessed++;
             }
             String reason = scopedHoldReason(symbol, price, financial, splitHolds, holds);
+            if (exportRows) {
+                var observed = assessed.get(symbol);
+                var meterRows = ledger.getJSONObject("reference_screen").getJSONObject("meter_rows");
+                var meter = observed == null ? null : meterRows.optJSONArray(
+                        UsReferenceAlerts.meterKey(observed.exchange(), observed.cik(), symbol));
+                var row = new JSONObject().put("symbol", symbol).put("day", day.toString())
+                        .put("currency", "USD").put("price", price == null ? JSONObject.NULL : price.toPlainString())
+                        .put("latest_split", splits.containsKey(symbol) ? splits.get(symbol).toString() : JSONObject.NULL)
+                        .put("baseline_meter", meter == null ? JSONObject.NULL : meter)
+                        .put("baseline_hold", observed == null ? reason : JSONObject.NULL);
+                if (financial != null) {
+                    row.put("cik", financial.getInt("cik")).put("exchange", financial.getString("exchange"))
+                            .put("financial_evidence", financial.optJSONObject("independent_facts"));
+                }
+                replayRows.put(row);
+            }
             if (!assessed.containsKey(symbol)) {
                 reasonCounts.merge(reason, 1, Integer::sum);
                 if (auditConditions) {
@@ -1021,6 +1040,9 @@ final class UsDeviceFinancials {
                     .put("shadow_extra_assessed", new JSONObject(conditionTrials))
                     .put("shadow_extra_assessed_confidence_under_60", new JSONObject(conditionTrialRisk));
         }
+        if (exportRows) diagnostics.put("host_replay", new JSONObject()
+                .put("day", day.toString()).put("source", source).put("quote_sha256", hash)
+                .put("rows", replayRows));
         var primary = diagnostics.getJSONArray("primary_evaluated");
         diagnostics.remove("primary_evaluated");
         int primaryCount = 0;

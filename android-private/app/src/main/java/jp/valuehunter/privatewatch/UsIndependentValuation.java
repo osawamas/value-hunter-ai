@@ -196,12 +196,12 @@ final class UsIndependentValuation {
 
         Assessment evaluate(JSONObject row, BigDecimal price, LocalDate day, LocalDate split,
                             boolean pairedOperating, boolean verifiedHistory) throws JSONException {
-            return evaluate(row, price, day, split, pairedOperating, verifiedHistory, Double.NaN, true);
+            return evaluate(row, price, day, split, pairedOperating, verifiedHistory, Double.NaN, true, true);
         }
 
         Assessment evaluate(JSONObject row, BigDecimal price, LocalDate day, LocalDate split,
                             boolean pairedOperating, boolean verifiedHistory, double yearlyPriceRatio,
-                            boolean minimumEvidence) throws JSONException {
+                            boolean minimumEvidence, boolean minimumEps) throws JSONException {
             var direct = assess(row, price, day, split);
             var detail = new JSONObject();
             var evidence = row.optJSONObject("independent_facts");
@@ -331,7 +331,44 @@ final class UsIndependentValuation {
                 decision = new Decision("earnings_and_fcf_premium", false, 65, 0, 0,
                         "実績・正常化PERとFCF倍率が高水準");
             }
+            if (minimumEps && !financialRisk && !shrinkingCash && !recentLoss && directHigh.isEmpty()
+                    && (sic.isEmpty() || industry(sic)) && shareClasses.getOrDefault(cik, 0) == 1
+                    && (decision == null || decision.cheap())) {
+                var epsDecision = minimumEps(evidence.optJSONObject("eps"), cash, metrics, price, day, split);
+                if (epsDecision != null && (decision == null || epsDecision.points() > decision.points()))
+                    decision = epsDecision;
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        private static Decision minimumEps(JSONObject eps, JSONObject cash, JSONObject metrics,
+                BigDecimal price, LocalDate day, LocalDate split) throws JSONException {
+            if (eps == null || !usable(eps, day, split)) return null;
+            var series = eps.optJSONArray("series");
+            if (series == null || series.length() < 2) return null;
+            var latest = decimal(series.optString(0));
+            var low = latest;
+            for (int index = 1; index < series.length(); index++) {
+                var prior = decimal(series.optString(index));
+                if (prior.signum() <= 0 || latest.compareTo(prior.multiply(new BigDecimal("0.8"))) < 0)
+                    return null;
+                low = low.min(prior);
+            }
+            if (low.signum() <= 0 || price.compareTo(low.multiply(BigDecimal.valueOf(6))) > 0) return null;
+            if (cash != null && usable(cash, day, split) && number(cash, "value").signum() <= 0) return null;
+            boolean stableCash = cash != null && usable(cash, day, split)
+                    && number(cash, "prior").signum() > 0
+                    && number(cash, "value").compareTo(number(cash, "prior").multiply(new BigDecimal("0.8"))) >= 0;
+            boolean very = series.length() >= 3 && stableCash && below(metrics, "free_cash_flow", 6.5)
+                    && price.compareTo(low.multiply(BigDecimal.valueOf(4))) <= 0;
+            boolean superCheap = very && cash.optBoolean("sound_balance")
+                    && below(metrics, "free_cash_flow", 4)
+                    && price.compareTo(low.multiply(BigDecimal.valueOf(3))) <= 0;
+            var multiple = price.divide(low, 2, java.math.RoundingMode.HALF_UP);
+            return new Decision("stable_reported_eps", true, superCheap ? 84 : very ? 76 : 66,
+                    superCheap ? 89 : very ? 78 : 62, superCheap ? 3 : very ? 2 : 1,
+                    "複数年の最低EPS基準PER " + multiple.toPlainString() + "倍"
+                            + (very ? " · 営業CF継続とFCF利回りで裏付け" : ""));
         }
 
         private static boolean belowGrowthRisk(JSONObject cash) {
@@ -558,7 +595,7 @@ final class UsIndependentValuation {
             var decision = assessment.decision();
             int confidence = chosen == null ? 45 : 72;
             if (decision != null) {
-                if (chosen == null) {
+                if (chosen == null || decision.cheap() && cheap && decision.ceiling() > 1) {
                     chosen = decision.route();
                     confidence = decision.confidence();
                 }

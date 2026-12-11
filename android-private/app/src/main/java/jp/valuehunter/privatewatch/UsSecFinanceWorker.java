@@ -198,10 +198,14 @@ public final class UsSecFinanceWorker extends Worker {
                                 + "銘柄 · 取引日 " + day);
                 UsDailyWorker.writeSnapshot(checkpoint, scan);
                 publishCoverage(preferences, closeFile, scan, prices.keySet(), verifiedListings);
-            } else if (!scan.has("coverage_listing_date")) {
+            } else if (!day.toString().equals(scan.optString("coverage_listing_date"))) {
                 // Add a dated scope to a checkpoint created before coverage was available.
-                saveCoverageScope(scan, UsListingHistory.retainedScope(directory, day));
-                UsDailyWorker.writeSnapshot(checkpoint, scan);
+                var recoveredScope = UsListingHistory.retainedScope(directory, day);
+                if (recoveredScope != null) {
+                    saveCoverageScope(scan, recoveredScope);
+                    scan.remove("ledger");
+                    UsDailyWorker.writeSnapshot(checkpoint, scan);
+                }
             }
             boolean latestSession = day.equals(UsDailyCloses.onOrBeforeTradingDay(
                     UsDailyCloses.mostRecentEligibleDay(Instant.now())));
@@ -306,7 +310,7 @@ public final class UsSecFinanceWorker extends Worker {
                         DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                                 "米国株全監視対象の判定集計 · " + summary);
                     } catch (IOException | JSONException unavailable) {
-                        DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE, "米国株全監視対象の判定集計を保留");
+                        DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE, "米国株全監視対象の判定集計を保留 · " + unavailable.getClass().getSimpleName());
                     }
                 }
                 scan.remove("supplement_recheck");

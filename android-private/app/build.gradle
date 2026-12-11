@@ -91,7 +91,7 @@ android {
         minSdk 26
         targetSdk 34
         testInstrumentationRunner 'jp.valuehunter.privatewatch.JpxPdfGeometryProbe'
-        versionCode 31
+        versionCode 32
         versionName '0.6.24-test'
     }
     buildTypes {

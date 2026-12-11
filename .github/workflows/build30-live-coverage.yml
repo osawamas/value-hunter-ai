@@ -248,7 +248,9 @@ jobs:
           ALPACA_PAPER_SECRET_KEY: ${{ secrets.ALPACA_PAPER_SECRET_KEY }}
         run: |
           dir="$(mktemp -d)"
-          if ! timeout 125 python android-private/tools/us_parallel_operating_sample.py "$dir/input.json" 2026-12-10; then
+          extra=()
+          if [[ "${{ inputs.us_minimum_sample_only }}" == true ]]; then extra+=(--extended); fi
+          if ! timeout 180 python android-private/tools/us_parallel_operating_sample.py "$dir/input.json" 2026-12-10 "${extra[@]}"; then
             printf '{"status":"sample_source_unavailable"}\n' > coverage-results/us-parallel-operating-sample.json
             exit 0
           fi

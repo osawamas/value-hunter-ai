@@ -87,6 +87,17 @@ public final class DebugDiagnosticsActivity extends Activity {
         LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(0,-2,1);
         st.leftMargin=dp(12);
         strip.addView(section,st);
+        LinearLayout controls = column();
+        controls.setPadding(dp(16), 0, dp(16), 0);
+        root.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+        if (page == 0) action(controls, "診断ログをすべてコピー", this::copyReport, true);
+        if (page == 3) {
+            action(controls, "検証用全レポートを一括コピー", () -> copySection(-1), true);
+            for (int i = 0; i < REPORT_SECTIONS.length; i++) {
+                int sectionIndex = i;
+                action(controls, REPORT_SECTIONS[i] + "をコピー", () -> copySection(sectionIndex), false);
+            }
+        }
         LinearLayout tabs=row();
         tabs.setPadding(dp(14),dp(10),dp(14),dp(4));
         root.addView(tabs);
@@ -128,7 +139,6 @@ public final class DebugDiagnosticsActivity extends Activity {
         }
         if (shown == 0) body.addView(text("直近7日間のエラーは記録されていない", 15, INK, false));
         action(body, "エラー一覧を見る", () -> { filter = "ERROR"; showPage(1); }, true);
-        action(body, "診断ログをすべてコピー", this::copyReport, true);
         action(body, "共有レポート", () -> showPage(3), false);
     }
 
@@ -195,7 +205,6 @@ public final class DebugDiagnosticsActivity extends Activity {
         report.setPadding(dp(12),dp(12),dp(12),dp(12));
         report.setBackground(shape(0xff101f31,12,true));
         body.addView(report);
-        action(body,"診断レポートをコピー",this::copyReport,true);
         action(body,"共有シートを開く",() -> {
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
@@ -262,11 +271,163 @@ public final class DebugDiagnosticsActivity extends Activity {
         value.setGravity(Gravity.CENTER);
         box.addView(value);
     }
-    private void copyReport(){copy(DiagnosticLog.detailedReport(this));}
-    private void copy(String value){
-        ClipboardManager cm=getSystemService(ClipboardManager.class);
-        if(cm!=null)cm.setPrimaryClip(ClipData.newPlainText("他力本願寺 診断ログ",value));
-        android.widget.Toast.makeText(this,"診断ログをコピーした",android.widget.Toast.LENGTH_SHORT).show();
+    private static final String[] REPORT_SECTIONS = {
+            "診断レポート", "現在の割安候補一覧", "通知履歴", "通知・監視設定", "財務取得・判定状況", "エラー・保留理由"
+    };
+
+    private void copyReport() { copySection(0); }
+
+    private void copySection(int section) {
+        var context = getApplicationContext();
+        new Thread(() -> {
+            try {
+                var now = Instant.now();
+                var state = ScanWorker.prefs(context);
+                var output = new StringBuilder("生成日時 ").append(CLOCK.format(now)).append(" JST");
+                for (int i = 0; i < REPORT_SECTIONS.length; i++) {
+                    if (section >= 0 && section != i) continue;
+                    output.append("\n\n--- ").append(REPORT_SECTIONS[i]).append(" ---\n");
+                    switch (i) {
+                        case 0 -> output.append(DiagnosticLog.detailedReport(context));
+                        case 1 -> {
+                            var thresholds = ValueAlertMeter.Thresholds.read(state.getString(ValueAlertPreview.SETTINGS, ""));
+                            var usNames = UsCompanyNames.read(context);
+                            for (var market : ValueAlertPreview.Market.values()) {
+                                var snapshot = ValueAlertPreview.history(state, market).latest();
+                                output.append(market.label).append(" · 取引日 ")
+                                        .append(snapshot == null ? "未確認" : snapshot.day()).append('\n');
+                                if (snapshot == null) continue;
+                                var prices = savedPrices(context, market, snapshot.day());
+                                for (var entry : new java.util.TreeMap<>(snapshot.rows()).entrySet()) {
+                                    var row = entry.getValue();
+                                    var score = row.score();
+                                    int level = score.level(thresholds);
+                                    if (row.shares() <= 0 || score.confirmed() < 2 || level <= 0) continue;
+                                    String code = entry.getKey();
+                                    if (market == ValueAlertPreview.Market.US) code = code.substring(code.lastIndexOf(':') + 1);
+                                    String name = row.name().isEmpty() && market == ValueAlertPreview.Market.US
+                                            ? usNames.getOrDefault(code, "") : row.name();
+                                    output.append(code).append(" · ").append(name.isEmpty() ? "名称未確認" : name)
+                                            .append(" · ").append(prices.getOrDefault(code, "終値未照合"))
+                                            .append(" · ").append(ValueAlertMeter.LABELS.get(level)).append(" · ")
+                                            .append(row.shares()).append("株 · ").append(score.points()).append("点 · ")
+                                            .append(score.evidence().isEmpty() ? "詳細根拠の記録なし" : score.evidence()).append('\n');
+                                }
+                            }
+                        }
+                        case 2 -> {
+                            var entries = NotificationHistory.recent(NotificationHistory.file(context), now.toEpochMilli());
+                            for (var row : RecentAlerts.rows(entries, now.atZone(RecentAlerts.JAPAN).toLocalDate(),
+                                    UsCompanyNames.read(context))) {
+                                output.append("Android投稿記録 · ").append(row.postedDay()).append(' ')
+                                        .append(row.time()).append(" JST · ").append(row.grade())
+                                        .append(" · ").append(row.detail()).append('\n');
+                            }
+                        }
+                        case 3 -> output.append(ScanWorker.alertBlockReason(context)).append("\n通知希望 ")
+                                .append(ScanWorker.notificationsRequested(context))
+                                .append("\nOSを含む通知可否 ").append(ScanWorker.alertsEnabled(context))
+                                .append("\n割安通知方式 ").append(state.getBoolean(ValueAlertPreview.LIVE, true))
+                                .append("\n段階の設定 ").append(ValueAlertMeter.Thresholds.read(
+                                        state.getString(ValueAlertPreview.SETTINGS, "")).encode())
+                                .append("\n市場別保存日・更新状態\n").append(DiagnosticLog.savedMarketSummary(context));
+                        case 4 -> output.append(DiagnosticLog.savedMarketSummary(context));
+                        case 5 -> {
+                            output.append(DiagnosticLog.savedMarketSummary(context)).append('\n');
+                            for (var event : DiagnosticLog.entries(context)) {
+                                if (!"INFO".equals(event.optString("level"))) output.append(event).append('\n');
+                            }
+                        }
+                        default -> throw new IllegalArgumentException("Unknown report");
+                    }
+                }
+                String report = DiagnosticLog.redact(output.toString());
+                var textFile = report.length() > 350_000 ? writeReportText(context, report) : null;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (textFile == null) copy(report);
+                    else new AlertDialog.Builder(this).setMessage("一括コピー上限を超えました。TXTとして共有できます。")
+                            .setPositiveButton("TXTを共有", (dialog, which) -> shareReportText(textFile))
+                            .setNegativeButton("閉じる", null).show();
+                });
+            } catch (java.io.IOException | RuntimeException failed) {
+                runOnUiThread(() -> announce("保存済みレポートを読み込めなかった"));
+            }
+        }, "saved-report").start();
+    }
+
+    private static java.util.Map<String, String> savedPrices(android.content.Context context,
+            ValueAlertPreview.Market market, java.time.LocalDate day) {
+        var prices = new java.util.HashMap<String, String>();
+        try {
+            var directory = context.getNoBackupFilesDir();
+            if (market == ValueAlertPreview.Market.US) {
+                var file = new android.util.AtomicFile(new java.io.File(directory, "us-daily-closes.json"));
+                var quote = new JSONObject(new String(UsDailyWorker.readQuote(file), java.nio.charset.StandardCharsets.UTF_8));
+                if (!day.toString().equals(quote.getString("trading_date_et"))) return prices;
+                UsDeviceFinancials.prices(quote.getJSONArray("closes")).forEach(
+                        (code, price) -> prices.put(code, "USD " + price.toPlainString()));
+            } else {
+                String name = android.os.Build.VERSION.SDK_INT >= 35
+                        ? "jpx-report-quotes-v1.json" : "jpx-report-compatible-v1.json";
+                var cache = JpxQuoteCache.read(new android.util.AtomicFile(new java.io.File(directory, name)));
+                var entry = cache.optJSONObject(day.toString());
+                if (entry == null) return prices;
+                String payload = entry.getString("payload");
+                if (!UsReferenceAlerts.sha256(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                        .equals(entry.optString("sha256"))) return prices;
+                var quote = new JSONObject(payload);
+                if (!day.toString().equals(quote.getString("day"))) return prices;
+                var rows = quote.getJSONArray("rows");
+                for (int i = 0; i < rows.length(); i++) {
+                    var row = rows.getJSONArray(i);
+                    if (!row.isNull(2)) prices.put(row.getString(0), "JPY " + row.getString(2));
+                }
+            }
+        } catch (java.io.IOException | org.json.JSONException | IllegalArgumentException unavailable) {
+            prices.clear();
+        }
+        return prices;
+    }
+
+    private static java.io.File writeReportText(android.content.Context context, String report) throws java.io.IOException {
+        var directory = new java.io.File(context.getCacheDir(), "shared-reports");
+        if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory())
+            throw new java.io.IOException("Report directory unavailable");
+        var previous = directory.listFiles();
+        if (previous != null) {
+            long cutoff = System.currentTimeMillis() - java.util.concurrent.TimeUnit.DAYS.toMillis(1);
+            for (var file : previous) if (file.lastModified() < cutoff) file.delete();
+        }
+        var file = java.io.File.createTempFile("valuehunter-", ".txt", directory);
+        java.nio.file.Files.write(file.toPath(), report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return file;
+    }
+
+    private void shareReportText(java.io.File file) {
+        var uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".reports", file);
+        var share = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        share.setClipData(ClipData.newRawUri("共有レポート", uri));
+        startActivity(Intent.createChooser(share, "共有レポートを共有"));
+    }
+
+    private void announce(String message) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void copy(String value) {
+        try {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard == null || value.length() > 350_000) {
+                announce("一括コピーの上限を超えたため、個別レポートをコピーしてください");
+                return;
+            }
+            clipboard.setPrimaryClip(ClipData.newPlainText("他力本願寺 共有レポート", value));
+            announce("レポートをコピーした");
+        } catch (RuntimeException unavailable) {
+            announce("コピーできなかった。個別レポートで再試行してください");
+        }
     }
     private void heading(LinearLayout root,String title){
         TextView label=text(title,19,INK,true);

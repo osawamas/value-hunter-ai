@@ -274,7 +274,7 @@ public final class JpxWatchWorker extends Worker {
             if (!financePass) {
                 synchronized (STATE_LOCK) {
                     if (!token.equals(state.getString(TOKEN, ""))) return Result.success();
-                    Result waiting = deliverPending(context, state, pendingAlerts(state), expected);
+                    Result waiting = deliverPending(context, state, pendingAlerts(state), expected, null);
                     if (waiting != null) return waiting;
                 }
             }
@@ -370,7 +370,8 @@ public final class JpxWatchWorker extends Worker {
                             meter == null ? null : meter.rows()), true);
                     if (automaticFinance && state.getBoolean(ValueAlertPreview.LIVE, true)
                             && (last == null || !date.isBefore(last))
-                            && (expected == null || !date.isBefore(expected))
+                            && (expected == null || !date.isBefore(expected) || comparison.latest().universe() != null
+                                    && date.equals(JpxTradingDays.onOrBefore(expected.minusDays(1))))
                             && ScanWorker.alertsEnabled(context)) {
                         var pending = pendingAlerts(state);
                         var alerted = date.equals(last)
@@ -384,7 +385,7 @@ public final class JpxWatchWorker extends Worker {
                             preview.putString(LATEST, date.toString()).putStringSet(ALERTED, alerted);
                         }
                         if (!preview.commit()) return Result.retry();
-                        var waiting = deliverPending(context, state, pending, expected);
+                        var waiting = deliverPending(context, state, pending, expected, comparison.latest().universe() == null ? null : date);
                         if (waiting != null) return waiting;
                     } else {
                         preview.apply();
@@ -485,7 +486,7 @@ public final class JpxWatchWorker extends Worker {
                     scheduleFinance(WorkManager.getInstance(context), nextFinance);
                     stage("財務の次回更新を予約", started);
                 }
-                Result waiting = deliverPending(context, state, pending, expected);
+                Result waiting = deliverPending(context, state, pending, expected, comparison.latest().universe() == null ? null : date);
                 if (waiting != null) return waiting;
                 if (pending.length() == 0 && !state.edit().putString(PROCESSED, processed).commit()) {
                     return Result.retry();
@@ -717,7 +718,7 @@ public final class JpxWatchWorker extends Worker {
         }
     }
 
-    private Result deliverPending(Context context, SharedPreferences state, JSONArray pending, LocalDate expected)
+    private Result deliverPending(Context context, SharedPreferences state, JSONArray pending, LocalDate expected, LocalDate verifiedLatest)
             throws IOException {
         if (networkStopped()) return paused();
         if (pending.length() == 0) return null;
@@ -727,11 +728,21 @@ public final class JpxWatchWorker extends Worker {
                 var alert = pending.getJSONObject(0);
                 int id = alert.getInt("id");
                 var day = dateOrNull(alert.getString("day"));
-                if (!ScanWorker.notificationsRequested(context) || day == null
-                        || (expected != null && day.isBefore(expected))
-                        || alert.optLong("alertGeneration", 0) != state.getLong(ScanWorker.ALERT_GENERATION, 0)
-                        || (id == NOTIFICATION_ID && alert.optLong("financialGeneration", 0)
-                        != state.getLong(ScanWorker.FINANCIAL_ALERT_GENERATION, 0))) {
+                String exclusion = !ScanWorker.notificationsRequested(context) ? "通知OFF"
+                        : day == null ? "日付なし"
+                        : alert.optLong("alertGeneration", 0) != state.getLong(ScanWorker.ALERT_GENERATION, 0)
+                            || id == NOTIFICATION_ID && alert.optLong("financialGeneration", 0)
+                                    != state.getLong(ScanWorker.FINANCIAL_ALERT_GENERATION, 0) ? "世代違い"
+                        : null;
+                if (exclusion == null && expected != null && day.isBefore(expected)) {
+                    if (!day.equals(JpxTradingDays.onOrBefore(expected.minusDays(1)))) exclusion = "通知期限経過";
+                    else if (verifiedLatest == null || verifiedLatest.isBefore(day)) {
+                        logPending(context, "最新終値の照合待ち", day, expected, verifiedLatest, alert, pending.length());
+                        return null;
+                    } else if (!day.equals(verifiedLatest)) exclusion = "新しい終値を確認済み";
+                }
+                if (exclusion != null) {
+                    logPending(context, exclusion, day, expected, verifiedLatest, alert, pending.length());
                     // An obsolete notification can still have been submitted before the worker stopped.
                     var codes = alert.optJSONArray("codes");
                     if (id == NOTIFICATION_ID && codes != null && !JpxAlertOutcomes.recoverSubmitted(context, id,
@@ -742,10 +753,14 @@ public final class JpxWatchWorker extends Worker {
                     if (!state.edit().putString(PENDING, pending.toString()).commit()) return Result.retry();
                     continue;
                 }
-                if (!ScanWorker.alertsEnabled(context)) return null;
+                if (!ScanWorker.alertsEnabled(context)) {
+                    logPending(context, "通知許可待ち", day, expected, verifiedLatest, alert, pending.length());
+                    return null;
+                }
                 String title = alert.getString("title");
                 String detail = alert.getString("detail");
                 if (!alerts.post(context, id, title, detail)) {
+                    logPending(context, "通知投稿または履歴保存失敗", day, expected, verifiedLatest, alert, pending.length());
                     return networkStopped() ? paused() : retryReport(state, alert.getString("error"));
                 }
                 if (id == NOTIFICATION_ID && !JpxAlertOutcomes.record(context, id, title, detail, alert.getJSONArray("codes"))) {
@@ -756,6 +771,7 @@ public final class JpxWatchWorker extends Worker {
                     var codes = alert.getJSONArray("codes");
                     for (int index = 0; index < codes.length(); index++) sent.add(codes.getString(index));
                 }
+                logPending(context, "投稿済み受付・照合完了", day, expected, verifiedLatest, alert, pending.length());
                 pending.remove(0);
                 if (!state.edit().putString(PENDING, pending.toString()).putStringSet(ALERTED, sent).commit()) {
                     return Result.retry();
@@ -766,6 +782,14 @@ public final class JpxWatchWorker extends Worker {
             if (!state.edit().remove(PENDING).remove(PROCESSED).commit()) return Result.retry();
             throw new IOException("Invalid JPX notification queue", invalid);
         }
+    }
+
+    private static void logPending(Context context, String outcome, LocalDate day, LocalDate expected,
+                                   LocalDate verified, JSONObject alert, int queued) {
+        var codes = alert.optJSONArray("codes");
+        DiagnosticLog.record(context, DiagnosticLog.Area.ALERT, "東証通知キュー · " + outcome
+                + " · 対象 " + day + " · 期待 " + expected + " · 確認済み " + verified
+                + " · キュー " + queued + "項目 · 銘柄 " + (codes == null ? 0 : codes.length()) + "件");
     }
 
     private static void queueAlerts(JSONArray pending, LocalDate day,
@@ -806,8 +830,16 @@ public final class JpxWatchWorker extends Worker {
     private static void queueAlert(JSONArray pending, LocalDate day, int id, String title,
                                    StringBuilder detail, List<String> codes, String error,
                                    long alertGeneration, long financialGeneration) {
+        String detailText = detail.toString();
+        for (int i = 0; i < pending.length(); i++) {
+            var item = pending.optJSONObject(i);
+            if (item != null && item.optInt("id") == id && day.toString().equals(item.optString("day"))
+                    && item.optLong("alertGeneration", -1) == alertGeneration
+                    && item.optLong("financialGeneration", -1) == financialGeneration
+                    && detailText.equals(item.optString("detail"))) return;
+        }
         pending.put(new JSONObject(java.util.Map.of("day", day.toString(), "id", id, "title", title,
-                "detail", detail.toString(), "codes", new JSONArray(codes), "error", error,
+                "detail", detailText, "codes", new JSONArray(codes), "error", error,
                 "alertGeneration", alertGeneration, "financialGeneration", financialGeneration)));
     }
 

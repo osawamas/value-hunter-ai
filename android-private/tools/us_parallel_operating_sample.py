@@ -41,7 +41,11 @@ def daily_fx(day):
                 return float(rate), "FRED DEXJPUS", len(raw)
     raise ValueError("No exact-session USD/JPY reference")
 
-def main(root, day):
+# Include additional issuers with plausible financial or listing-basis holds.
+EXTENDED = set("ADBE AKAM ALK BAX BILL BSX CAR CHGG CNXC DVA DXC EBAY EL EPR FDX GPRO HOG JBLU LCID LULU MRNA NCLH ODP PARA ROKU SAVE SNBR SONO SPCE SWKS WBD WOLF XRX".split())
+
+
+def main(root, day, extended=False):
     agent = os.environ["SEC_USER_AGENT"].strip()
     key = os.environ["ALPACA_PAPER_KEY_ID"]
     secret = os.environ["ALPACA_PAPER_SECRET_KEY"]
@@ -66,7 +70,7 @@ def main(root, day):
             issuers.setdefault(cik, set()).add(symbol)
             tickers.setdefault(symbol, set()).add((cik, exchange, name))
     targets = []
-    for symbol in sorted(SYMBOLS):
+    for symbol in sorted(SYMBOLS | (EXTENDED if extended else set())):
         listings = tickers.get(symbol, set())
         if len(listings) != 1:
             continue
@@ -156,4 +160,4 @@ if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[2] == "--original-covers":
         original_covers(Path(sys.argv[1]), Path(sys.argv[3]))
     else:
-        main(Path(sys.argv[1]), date.fromisoformat(sys.argv[2]))
+        main(Path(sys.argv[1]), date.fromisoformat(sys.argv[2]), "--extended" in sys.argv[3:])

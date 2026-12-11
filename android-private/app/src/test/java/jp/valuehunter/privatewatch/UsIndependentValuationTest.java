@@ -9,6 +9,33 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class UsIndependentValuationTest {
+    @Test public void minimumEpsCanAssessWithoutCashAndRaiseTiersWithCorroboration() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var common = new JSONObject().put("filed", "2026-11-11").put("end", "2026-09-30");
+        var eps = new JSONObject(common.toString()).put("value", "5")
+                .put("series", new JSONArray().put("5").put("4").put("4"));
+        var issuer = new JSONObject().put("symbol", "TEST").put("exchange", "NYSE").put("cik", 1);
+        var facts = new JSONObject().put("eps", eps);
+        issuer.put("independent_facts", facts);
+        var price = BigDecimal.TEN;
+        var stage = new UsIndependentValuation.Stage(new JSONArray().put(issuer), Map.of("TEST", price), day, Map.of());
+        assertNull(stage.evaluate(issuer, price, day, null, true, false, Double.NaN, true, false).decision());
+        var decision = stage.evaluate(issuer, price, day, null).decision();
+        assertEquals("stable_reported_eps", decision.route());
+        assertEquals(1, decision.ceiling());
+        var cash = new JSONObject(common.toString()).put("shares", "100").put("value", "380")
+                .put("prior", "350").put("fcf", "260").put("sound_balance", true);
+        facts.put("cash_flow", cash);
+        var supported = stage.evaluate(issuer, price, day, null);
+        assertEquals(3, new UsIndependentValuation.Audit().record("TEST", supported, true)
+                .level(ValueAlertMeter.DEFAULT));
+        cash.put("fcf", "210");
+        assertEquals(2, stage.evaluate(issuer, price, day, null).decision().ceiling());
+        cash.put("value", "-5");
+        assertNull(stage.evaluate(issuer, price, day, null).decision());
+        assertFalse(stage.evaluate(issuer, price, day, day.minusDays(1)).assessed());
+    }
+
     @Test public void verifiedPriceAndOperatingImprovementCanAssessWithoutSharesOrPeers() throws Exception {
         var day = LocalDate.parse("2026-12-03");
         var metric = new JSONObject().put("filed", "2026-11-11").put("end", "2026-09-30")

@@ -291,7 +291,7 @@ final class DiagnosticLog {
         if (count >= 0) out.append("\n").append(label).append(" ").append(count);
     }
 
-    private static String savedMarketSummary(Context context) {
+    static String savedMarketSummary(Context context) {
         try {
             var state = ScanWorker.prefs(context);
             var out = new StringBuilder("--- 保存済み市場集計（共有時点・通信なし） ---");
