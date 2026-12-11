@@ -21,6 +21,43 @@ public class JpxAutomaticFinanceTest {
     private static final LocalDate RELEASED = LocalDate.of(2026, 5, 11);
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
 
+    @Test public void issuerTotalsCorroborationDoesNotUseShareCountOrSupplyPriceAnchor() {
+        var facts = new JpxAnnualSummary.OperatingFacts(new BigDecimal("10"), new BigDecimal("100"),
+                new BigDecimal("100"), new BigDecimal("40"), null,
+                new BigDecimal("8"), new BigDecimal("8"), new BigDecimal("10"));
+        var evidence = JpxDailyCheck.Comparison.issuerTotalsEvidence(facts);
+        assertNotNull(evidence);
+        assertEquals(ParallelValuation.Origin.FINANCIAL_STATEMENTS, evidence.origin());
+        assertFalse(evidence.priceAnchor());
+        assertNull(ParallelValuation.evaluate(List.of(evidence), false, ParallelValuation.Model.HYBRID).score());
+        var market = new ParallelValuation.Evidence(ParallelValuation.Origin.PRICE_SERIES, 78, 80, true);
+        var combined = ParallelValuation.evaluate(List.of(evidence, market), false, ParallelValuation.Model.HYBRID);
+        assertNotNull(combined.score());
+        assertEquals(1, combined.score().ceiling());
+        assertNull(ParallelValuation.evaluate(List.of(evidence, market), true, ParallelValuation.Model.HYBRID).score());
+    }
+
+    @Test public void issuerTotalsCorroborationRejectsWeakOrIncompleteFinancials() {
+        assertNull(JpxDailyCheck.Comparison.issuerTotalsEvidence(null));
+        for (String[] row : new String[][] {
+                {"9", "40", "8", "8", "9"},
+                {"10", "39", "8", "8", "10"},
+                {"10", "101", "8", "8", "10"},
+                {"10", "40", "7", "8", "10"},
+                {"10", "40", "8", "8", "11"},
+                {"10", "40", "8", "0", "10"}
+        }) {
+            var facts = new JpxAnnualSummary.OperatingFacts(new BigDecimal(row[0]), new BigDecimal("100"),
+                    new BigDecimal("100"), new BigDecimal(row[1]), null,
+                    new BigDecimal(row[2]), new BigDecimal(row[3]), new BigDecimal(row[4]));
+            assertNull(java.util.Arrays.toString(row), JpxDailyCheck.Comparison.issuerTotalsEvidence(facts));
+        }
+        var incomplete = new JpxAnnualSummary.OperatingFacts(null, new BigDecimal("100"),
+                new BigDecimal("100"), new BigDecimal("40"), null,
+                new BigDecimal("8"), new BigDecimal("8"), new BigDecimal("10"));
+        assertNull(JpxDailyCheck.Comparison.issuerTotalsEvidence(incomplete));
+    }
+
     private static org.json.JSONObject savedShareBasis(String secondRatio) throws Exception {
         return new org.json.JSONObject().put("checked",DAY.toString()).put("hold","")
                 .put("parser_version",5).put("source","https://www2.jpx.co.jp"+PATH)
