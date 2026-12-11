@@ -158,8 +158,8 @@ jobs:
           "$signer" sign --ks "$signing_dir/key.p12" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
             --out "$signing_dir/verified.apk" "$apk"
-          actual=$("$signer" verify --print-certs "$signing_dir/verified.apk" |
-            sed -nE 's/^(Signer #[0-9]+|V[0-9]+([.][0-9]+)? Signer) certificate SHA-256 digest: ([0-9a-f]{64})$/\3/p' | sort -u)
+          actual=$("$signer" verify --verbose --print-certs "$signing_dir/verified.apk" |
+            sed -nE 's/^[[:space:]]*(Signer #[0-9]+|V[0-9]+([.][0-9]+)? Signer) certificate SHA-256 digest: ([0-9a-f]{64})$/\3/p' | sort -u)
           [[ "$actual" == "$EXPECTED_CERT" ]]
           mv "$signing_dir/verified.apk" "$apk"
       - name: Verify installable APK signature and app identity
@@ -181,7 +181,7 @@ jobs:
           apk=android-private/app/build/outputs/apk/debug/app-debug.apk
           sha256sum "$apk" > apk-provenance/APK_SHA256.txt
           buildtools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          cert="$("$buildtools/apksigner" verify --print-certs "$apk" | sed -nE 's/^(Signer #[0-9]+|V[0-9]+([.][0-9]+)? Signer) certificate SHA-256 digest: ([0-9a-f]{64})$/\3/p' | sort -u)"
+          cert="$("$buildtools/apksigner" verify --verbose --print-certs "$apk" | sed -nE 's/^[[:space:]]*(Signer #[0-9]+|V[0-9]+([.][0-9]+)? Signer) certificate SHA-256 digest: ([0-9a-f]{64})$/\3/p' | sort -u)"
           [[ "$cert" =~ ^[0-9a-f]{64}$ ]]
           read -r sha _ < apk-provenance/APK_SHA256.txt
           echo "::notice title=Verified APK::Source $(cat apk-provenance/SOURCE_SHA.txt), APK SHA-256 $sha, certificate SHA-256 $cert"
