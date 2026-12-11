@@ -600,17 +600,25 @@ public final class JpxWatchWorker extends Worker {
                     ? comparison.previousMeterRows(screen, finance, rights, history) : null;
             ValueAlertPreview.save(state, edit, market, date, "JPX", rows, priorRows);
             var prior = priorRows == null ? null : ValueAlertPreview.session(expected, "JPX", priorRows);
-            JSONObject shadow = null;
-            if (history.operatingPeersEnabled() && finance.entries().values().stream()
-                    .anyMatch(entry -> JpxAutomaticFinance.SHARE_BASIS_HOLD.equals(entry.hold()))) {
-                try {
-                    // Use the completed production rows: only still-unassessed issuers
-                    // can count as additional recoveries. Never mutate notification rows.
-                    shadow = comparison.marketActivityAudit(screen, finance, rights, rows, history)
+            JSONObject shadow = new JSONObject();
+            try {
+                if (!history.operatingPeersEnabled()) {
+                    shadow.put("status", "history_disabled");
+                } else if (finance.entries().values().stream()
+                        .noneMatch(entry -> JpxAutomaticFinance.SHARE_BASIS_HOLD.equals(entry.hold()))) {
+                    shadow.put("status", "no_share_basis_holds");
+                } else {
+                    // Use completed production rows; never mutate notification rows.
+                    var trial = comparison.marketActivityAudit(screen, finance, rights, rows, history)
                             .optJSONObject("issuer_totals_shadow");
-                } catch (JSONException | RuntimeException unavailable) {
-                    // Optional shadow diagnostics must not prevent the normal meter save.
+                    if (trial == null) shadow.put("status", "missing_result");
+                    else shadow = trial.put("status", "completed");
                 }
+            } catch (JSONException | RuntimeException unavailable) {
+                // Optional shadow diagnostics must not prevent the normal meter save.
+                shadow = new JSONObject();
+                try { shadow.put("status", "failed"); }
+                catch (JSONException ignored) { shadow = null; }
             }
             return new MeterPair(rows, prior, shadow);
         } catch (JSONException unavailable) {
