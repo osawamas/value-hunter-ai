@@ -781,7 +781,13 @@ final class NotificationDeliveryProbe {
             });
             return visible.get();
         });
-        require(ready, "Diagnostic copy control is not visible and focused: " + condition.get());
+        if (!ready) {
+            // Capture before failing instrumentation can itself return to the launcher.
+            var focus = shell(instrumentation, "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mShowingLockscreen'");
+            var task = shell(instrumentation, "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'");
+            throw new AssertionError("Diagnostic copy control is not visible and focused: "
+                    + condition.get() + "\n" + focus + task);
+        }
         instrumentation.runOnMainSync(() -> {
             var copy = control(diagnostics.getWindow().getDecorView(), "診断ログをすべてコピー", Button.class);
             require(copy != null && copy.performClick(), "Cannot copy the diagnostic report");
