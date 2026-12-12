@@ -16,3 +16,10 @@ Draft PR #163、基準 b3946d9d。実装 4f1d54c1、8a9a5359。採用済みブ�
 - [米国実データCI](https://github.com/osawamas/value-hunter-ai/actions/runs/48902206930) / [成果物](https://github.com/osawamas/value-hunter-ai/actions/runs/48902206930/artifacts/16584902191)。[米国回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48902595460) 合格。ローカル単体379件合格、失敗0。Debug及びInstrumentation APK組み立て成功。
 
 固定署名設定とデータを守る更新手順は [前回の記録](us-minimum-evidence-20261211.md) の署名項目を参照。既存アプリのデータは消去しない。
+
+## 配布候補
+[Build 32署名・APK CI](https://github.com/osawamas/value-hunter-ai/actions/runs/48902595648) 合格。 [APK取得先](https://github.com/osawamas/value-hunter-ai/actions/runs/48902595648/artifacts/16583308664)。0.6.24-test-wp100trial3、versionCode 32、jp.valuehunter.privatewatch.wp100trial3。PR検証用ビルド元 5f54841b6cb7f8e5248dc0d21d9f1963012f1a3c。保存期限 2026-12-19 09:03 JST。
+- APK SHA-256: 9c71aa1bfe501d8430a6d9fc4d2a30c9c994f992227c992f9367d3b031c98126
+- 署名証明書 SHA-256: c09c759a431e621b60d774ba14178dbd37bba03488f0e148acf7bee375500f6b
+- ダウンロードしたAPKで再照合。既配布Build31と同じアプリID・異なる証明書。上書きは不可。既存アプリを保持して未導入端末で試験するか、旧版と同一の固定鍵でビルドする。
+- 東証実データCIの初回は既存スクリプトの旧パッケージ名指定で起動前に失敗。スクリプトを修正して再試行した。 [再試験](https://github.com/osawamas/value-hunter-ai/actions/runs/48903005761)
