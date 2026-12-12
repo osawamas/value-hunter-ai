@@ -11,3 +11,5 @@ API 34の前回総合失敗は、診断コピーのボタン全体が表示さ�
 [Build 39 デバッグAPK](https://github.com/osawamas/value-hunter-ai/actions/runs/48985142709/artifacts/16621222048)、期限2026年12月19日23:24 JST、PR合成SHA b4a265e69b78d51b8708ebabb89cc209d9ab2117。APK SHA-256 `7b0c15f75e00f405d13696b6b73c7324328fa76128b299760d0605aa5017f29e`、証明書SHA-256 `302c23e8a0fd5f487e926a25d74a22f185073778246e869177737105ac260a0e` はダウンロードしたAPKで確認済み。
 
 WP100 Titanの初回導入は[Macからの固定署名手順](wp100-signing-setup.md#macでの操作)に従う。管理者による鍵とピンの登録前のため固定署名成果物は未発行。Huaweiには操作しない。833件の滞留、会社名77件、12月11日分JPX、米国の急落0件、財務再試行と完全診断ZIPの端末共有は引き続き実機確認が必要。
+
+総合CI完了。API 28・35は合格。API 34は MainActivity のフォーカス喪失イベントが約5秒で入力タイムアウトしたため失敗。診断ボタンの表示待ちとは異なる失敗で、MainActivityのメインスレッド停止箇所は未特定。WP100 Titanの実機合格判定は保留。
