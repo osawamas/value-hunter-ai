@@ -318,6 +318,16 @@ final class UsIndependentValuation {
                 decision = pairedOperatingDecision(cash, sales, price, day, split, verifiedHistory,
                         directHigh.isEmpty(), directCheap.isEmpty());
             }
+            if (decision == null && pairedOperating && !recentLoss && !financialRisk && !shrinkingCash
+                    && (sic.isEmpty() || industry(sic)) && shareClasses.getOrDefault(cik, 0) == 1
+                    && number(row, "profit").signum() == 0 && directHigh.isEmpty()) {
+                var operating = pairedOperatingDecision(cash, sales, price, day, split, verifiedHistory,
+                        true, false);
+                if (operating != null && operating.cheap()) {
+                    decision = new Decision("operating_without_reported_profit", true, operating.confidence(), 64, 1,
+                            "同一決算の売上・営業CFとFCFで確認した割引");
+                }
+            }
             if (decision == null && minimumEvidence && !financialRisk && !shrinkingCash
                     && (sic.isEmpty() || industry(sic)) && directHigh.isEmpty()) {
                 decision = operatingDivergence(cash, sales, day, split, yearlyPriceRatio, recentLoss);

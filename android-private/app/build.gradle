@@ -91,7 +91,7 @@ android {
         minSdk 26
         targetSdk 34
         testInstrumentationRunner 'jp.valuehunter.privatewatch.JpxPdfGeometryProbe'
-        versionCode 35
+        versionCode 36
         versionName '0.6.24-test'
         def revision = providers.environmentVariable('GITHUB_SHA').orElse('local').get()
         resValue 'string', 'build_revision', revision ==~ /[0-9a-f]{40}/ ? revision : 'local'

@@ -258,6 +258,12 @@ public class UsIndependentValuationTest {
         assertNull(stage.evaluate(row, price, day, null, false, false).decision());
         assertEquals("paired_operating_discount", stage.evaluate(row, price, day, null).decision().route());
         assertNull(stage.evaluate(row, price, day, day.minusDays(1)).decision());
+        sales.remove("profit");
+        var missingProfit = stage.evaluate(row, price, day, null).decision();
+        assertEquals("operating_without_reported_profit", missingProfit.route());
+        assertEquals(1, missingProfit.ceiling());
+        assertNull(stage.evaluate(row, price, day, day.minusDays(1)).decision());
+        sales.put("profit", "-40");
         cash.put("value", "90").put("prior", "95").put("fcf", "35");
         assertNull(stage.evaluate(row, price, day, null, true, false).decision());
         assertEquals("paired_operating_history", stage.evaluate(row, price, day, null, true, true).decision().route());

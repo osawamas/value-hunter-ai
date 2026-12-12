@@ -93,8 +93,19 @@ public final class MainActivity extends Activity {
     private static final java.util.concurrent.ExecutorService MARKET_SETTINGS =
             java.util.concurrent.Executors.newSingleThreadExecutor();
 
-    private final SharedPreferences.OnSharedPreferenceChangeListener onChange = (prefs, name) -> render();
-    private final Runnable onRouteChange = this::render;
+    private final android.os.Handler renderHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable pendingRender = this::render;
+    private final SharedPreferences.OnSharedPreferenceChangeListener onChange = (prefs, name) -> queueRender();
+    private final Runnable onRouteChange = this::queueRender;
+    private boolean renderActive;
+    private boolean statusReading;
+    private boolean statusPending;
+
+    private void queueRender() {
+        renderHandler.removeCallbacks(pendingRender);
+        renderHandler.post(pendingRender);
+    }
+
 
     private final Runnable sendTestNotification = () -> {
         notificationTestPending = false;
@@ -370,6 +381,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        renderActive = true;
+        render();
         state.registerOnSharedPreferenceChangeListener(onChange);
         MarketNetwork.addListener(onRouteChange);
         MarketUpdate.addListener(onRouteChange);
@@ -391,10 +404,6 @@ public final class MainActivity extends Activity {
         boolean watchJpx = monitorSwitch.isChecked();
         MARKET_SETTINGS.execute(() -> {
             boolean saved = MarketNetwork.setAllowed(application, allowed);
-            DiagnosticLog.record(application, DiagnosticLog.Area.NETWORK,
-                    "相場通信の設定" + (saved ? "を変更" : "を保存できず") + " · " + DiagnosticLog.route());
-            if (MarketNetwork.requested()) scheduleMarketChecks(application, watchJpx);
-            else androidx.work.WorkManager.getInstance(application).cancelAllWork();
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
                 savingCommunication = false;
@@ -410,6 +419,10 @@ public final class MainActivity extends Activity {
                 }
                 render();
             });
+            DiagnosticLog.record(application, DiagnosticLog.Area.NETWORK,
+                    "相場通信の設定" + (saved ? "を変更" : "を保存できず") + " · " + DiagnosticLog.route());
+            if (MarketNetwork.requested()) scheduleMarketChecks(application, watchJpx);
+            else androidx.work.WorkManager.getInstance(application).cancelAllWork();
         });
     }
 
@@ -568,6 +581,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        renderActive = false;
+        renderHandler.removeCallbacks(pendingRender);
         state.unregisterOnSharedPreferenceChangeListener(onChange);
         MarketNetwork.removeListener(onRouteChange);
         MarketUpdate.removeListener(onRouteChange);
@@ -599,16 +614,13 @@ public final class MainActivity extends Activity {
     }
 
     private void render() {
+        if (!renderActive) return;
         if (approvedUi == null || nativeVisible) renderDashboard();
         jpxCoverage.setText(MarketCoverage.JPX.summary(state));
         usCoverage.setText(MarketCoverage.US.summary(state));
         jpxCoverageButton.setEnabled(MarketCoverage.JPX.available(state));
         usCoverageButton.setEnabled(MarketCoverage.US.available(state));
-        var usStatus = new StringBuilder(UsListingArchiveWorker.displayStatus(state, java.time.Instant.now()))
-                .append('\n');
-        appendUpdateStatus(usStatus, "終値", MarketUpdate.US_CLOSE.display(state));
-        appendUpdateStatus(usStatus, "財務", MarketUpdate.US_FINANCE.display(state));
-        usDailyStatus.setText(usStatus.append(UsDailyWorker.displayStatus(this, state)));
+        refreshUsStatus();
         boolean connected = MarketNetwork.allowed();
         boolean awaitingNotice = MarketNetwork.noticeRequired(this);
         networkSwitch.setChecked(MarketNetwork.requested());
@@ -643,6 +655,37 @@ public final class MainActivity extends Activity {
         lastCheck.setText(!report.isEmpty() ? report : !connected ? "保存済みの確認結果はまだない"
                 : active ? "初回の東証日報を確認待ち" : "自動監視をオンにすると確認を開始");
         if (approvedUi != null) approvedUi.refresh();
+    }
+
+    private void refreshUsStatus() {
+        if (statusReading) {
+            statusPending = true;
+            return;
+        }
+        statusReading = true;
+        var context = getApplicationContext();
+        new Thread(() -> {
+            String result;
+            try {
+                var status = new StringBuilder(UsListingArchiveWorker.displayStatus(state, java.time.Instant.now()))
+                        .append('\n');
+                appendUpdateStatus(status, "終値", MarketUpdate.US_CLOSE.display(state));
+                appendUpdateStatus(status, "財務", MarketUpdate.US_FINANCE.display(state));
+                result = status.append(UsDailyWorker.displayStatus(context, state)).toString();
+            } catch (RuntimeException unavailable) {
+                result = "米国株の保存状態を再確認中";
+            }
+            final String status = result;
+            runOnUiThread(() -> {
+                statusReading = false;
+                if (!renderActive || isFinishing() || isDestroyed()) return;
+                usDailyStatus.setText(status);
+                if (statusPending) {
+                    statusPending = false;
+                    refreshUsStatus();
+                }
+            });
+        }, "market-status-summary").start();
     }
 
     private void installApprovedUi() {

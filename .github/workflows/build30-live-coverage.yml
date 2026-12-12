@@ -249,8 +249,8 @@ jobs:
         run: |
           dir="$(mktemp -d)"
           extra=()
-          if [[ "${{ inputs.us_minimum_sample_only }}" == true ]]; then extra+=(--extended); fi
-          if ! timeout 180 python android-private/tools/us_parallel_operating_sample.py "$dir/input.json" 2026-12-10 "${extra[@]}"; then
+          if [[ "${{ inputs.us_minimum_sample_only }}" == true ]]; then extra+=(--extended --broaden); fi
+          if ! timeout 360 python android-private/tools/us_parallel_operating_sample.py "$dir/input.json" 2026-12-10 "${extra[@]}"; then
             printf '{"status":"sample_source_unavailable"}\n' > coverage-results/us-parallel-operating-sample.json
             exit 0
           fi
@@ -263,7 +263,7 @@ jobs:
           fi
           java -Xmx5g -cp "$dir/classes:$dir/json.jar" jp.valuehunter.privatewatch.UsLiveCoverage "$dir/input.json" --parallel-sample > coverage-results/us-parallel-operating-sample.json
           if [[ "${{ inputs.us_minimum_sample_only }}" == true ]]; then
-            baseline=fd8d2e253d21d4d4fa5821a495683370e48e0d30
+            baseline=375213ce5d8e2181bd7b40ea5ae5dae553d82192
             git fetch --depth=1 origin "$baseline"
             mkdir -p "$dir/baseline" "$dir/baseline-classes"
             git archive "$baseline" android-private | tar -x -C "$dir/baseline"
@@ -272,7 +272,7 @@ jobs:
             java -Xmx5g -cp "$dir/baseline-classes/classes:$dir/json.jar" jp.valuehunter.privatewatch.UsLiveCoverage "$dir/input.json" --parallel-sample > "$dir/before.json"
             python android-private/tools/replay_strict/compare_engines.py "$dir/input.json" "$dir/before.json" \
               coverage-results/us-parallel-operating-sample.json "$baseline" "$(git rev-parse HEAD)" \
-              > coverage-results/us-build34-engine-comparison.json
+              > coverage-results/us-build36-engine-comparison.json
           fi
           python - <<'PY_RESULT'
           import json

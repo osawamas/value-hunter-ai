@@ -461,7 +461,14 @@ public final class DebugDiagnosticsActivity extends Activity {
         var share = new Intent(Intent.ACTION_SEND).setType(mimeType)
                 .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         share.setClipData(ClipData.newRawUri("共有レポート", uri));
-        startActivity(Intent.createChooser(share, "共有レポートを共有"));
+        var chooser = Intent.createChooser(share, "共有レポートを共有");
+        chooser.setClipData(share.getClipData());
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(chooser);
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            announce("共有先を開けなかった");
+        }
     }
 
     private void announce(String message) {

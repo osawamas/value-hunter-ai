@@ -2,6 +2,7 @@
 from csv import DictReader
 from datetime import date, timedelta
 from decimal import Decimal
+import hashlib
 import json
 import os
 import re
@@ -45,7 +46,7 @@ def daily_fx(day):
 EXTENDED = set("ADBE AKAM ALK BAX BILL BSX CAR CHGG CNXC DVA DXC EBAY EL EPR FDX GPRO HOG JBLU LCID LULU MRNA NCLH ODP PARA ROKU SAVE SNBR SONO SPCE SWKS WBD WOLF XRX AAP ABG ABT ADI AEO AES AIG AMCX AMGN ARCB ARWR ASGN AVT BHC BIIB BKD BLDR CARS CCO CENT CHTR CLF CMA CNBC CNK COHR CPRX CXW DIS DJT DLB DOCU DOW DVN EAT ENPH EXEL FCX FIS FIVN FOXF GME GPN HAIN HAS HPP HUN INTC".split())
 
 
-def main(root, day, extended=False):
+def main(root, day, extended=False, broaden=False):
     agent = os.environ["SEC_USER_AGENT"].strip()
     key = os.environ["ALPACA_PAPER_KEY_ID"]
     secret = os.environ["ALPACA_PAPER_SECRET_KEY"]
@@ -77,6 +78,18 @@ def main(root, day, extended=False):
         cik, exchange, name = next(iter(listings))
         if issuers[cik] == {symbol}:
             targets.append({"symbol": symbol, "exchange": exchange, "cik": cik, "name": name})
+    if broaden:
+        existing = {row["symbol"] for row in targets}
+        eligible = []
+        for symbol, listings in tickers.items():
+            if symbol in existing or len(listings) != 1:
+                continue
+            cik, exchange, name = next(iter(listings))
+            if issuers[cik] == {symbol}:
+                eligible.append({"symbol": symbol, "exchange": exchange, "cik": cik, "name": name})
+        # Fix selection independently of price and the new decision rules.
+        eligible.sort(key=lambda row: hashlib.sha256(row["symbol"].encode()).digest())
+        targets.extend(eligible[:72])
     scope = [row["symbol"] for row in targets]
     if not scope:
         raise ValueError("No unambiguous listed symbols")
@@ -165,4 +178,4 @@ if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[2] == "--original-covers":
         original_covers(Path(sys.argv[1]), Path(sys.argv[3]))
     else:
-        main(Path(sys.argv[1]), date.fromisoformat(sys.argv[2]), "--extended" in sys.argv[3:])
+        main(Path(sys.argv[1]), date.fromisoformat(sys.argv[2]), "--extended" in sys.argv[3:], "--broaden" in sys.argv[3:])

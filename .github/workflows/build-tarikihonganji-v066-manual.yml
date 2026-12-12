@@ -75,7 +75,7 @@ jobs:
           done
           grep -Fq 'BrandNav.create(this' android-private/app/src/main/java/jp/valuehunter/privatewatch/MainActivity.java
           grep -Fq "applicationIdSuffix '.diagnostic19'" android-private/app/build.gradle
-          grep -Fq "versionCode 35" android-private/app/build.gradle
+          grep -Fq "versionCode 36" android-private/app/build.gradle
           grep -Fq '他力本願寺' android-private/app/src/main/java/jp/valuehunter/privatewatch/BrandHeader.java
           grep -Fq 'brand_cinematic.html' android-private/app/src/main/java/jp/valuehunter/privatewatch/SplashActivity.java
           grep -Fq 'android:name=".SplashActivity"' android-private/app/src/main/AndroidManifest.xml
@@ -99,7 +99,7 @@ jobs:
       - name: Verify tests and build independent APK
         working-directory: android-private
         env:
-          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210')) }}
+          ISOLATED_DEVICE_TEST: ${{ inputs.stable_fieldtest_signing || inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210')) }}
         run: |
           options=()
           if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then options+=(-PisolatedDeviceTest=true); fi
@@ -134,12 +134,13 @@ jobs:
           print('Build23 brand artwork is present in output APK')
           PY
       - name: Apply owner-managed signature
+        id: managed_signing
         if: >-
           (github.event_name == 'workflow_dispatch' && inputs.stable_fieldtest_signing) ||
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
            github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210' && vars.VH_FIELDTEST_CERT_SHA256 != '')
         env:
-          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210')) }}
+          ISOLATED_DEVICE_TEST: ${{ inputs.stable_fieldtest_signing || inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210')) }}
           KEYSTORE_BASE64: ${{ secrets.VH_FIELDTEST_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.VH_FIELDTEST_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.VH_FIELDTEST_KEY_PASSWORD }}
@@ -167,7 +168,7 @@ jobs:
           mv "$signing_dir/verified.apk" "$apk"
       - name: Verify installable APK signature and app identity
         env:
-          ISOLATED_DEVICE_TEST: ${{ inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210')) }}
+          ISOLATED_DEVICE_TEST: ${{ inputs.stable_fieldtest_signing || inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210')) }}
         run: |
           apk=android-private/app/build/outputs/apk/debug/app-debug.apk
           buildtools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
@@ -175,7 +176,7 @@ jobs:
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
           suffix=diagnostic19
           if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=wp100trial4; fi
-          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='35'" /tmp/build30-badging.txt
+          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='36'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
         run: |
@@ -187,15 +188,17 @@ jobs:
           cert="$("$buildtools/apksigner" verify --verbose --print-certs "$apk" | sed -nE 's/^[[:space:]]*(Signer #[0-9]+|V[0-9]+([.][0-9]+)? Signer:) certificate SHA-256 digest: ([0-9a-f]{64})$/\3/p' | sort -u)"
           [[ "$cert" =~ ^[0-9a-f]{64}$ ]]
           read -r sha _ < apk-provenance/APK_SHA256.txt
+          printf "%s\n" "$cert" > apk-provenance/CERT_SHA256.txt
           echo "::notice title=Verified APK::Source $(cat apk-provenance/SOURCE_SHA.txt), APK SHA-256 $sha, certificate SHA-256 $cert"
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ (inputs.isolated_device_test || (github.event_name == 'pull_request' && (github.head_ref == 'integration/valuehunter-flexible-coverage' || github.head_ref == 'chatgpt/fieldtest10-formal-coverage-20261210'))) && 'tarikihonganji-v0624-build35-wp100trial4-apk' || 'tarikihonganji-v0624-build35-diagnostic19-ui-fixed-apk' }}
+          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build36-update-wp100trial4' || 'tarikihonganji-build36-DEBUG-clean-install-only' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt
             apk-provenance/APK_SHA256.txt
+            apk-provenance/CERT_SHA256.txt
           if-no-files-found: error
           retention-days: 7
   targeted-recovery:
