@@ -33,3 +33,5 @@ Draft PR #163、基準 b3946d9d。実装 4f1d54c1、8a9a5359、3e74e4fe、3b4a06
 - ホスト側の実データ収集は継続可能。今後のCI成果物は銘柄別保留と比較結果を中心とし、生の再生行は `VH_PRIVATE_REPLAY_EXPORT=true` のローカル実行だけで保存できる。最新のホスト用Javaコンパイル合格。
 
 通信復帰の単独試験では、日米の後半に進みAndroidで米国通知の投稿を確認したが、単一段階の通知タイトルが既存契約と異なり試験不合格。単一段階は従来表示に戻し、複数段階は件数内訳を表示する実装を最終APKに収録した。 [再試験](https://github.com/osawamas/value-hunter-ai/actions/runs/48904553897)
+
+最終配布と同じソースで[通信復帰限定CI](https://github.com/osawamas/value-hunter-ai/actions/runs/48904553897) API 28・35合格、[通知総合CI](https://github.com/osawamas/value-hunter-ai/actions/runs/48904560473) API 28・34合格、35は診断コピー表示検査で失敗。[最終画面回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48904560348) API 35合格、28は撮影工程失敗（同じ画面ソースの前回は合格）。[米国回帰CI](https://github.com/osawamas/value-hunter-ai/actions/runs/48904560283) 合格。アプリ内コピー・TXT共有および長時間の通知到達は対象実機で要確認。通知待ち833銘柄は再現・投稿数未確認。
