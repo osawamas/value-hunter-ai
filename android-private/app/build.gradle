@@ -91,7 +91,7 @@ android {
         minSdk 26
         targetSdk 34
         testInstrumentationRunner 'jp.valuehunter.privatewatch.JpxPdfGeometryProbe'
-        versionCode 32
+        versionCode 33
         versionName '0.6.24-test'
     }
     buildTypes {
@@ -100,8 +100,8 @@ android {
             applicationIdSuffix '.diagnostic19'
             versionNameSuffix '-separate19'
             if (isolatedDeviceTest) {
-                applicationIdSuffix '.wp100trial3'
-                versionNameSuffix '-wp100trial3'
+                applicationIdSuffix '.wp100trial4'
+                versionNameSuffix '-wp100trial4'
             }
         }
     }

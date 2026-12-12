@@ -21,6 +21,7 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.DayOfWeek;
 import java.time.Instant;
@@ -29,6 +30,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -229,7 +231,22 @@ public final class UsSecFinanceWorker extends Worker {
                 return Result.retry();
             }
 
-            var priceHistory = priceHistory(context, day);
+            var priceHistory = withLocalHistory(context, day, provider, prices, scan, priceHistory(context, day));
+            if (position == 0 && priceHistory.data().has("price_shocks")) {
+                var preferred = new java.util.ArrayList<JSONObject>();
+                var others = new java.util.ArrayList<JSONObject>();
+                for (int index = 0; index < targets.length(); index++) {
+                    var target = targets.getJSONObject(index);
+                    var code = target.getString("symbol");
+                    var shock = UsDeviceFinancials.verifiedPriceShock(day, code, prices.get(code), priceHistory.data());
+                    (shock != null && shock.optBoolean("shock") ? preferred : others).add(target);
+                }
+                if (!preferred.isEmpty()) {
+                    preferred.addAll(others);
+                    targets = new JSONArray(preferred);
+                    scan.put("targets", targets);
+                }
+            }
             if (position < targets.length()) {
                 long deadline = SystemClock.elapsedRealtime() + BATCH_MILLIS;
                 try {
@@ -277,7 +294,7 @@ public final class UsSecFinanceWorker extends Worker {
             boolean rebuilt = !UsReferenceAlerts.hasTradeDateFx(ledger, day)
                     || ledger == null || !ledger.has("estimated_value")
                     || !UsDeviceFinancials.currentScreenVersion(ledger)
-                    || !priceHistory.digest().isEmpty() && !priceHistory.digest().equals(scan.optString("history_digest"))
+                    || !priceHistory.digest().equals(scan.optString("history_digest"))
                     || scan.optJSONObject("valuation_evidence") == null
                     || scan.optJSONObject("valuation_evidence").optInt("split_window_version",0)!=2;
             if (rebuilt) {
@@ -286,10 +303,7 @@ public final class UsSecFinanceWorker extends Worker {
                     var rates = new JSONArray(download.get(
                             FX + "&from=" + day.minusDays(UsScreen.FX_LOOKBACK_DAYS) + "&to=" + day));
                     var fx = tradeDateFx(rates, day);
-                    var splits = UsDoltCloses.allSplits(day.minusMonths(16), day,
-                            url -> new JSONObject(download.get(url)));
-                    var dates = new JSONObject();
-                    for (var entry : splits.entrySet()) dates.put(entry.getKey(), entry.getValue().toString());
+                    var dates = splitEvidence(scan, day);
                     evidence = new JSONObject().put("fx_rate", fx.yenPerDollar()).put("splits", dates).put("split_window_version",2);
                     scan.put("valuation_evidence", evidence);
                 }
@@ -897,6 +911,83 @@ public final class UsSecFinanceWorker extends Worker {
             // History is auxiliary. Financial screening continues.
         }
         return new PriceHistory(new JSONObject(), "", "検証済み同日履歴なし");
+    }
+
+    private JSONObject splitEvidence(JSONObject scan, LocalDate day) throws IOException, JSONException {
+        var existing = scan.optJSONObject("valuation_evidence");
+        if (existing != null && existing.optInt("split_window_version") == 2
+                && existing.optJSONObject("splits") != null) return existing.getJSONObject("splits");
+        var prior = scan.optJSONObject("history_split_evidence");
+        if (day.toString().equals(scan.optString("history_split_day")) && prior != null) return prior;
+        var splits = UsDoltCloses.allSplits(day.minusMonths(16), day, url -> {
+            if (networkStopped()) throw new IOException("Worker stopped");
+            return new JSONObject(download.get(url));
+        });
+        var dates = new JSONObject();
+        for (var entry : splits.entrySet()) dates.put(entry.getKey(), entry.getValue().toString());
+        scan.put("history_split_day", day.toString()).put("history_split_evidence", dates);
+        return dates;
+    }
+
+    static java.util.List<LocalDate> historySessions(LocalDate day) {
+        var sessions = new java.util.ArrayList<LocalDate>();
+        if (day.getYear() < 2026 || day.getYear() > 2028 || !UsDailyCloses.tradingDay(day)) return sessions;
+        for (var candidate = day; candidate.getYear() >= 2026 && sessions.size() < 21; candidate = candidate.minusDays(1)) {
+            if (UsDailyCloses.tradingDay(candidate)) sessions.add(candidate);
+        }
+        java.util.Collections.reverse(sessions);
+        return sessions;
+    }
+
+    private PriceHistory withLocalHistory(Context context, LocalDate day, String provider,
+            Map<String, BigDecimal> prices, JSONObject scan, PriceHistory upstream) {
+        try {
+            var sessions = historySessions(day);
+            var directory = context.getNoBackupFilesDir();
+            var store = new UsDailyHistoryStore(new File(directory, UsDailyWorker.PRIVATE_HISTORY_DIR).toPath());
+            var benchmark = UsDailyWorker.EXPLORATION_BENCHMARK;
+            if (networkStopped() || !prices.containsKey(benchmark) || store.availablePrefix(sessions) < 6) return upstream;
+            String revision = store.revision(sessions);
+            var rows = scan.optJSONObject("history_local_rows");
+            if (rows == null || !revision.equals(scan.optString("history_local_revision"))) {
+                var ids = new java.util.HashMap<>(UsListingHistory.sessionSecurityIds(directory, day));
+                if (ids.isEmpty()) return upstream;
+                ids.put(benchmark, UsDailyWorker.EXPLORATION_BENCHMARK_ID);
+                var splits = splitEvidence(scan, day);
+                var actions = new java.util.HashMap<String, UsDailyHistoryStore.Coverage>();
+                for (var code : ids.keySet()) {
+                    String split = splits.optString(code);
+                    actions.put(code, new UsDailyHistoryStore.Coverage(sessions.get(0), day,
+                            split.isEmpty() ? Set.of() : Set.of(LocalDate.parse(split))));
+                }
+                var batch = store.batch(sessions, ids, provider, actions);
+                var verified = new java.util.TreeMap<>(UsDailyHistoryBridge.export(batch, prices));
+                boolean hasBenchmark = verified.remove(benchmark) != null;
+                verified.entrySet().removeIf(row -> !Boolean.TRUE.equals(row.getValue().get("shock")));
+                var merged = UsDailyHistoryMerge.merge(day, hasBenchmark, Map.of(), verified, prices);
+                rows = merged.added() == 0 ? new JSONObject() : new JSONObject((Map<?, ?>) merged.data().get("price_shocks"));
+                scan.put("history_local_revision", revision).put("history_local_rows", rows);
+            }
+            if (rows.length() == 0) return upstream;
+            var merged = new JSONObject(upstream.data().toString());
+            merged.put("date", day.toString()).put("benchmark", benchmark);
+            var shocks = merged.optJSONObject("price_shocks");
+            if (shocks == null) {
+                shocks = new JSONObject();
+                merged.put("price_shocks", shocks);
+            }
+            var keys = rows.keys();
+            while (keys.hasNext()) {
+                var code = keys.next();
+                if (UsDeviceFinancials.verifiedPriceShock(day, code, prices.get(code), upstream.data()) == null)
+                    shocks.put(code, rows.getJSONObject(code));
+            }
+            byte[] bytes = merged.toString().getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > UsDeviceFinancials.HISTORY_MAX_BYTES) return upstream;
+            return new PriceHistory(merged, UsReferenceAlerts.sha256(bytes), "端末の日次終値・急落探索");
+        } catch (IOException | JSONException | RuntimeException unavailable) {
+            return upstream;
+        }
     }
 
     private static PriceHistory readHistory(java.io.InputStream input, LocalDate day, String source)

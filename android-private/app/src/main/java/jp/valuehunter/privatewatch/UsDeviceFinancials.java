@@ -272,7 +272,7 @@ final class UsDeviceFinancials {
         return counts;
     }
 
-    static final int ASSESSMENT_COUNT_VERSION = 13;
+    static final int ASSESSMENT_COUNT_VERSION = 14;
 
     static boolean currentScreenVersion(JSONObject ledger) {
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");
@@ -691,11 +691,13 @@ final class UsDeviceFinancials {
             String symbol = row.getString("symbol");
             if (observedSymbols.contains(symbol) || !prices.containsKey(symbol)) continue;
             var close = prices.get(symbol);
+            double yearlyRatio = historicPriceRatio(history, symbol, day, close);
+            if (history.optBoolean("disable_build33_deep_decline") && yearlyRatio < 0.35) yearlyRatio = Double.NaN;
             var assessment = stage == null
                     ? new UsIndependentValuation.Assessment(UsIndependentValuation.assess(row, close, day, splits.get(symbol)), new JSONObject(), null)
                     : stage.evaluate(row, close, day, splits.get(symbol),
                             !history.optBoolean("disable_paired_operating"), historySupports(history, symbol, day, close),
-                            historicPriceRatio(history, symbol, day, close),
+                            yearlyRatio,
                             !history.optBoolean("disable_minimum_evidence"),
                             !history.optBoolean("disable_build32_eps"));
             var score = independentAudit.record(symbol, assessment, auditActivity);

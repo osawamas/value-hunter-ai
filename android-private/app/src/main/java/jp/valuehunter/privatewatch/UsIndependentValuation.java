@@ -378,7 +378,7 @@ final class UsIndependentValuation {
 
         private static Decision operatingDivergence(JSONObject cash, JSONObject sales, LocalDate day,
                 LocalDate split, double priceRatio, boolean loss) {
-            if (!(priceRatio >= 0.35 && priceRatio <= 0.80) || cash == null || sales == null
+            if (!(priceRatio > 0.0 && priceRatio <= 0.80) || cash == null || sales == null
                     || split != null && !split.isBefore(day.minusYears(1))
                     || !usable(cash, day, split) || !usable(sales, day, split)
                     || cash.optString("accession").isEmpty()

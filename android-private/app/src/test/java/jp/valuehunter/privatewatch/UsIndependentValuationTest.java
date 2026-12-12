@@ -64,7 +64,35 @@ public class UsIndependentValuationTest {
         assertEquals(0, UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
                 rows, prices, fx, Map.of("TEST", day.minusMonths(4)), history).getJSONObject("reference_screen")
                 .getJSONObject("diagnostics").getInt("total_assessed"));
+        // Exercise the production history parser and formal valuation together.
+        for (String ratio : java.util.List.of(".01", ".20", ".349", ".35", ".80", ".81", "0", "-.1")) {
+            var trial = new JSONObject(history.toString());
+            trial.getJSONObject("one_year_price_ratio").put("TEST", new JSONArray().put("10").put(ratio));
+            var result = UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                    rows, prices, fx, Map.of(), trial).getJSONObject("reference_screen").getJSONObject("diagnostics");
+            boolean expected = new BigDecimal(ratio).signum() > 0
+                    && new BigDecimal(ratio).compareTo(new BigDecimal(".80")) <= 0;
+            assertEquals("history ratio " + ratio, expected ? 1 : 0, result.getInt("total_assessed"));
+            if (expected) {
+                assertEquals(1, result.getJSONObject("us_independent_valuation").getJSONObject("formal_cheap")
+                        .getInt("share_independent_operating_divergence"));
+                assertEquals(1, result.getJSONArray("flexible_tiers").getInt(0));
+            }
+        }
+        var deep = new JSONObject(history.toString());
+        deep.getJSONObject("one_year_price_ratio").put("TEST", new JSONArray().put("10").put(".20"));
+        assertEquals(0, UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                rows, prices, fx, Map.of("TEST", day.minusMonths(4)), deep).getJSONObject("reference_screen")
+                .getJSONObject("diagnostics").getInt("total_assessed"));
+        var mismatch = new JSONObject(deep.toString());
+        mismatch.getJSONObject("one_year_price_ratio").put("TEST", new JSONArray().put("9.99").put(".20"));
+        assertEquals(0, UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                rows, prices, fx, Map.of(), mismatch).getJSONObject("reference_screen")
+                .getJSONObject("diagnostics").getInt("total_assessed"));
         cash.put("value", 90);
+        assertEquals(0, UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
+                rows, prices, fx, Map.of(), deep).getJSONObject("reference_screen")
+                .getJSONObject("diagnostics").getInt("total_assessed"));
         assertEquals(0, UsDeviceFinancials.screen(day, UsDoltCloses.SOURCE, "a".repeat(64),
                 rows, prices, fx, Map.of(), history).getJSONObject("reference_screen")
                 .getJSONObject("diagnostics").getInt("total_assessed"));

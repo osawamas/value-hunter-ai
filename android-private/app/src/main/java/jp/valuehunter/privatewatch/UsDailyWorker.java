@@ -280,6 +280,15 @@ public final class UsDailyWorker extends Worker {
                         }
                         backfillPrevious(context, previous, provider, key);
                     }
+                    synchronized (QUOTE_LOCK) {
+                        if (!networkStopped()) {
+                            try {
+                                retainHistory(context, new JSONObject(new String(readQuote(file), StandardCharsets.UTF_8)));
+                            } catch (IOException | JSONException unavailable) {
+                                // Optional history must not block an otherwise usable saved update.
+                            }
+                        }
+                    }
                     UsSecFinanceWorker.ensureScheduled(context);
                     updateHistory(state, previous);
                     if (networkStopped()) return paused();
@@ -302,6 +311,7 @@ public final class UsDailyWorker extends Worker {
                         writeSnapshot(priorFile, old);
                     }
                     writeSnapshot(file, snapshot);
+                    retainHistory(context, snapshot);
                     var update = state.edit().putString(DATE, day.toString()).putInt(COUNT, closes.length())
                             .putString(PROVIDER, provider).putString(STATUS, "終値の自動取得に成功");
                     MarketFreshness.US_CLOSE.verified(update, day, closes.length(), 0, "");
@@ -424,6 +434,7 @@ public final class UsDailyWorker extends Worker {
         synchronized (QUOTE_LOCK) {
             if (networkStopped()) return;
             writeSnapshot(file, snapshot);
+            retainHistory(getApplicationContext(), snapshot);
             var savedProgress = closeRepairProgress(state, progress.putInt(COUNT, closes.length()), snapshot, day);
             MarketFreshness.US_FINANCE.waiting(savedProgress, MarketFreshness.Phase.FINANCE, day).apply();
         }
@@ -443,7 +454,10 @@ public final class UsDailyWorker extends Worker {
         var priorFile = new AtomicFile(new File(context.getNoBackupFilesDir(), PREVIOUS_QUOTE_FILE));
         try {
             var saved = new JSONObject(new String(readQuote(priorFile), StandardCharsets.UTF_8));
-            if (matchesPriorSnapshot(saved, priorDay, provider)) return;
+            if (matchesPriorSnapshot(saved, priorDay, provider)) {
+                synchronized (QUOTE_LOCK) { if (!networkStopped()) retainHistory(context, saved); }
+                return;
+            }
         } catch (IOException | JSONException unavailable) {
             // A missing prior close can be filled independently of the current close.
         }
@@ -452,10 +466,41 @@ public final class UsDailyWorker extends Worker {
             if (closes.length() == 0 || networkStopped()) return;
             var snapshot = quoteSnapshot(priorDay, provider, key, closes);
             synchronized (QUOTE_LOCK) {
+                if (networkStopped()) return;
                 writeSnapshot(priorFile, snapshot);
+                retainHistory(context, snapshot);
             }
         } catch (IOException | JSONException unavailable) {
             // Keep the current session available for financial screening and retry the prior close next run.
+        }
+    }
+
+    static final String EXPLORATION_BENCHMARK = "IWV";
+    static final String EXPLORATION_BENCHMARK_ID = "IWV-iShares-Russell-3000-ETF";
+    static final String PRIVATE_HISTORY_DIR = "us-close-history-v1";
+
+    private static void retainHistory(Context context, JSONObject snapshot) {
+        try {
+            var day = LocalDate.parse(snapshot.getString("trading_date_et"));
+            String provider = snapshot.getString("source");
+            if (!UsDailyCloses.tradingDay(day)
+                    || !(UsDoltCloses.SOURCE.equals(provider) || MASSIVE.equals(provider)
+                            && Boolean.FALSE.equals(snapshot.opt("adjusted")))) return;
+            var directory = context.getNoBackupFilesDir();
+            var identities = new java.util.HashMap<>(UsListingHistory.sessionSecurityIds(directory, day));
+            if (identities.isEmpty()) return;
+            // This instrument is the fixed benchmark, outside the ordinary-stock listing scope.
+            identities.put(EXPLORATION_BENCHMARK, EXPLORATION_BENCHMARK_ID);
+            var rows = new java.util.ArrayList<UsDailyHistoryBridge.Input>();
+            UsDeviceFinancials.prices(snapshot.getJSONArray("closes")).forEach((code, price) -> {
+                if (identities.containsKey(code)) rows.add(new UsDailyHistoryBridge.Input(code, price));
+            });
+            var store = new UsDailyHistoryStore(new File(directory, PRIVATE_HISTORY_DIR).toPath());
+            UsDailyHistoryBridge.capture(store, day, provider, rows, identities, repairedSymbols(snapshot));
+            store.prune(day.minusDays(45));
+        } catch (IOException | JSONException | RuntimeException unavailable) {
+            DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                    "米国の短期価格履歴を保存できず · 通常更新を継続");
         }
     }
 
