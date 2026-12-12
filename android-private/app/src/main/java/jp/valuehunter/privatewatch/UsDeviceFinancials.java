@@ -962,14 +962,20 @@ final class UsDeviceFinancials {
                 var meterRows = ledger.getJSONObject("reference_screen").getJSONObject("meter_rows");
                 var meter = observed == null ? null : meterRows.optJSONArray(
                         UsReferenceAlerts.meterKey(observed.exchange(), observed.cik(), symbol));
+                Integer level = meter == null ? null : new ValueAlertMeter.Score(
+                        meter.getInt(0), meter.getInt(1), meter.getInt(2)).level(ValueAlertMeter.DEFAULT);
                 var row = new JSONObject().put("symbol", symbol).put("day", day.toString())
                         .put("currency", "USD").put("price", price == null ? JSONObject.NULL : price.toPlainString())
                         .put("latest_split", splits.containsKey(symbol) ? splits.get(symbol).toString() : JSONObject.NULL)
+                        .put("baseline_level", level == null ? JSONObject.NULL : level)
+                        .put("within_budget", meter == null ? JSONObject.NULL : meter.getInt(3) > 0)
                         .put("baseline_meter", meter == null ? JSONObject.NULL : meter)
                         .put("baseline_hold", observed == null ? reason : JSONObject.NULL);
                 if (financial != null) {
                     row.put("cik", financial.getInt("cik")).put("exchange", financial.getString("exchange"))
-                            .put("financial_evidence", financial.optJSONObject("independent_facts"));
+                            .put("financial_evidence", financial.optJSONObject("independent_facts"))
+                            .put("documented_adverse_disclosure", UsDisclosureEvidence.marketAdverse(financial, day)
+                                    ? true : JSONObject.NULL);
                 }
                 replayRows.put(row);
             }

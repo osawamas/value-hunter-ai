@@ -463,6 +463,8 @@ public final class UsLiveCoverage {
                 .put("results", rows).put("host_replay_export", true).put("replay_condition_audit", true);
         var export = UsDeviceFinancials.scopedAssessment(day, "Alpaca SIP sample", hash, replay, prices, rate, splits,
                 new JSONObject(history.toString()).put("disable_build32_eps", true)).getJSONObject("host_replay");
+        String revision = System.getenv("GITHUB_SHA");
+        if (revision != null && revision.matches("[0-9a-f]{40}")) export.put("source_revision", revision);
         var minimum = new JSONObject().put("before_ms", (afterBaseline - started) / 1_000_000)
                 .put("after_ms", (System.nanoTime() - afterBaseline) / 1_000_000)
                 .put("comparison_network_bytes", 0)

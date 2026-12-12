@@ -734,12 +734,17 @@ public final class JpxWatchWorker extends Worker {
                             || id == NOTIFICATION_ID && alert.optLong("financialGeneration", 0)
                                     != state.getLong(ScanWorker.FINANCIAL_ALERT_GENERATION, 0) ? "世代違い"
                         : null;
-                if (exclusion == null && expected != null && day.isBefore(expected)) {
-                    if (!day.equals(JpxTradingDays.onOrBefore(expected.minusDays(1)))) exclusion = "通知期限経過";
-                    else if (verifiedLatest == null || verifiedLatest.isBefore(day)) {
-                        logPending(context, "最新終値の照合待ち", day, expected, verifiedLatest, alert, pending.length());
-                        return null;
-                    } else if (!day.equals(verifiedLatest)) exclusion = "新しい終値を確認済み";
+                if (exclusion == null) {
+                    var datePolicy = pendingDate(day, expected, verifiedLatest);
+                    switch (datePolicy) {
+                        case WAIT -> {
+                            logPending(context, "最新終値の照合待ち", day, expected, verifiedLatest, alert, pending.length());
+                            return null;
+                        }
+                        case EXPIRED -> exclusion = "通知期限経過";
+                        case SUPERSEDED -> exclusion = "新しい終値を確認済み";
+                        default -> { }
+                    }
                 }
                 if (exclusion != null) {
                     logPending(context, exclusion, day, expected, verifiedLatest, alert, pending.length());
@@ -782,6 +787,15 @@ public final class JpxWatchWorker extends Worker {
             if (!state.edit().remove(PENDING).remove(PROCESSED).commit()) return Result.retry();
             throw new IOException("Invalid JPX notification queue", invalid);
         }
+    }
+
+    enum PendingDate { READY, WAIT, EXPIRED, SUPERSEDED }
+
+    static PendingDate pendingDate(LocalDate day, LocalDate expected, LocalDate verifiedLatest) {
+        if (expected == null || !day.isBefore(expected)) return PendingDate.READY;
+        if (!day.equals(JpxTradingDays.onOrBefore(expected.minusDays(1)))) return PendingDate.EXPIRED;
+        if (verifiedLatest == null || verifiedLatest.isBefore(day)) return PendingDate.WAIT;
+        return day.equals(verifiedLatest) ? PendingDate.READY : PendingDate.SUPERSEDED;
     }
 
     private static void logPending(Context context, String outcome, LocalDate day, LocalDate expected,

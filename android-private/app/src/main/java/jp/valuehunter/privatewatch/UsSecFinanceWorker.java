@@ -229,17 +229,17 @@ public final class UsSecFinanceWorker extends Worker {
                 return Result.retry();
             }
 
+            var priceHistory = priceHistory(context, day);
             if (position < targets.length()) {
                 long deadline = SystemClock.elapsedRealtime() + BATCH_MILLIS;
                 try {
                     int end = Math.min(targets.length(), position + BATCH);
-                    var activityHistory = priceHistory(context);
                     while (position < end && !networkStopped() && SystemClock.elapsedRealtime() < deadline) {
                         var target = targets.getJSONObject(position);
                         UsDeviceFinancials.FetchAssessment assessment;
                         try {
                             assessment = facts(target, day, scan.optBoolean("disclosure_suspended"),
-                                    UsDeviceFinancials.marketActivityCandidate(day, target.getString("symbol"), prices, activityHistory));
+                                    UsDeviceFinancials.marketActivityCandidate(day, target.getString("symbol"), prices, priceHistory.data()));
                         } catch (IOException unavailable) {
                             if (!networkStopped()) scan.put("coverage_failed", target.getString("symbol"));
                             throw unavailable;
@@ -277,6 +277,7 @@ public final class UsSecFinanceWorker extends Worker {
             boolean rebuilt = !UsReferenceAlerts.hasTradeDateFx(ledger, day)
                     || ledger == null || !ledger.has("estimated_value")
                     || !UsDeviceFinancials.currentScreenVersion(ledger)
+                    || !priceHistory.digest().isEmpty() && !priceHistory.digest().equals(scan.optString("history_digest"))
                     || scan.optJSONObject("valuation_evidence") == null
                     || scan.optJSONObject("valuation_evidence").optInt("split_window_version",0)!=2;
             if (rebuilt) {
@@ -300,12 +301,14 @@ public final class UsSecFinanceWorker extends Worker {
                     var symbol = symbols.next();
                     splits.put(symbol, LocalDate.parse(splitDates.getString(symbol)));
                 }
-                var priceHistory = priceHistory(context);
-                ledger = UsDeviceFinancials.screen(day, provider, hash, results, prices, fx, splits, priceHistory);
+                ledger = UsDeviceFinancials.screen(day, provider, hash, results, prices, fx, splits, priceHistory.data());
+                scan.put("history_digest", priceHistory.digest());
+                DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+                        "米国株価履歴 · " + priceHistory.source() + " · 取引日 " + day);
                 scan.put("ledger", ledger).remove("retained_ledger");
                 if (day.toString().equals(scan.optString("coverage_listing_date"))) {
                     try {
-                        var summary = UsDeviceFinancials.scopedAssessment(day, provider, hash, scan, prices, fx, splits, priceHistory);
+                        var summary = UsDeviceFinancials.scopedAssessment(day, provider, hash, scan, prices, fx, splits, priceHistory.data());
                         UsDailyWorker.writeSnapshot(new AtomicFile(new File(directory, "us-assessment.json")), summary);
                         DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                                 "米国株全監視対象の判定集計 · " + summary);
@@ -877,15 +880,40 @@ public final class UsSecFinanceWorker extends Worker {
         return null;
     }
 
-    private static JSONObject priceHistory(Context context) {
-        try (var input = context.getAssets().open("us-valuation-history.json")) {
-            int maximum = UsDeviceFinancials.HISTORY_MAX_BYTES;
-            var raw = input.readNBytes(maximum + 1);
-            if (raw.length <= maximum) return new JSONObject(new String(raw, java.nio.charset.StandardCharsets.UTF_8));
+    private record PriceHistory(JSONObject data, String digest, String source) {}
+
+    private static PriceHistory priceHistory(Context context, LocalDate day) {
+        var cache = new AtomicFile(new File(context.getNoBackupFilesDir(), "us-valuation-history.json"));
+        try (var input = cache.openRead()) {
+            var saved = readHistory(input, day, "端末キャッシュ");
+            if (saved != null) return saved;
         } catch (IOException | JSONException unavailable) {
-            // The audited auxiliary asset is optional.
+            // Missing or unusable cache can fall back to a verified APK asset.
         }
-        return new JSONObject();
+        try (var input = context.getAssets().open("us-valuation-history.json")) {
+            var bundled = readHistory(input, day, "APK同梱");
+            if (bundled != null) return bundled;
+        } catch (IOException | JSONException unavailable) {
+            // History is auxiliary. Financial screening continues.
+        }
+        return new PriceHistory(new JSONObject(), "", "検証済み同日履歴なし");
+    }
+
+    private static PriceHistory readHistory(java.io.InputStream input, LocalDate day, String source)
+            throws IOException, JSONException {
+        int limit = UsDeviceFinancials.HISTORY_MAX_BYTES;
+        var output = new java.io.ByteArrayOutputStream();
+        var buffer = new byte[8192];
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            if (output.size() + count > limit) return null;
+            output.write(buffer, 0, count);
+        }
+        var raw = output.toByteArray();
+        var data = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+        if (!day.toString().equals(data.optString("date")) || !"IWV".equals(data.optString("benchmark")))
+            return null;
+        return new PriceHistory(data, UsReferenceAlerts.sha256(raw), source);
     }
 
     private Set<Integer> changedIssuers(LocalDate since, LocalDate until) {

@@ -200,17 +200,9 @@ public final class DebugDiagnosticsActivity extends Activity {
     private void sharedReport() {
         heading(body,"共有レポート");
         body.addView(text("端末・OS・アプリ版・通信状態・エラーの種類と発生位置をまとめる。",14,INK,false));
-        TextView report=text(DiagnosticLog.detailedReport(this),12,INK,false);
-        report.setTypeface(Typeface.MONOSPACE); report.setTextIsSelectable(true);
-        report.setPadding(dp(12),dp(12),dp(12),dp(12));
-        report.setBackground(shape(0xff101f31,12,true));
-        body.addView(report);
-        action(body,"共有シートを開く",() -> {
-            Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("text/plain");
-            send.putExtra(Intent.EXTRA_TEXT,DiagnosticLog.detailedReport(this));
-            startActivity(Intent.createChooser(send,"診断レポートを共有"));
-        },false);
+        var preview = text("コピーする項目を選択してください。", 14, INK, false);
+        body.addView(preview);
+        action(body, "診断レポートをTXTで共有", this::prepareDiagnosticText, false);
         body.addView(text("共有前にログ内容を確認して。認証情報を含む診断データは送信しないで。",12,INK,false));
     }
 
@@ -316,7 +308,13 @@ public final class DebugDiagnosticsActivity extends Activity {
                             }
                         }
                         case 2 -> {
-                            var entries = NotificationHistory.recent(NotificationHistory.file(context), now.toEpochMilli());
+                            List<NotificationHistory.Entry> entries;
+                            try {
+                                entries = NotificationHistory.recent(NotificationHistory.file(context), now.toEpochMilli());
+                            } catch (java.io.IOException unavailable) {
+                                output.append("通知履歴の読み取りに失敗。診断を確認してください。");
+                                continue;
+                            }
                             for (var row : RecentAlerts.rows(entries, now.atZone(RecentAlerts.JAPAN).toLocalDate(),
                                     UsCompanyNames.read(context))) {
                                 output.append("Android投稿記録 · ").append(row.postedDay()).append(' ')
@@ -402,6 +400,18 @@ public final class DebugDiagnosticsActivity extends Activity {
         var file = java.io.File.createTempFile("valuehunter-", ".txt", directory);
         java.nio.file.Files.write(file.toPath(), report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         return file;
+    }
+
+    private void prepareDiagnosticText() {
+        var context = getApplicationContext();
+        new Thread(() -> {
+            try {
+                var file = writeReportText(context, DiagnosticLog.detailedReport(context));
+                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) shareReportText(file); });
+            } catch (java.io.IOException | RuntimeException unavailable) {
+                runOnUiThread(() -> announce("TXTを作成できなかった"));
+            }
+        }, "diagnostic-text").start();
     }
 
     private void shareReportText(java.io.File file) {
