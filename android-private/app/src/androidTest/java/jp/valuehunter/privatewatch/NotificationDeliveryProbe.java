@@ -757,17 +757,27 @@ final class NotificationDeliveryProbe {
             instrumentation.removeMonitor(monitor);
         }
         var visible = new java.util.concurrent.atomic.AtomicBoolean();
-        require(await(() -> {
+        var condition = new java.util.concurrent.atomic.AtomicReference<>("not laid out");
+        boolean ready = await(() -> {
             instrumentation.runOnMainSync(() -> {
-                var copy = control(diagnostics.getWindow().getDecorView(), "診断ログをすべてコピー", Button.class);
-                if (copy == null || copy.getHeight() == 0 || !diagnostics.hasWindowFocus()) return;
+                var decor = diagnostics.getWindow().getDecorView();
+                var copy = control(decor, "診断ログをすべてコピー", Button.class);
+                if (copy == null) {
+                    condition.set("control missing");
+                    return;
+                }
                 var bounds = new android.graphics.Rect();
-                copy.getDrawingRect(bounds);
-                copy.requestRectangleOnScreen(bounds, true);
-                visible.set(copy.isShown() && copy.getGlobalVisibleRect(bounds) && bounds.height() >= copy.getHeight() / 2);
+                boolean inWindow = copy.isShown() && copy.getGlobalVisibleRect(bounds)
+                        && bounds.height() >= copy.getHeight() / 2;
+                boolean focused = diagnostics.hasWindowFocus();
+                condition.set("focus=" + focused + " attached=" + copy.isAttachedToWindow()
+                        + " visibleHeight=" + bounds.height() + " buttonHeight=" + copy.getHeight()
+                        + " decorHeight=" + decor.getHeight());
+                visible.set(focused && inWindow && copy.getHeight() > 0);
             });
             return visible.get();
-        }), "Diagnostic copy control could not be scrolled into view");
+        });
+        require(ready, "Diagnostic copy control is not visible and focused: " + condition.get());
         instrumentation.runOnMainSync(() -> {
             var copy = control(diagnostics.getWindow().getDecorView(), "診断ログをすべてコピー", Button.class);
             require(copy != null && copy.performClick(), "Cannot copy the diagnostic report");

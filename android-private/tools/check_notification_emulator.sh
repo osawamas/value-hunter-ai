@@ -3,7 +3,7 @@ set -euo pipefail
 # Preserve diagnostics before the emulator runner tears down the device.
 # ERR must propagate into functions; marker failures are failures too.
 set -E
-trap 'rc=$?; echo "Notification probe failed: phase=${current_phase:-setup} line=$LINENO status=$rc" >&2; timeout 15 adb logcat -b crash -d -t 150 || true; timeout 15 adb logcat -d -t 350 -s AndroidRuntime ActivityManager ActivityTaskManager TestRunner || true; exit "$rc"' ERR
+trap 'rc=$?; echo "Notification probe failed: phase=${current_phase:-setup} line=$LINENO status=$rc" >&2; timeout 15 adb logcat -b crash -d -t 150 || true; timeout 15 adb logcat -d -t 350 -s AndroidRuntime ActivityManager ActivityTaskManager TestRunner || true; timeout 15 adb shell dumpsys activity lastanr || true; exit "$rc"' ERR
 
 app=${APP_PACKAGE:-jp.valuehunter.privatewatch.diagnostic19}
 runner="$app.test/jp.valuehunter.privatewatch.JpxPdfGeometryProbe"
