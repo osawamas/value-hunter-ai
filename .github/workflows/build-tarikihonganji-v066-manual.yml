@@ -75,7 +75,7 @@ jobs:
           done
           grep -Fq 'BrandNav.create(this' android-private/app/src/main/java/jp/valuehunter/privatewatch/MainActivity.java
           grep -Fq "applicationIdSuffix '.diagnostic19'" android-private/app/build.gradle
-          grep -Fq "versionCode 40" android-private/app/build.gradle
+          grep -Fq "versionCode 41" android-private/app/build.gradle
           grep -Fq '他力本願寺' android-private/app/src/main/java/jp/valuehunter/privatewatch/BrandHeader.java
           grep -Fq 'brand_cinematic.html' android-private/app/src/main/java/jp/valuehunter/privatewatch/SplashActivity.java
           grep -Fq 'android:name=".SplashActivity"' android-private/app/src/main/AndroidManifest.xml
@@ -134,6 +134,19 @@ jobs:
                   assert hashlib.sha256(apk.read('assets/' + name)).hexdigest() == wanted, name
           print('Build23 brand artwork is present in output APK')
           PY
+      - name: Verify exact WP100 release video in APK
+        if: inputs.stable_fieldtest_signing || vars.VH_FIELDTEST_CERT_SHA256 != ''
+        run: |
+          python3 - <<'PY_VERIFY_WP100'
+          import hashlib
+          from zipfile import ZipFile, ZIP_STORED
+          path = 'assets/VH_WP100_Cinematic_60fps.mp4'
+          with ZipFile('android-private/app/build/outputs/apk/debug/app-debug.apk') as apk:
+              entry = apk.getinfo(path)
+              assert entry.compress_type == ZIP_STORED, 'MP4 must support MediaPlayer file descriptors'
+              assert entry.file_size == 5805021, 'Unexpected MP4 length'
+              assert hashlib.sha256(apk.read(path)).hexdigest() == '25fb67747483d9ecb9c31060ed69472d3663f2532e4eda00bdb553ddfe603dba', 'MP4 differs from approved original'
+          PY_VERIFY_WP100
       - name: Apply owner-managed signature
         id: managed_signing
         if: >-
@@ -177,7 +190,7 @@ jobs:
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
           suffix=diagnostic19
           if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=wp100trial4; fi
-          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='40'" /tmp/build30-badging.txt
+          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='41'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
         run: |
@@ -194,7 +207,7 @@ jobs:
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build40-update-wp100trial4' || 'tarikihonganji-build40-DEBUG-clean-install-only' }}
+          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build41-update-wp100trial4' || 'tarikihonganji-build41-DEBUG-clean-install-only' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt

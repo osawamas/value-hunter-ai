@@ -1342,7 +1342,7 @@ final class UsReferenceDeliveryProbe {
                                            String expectedDetail)
             throws InterruptedException {
         var channel = manager.getNotificationChannel(ScanWorker.CHANNEL);
-        if (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_LOW
+        if (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_DEFAULT
                 || channel.getSound() != null || channel.shouldVibrate()) {
             throw new AssertionError("US reference notification channel is not silent");
         }

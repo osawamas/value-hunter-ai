@@ -32,7 +32,7 @@ final class DiagnosticLog {
 
     enum Area {
         NETWORK("通信"), JPX("東証更新"), US_CLOSE("米国株終値"), US_FINANCE("米国株財務"),
-        US_LISTING("米国株上場一覧"), US_BUDGET("米国株予算チェック"), ALERT("通知"), WAKE("画面点灯"), CRASH("クラッシュ");
+        US_LISTING("米国株上場一覧"), US_BUDGET("米国株予算チェック"), ALERT("通知"), WAKE("画面点灯"), CRASH("クラッシュ"), STARTUP("起動");
 
         final String label;
         Area(String label) { this.label = label; }

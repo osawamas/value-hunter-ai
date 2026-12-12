@@ -51,7 +51,9 @@ public final class SplashActivity extends Activity {
         if (android.os.Build.MANUFACTURER.equalsIgnoreCase("OUKITEL")
                 && android.os.Build.MODEL.replaceAll("[^A-Za-z0-9]", "").toUpperCase(java.util.Locale.ROOT)
                         .startsWith("WP100TITAN")) {
-            startNativeOpening();
+            startActivity(new Intent(this, Wp100VideoSplashActivity.class));
+            overridePendingTransition(0, 0);
+            finish();
             return;
         }
         try {
@@ -103,32 +105,6 @@ public final class SplashActivity extends Activity {
         } catch (RuntimeException unavailable) {
             showFallback("WebView unavailable");
         }
-    }
-
-    private void startNativeOpening() {
-        var frame = new android.widget.FrameLayout(this);
-        frame.setBackgroundColor(BACKGROUND);
-        setContentView(frame);
-        new Thread(() -> {
-            Bitmap approved = null;
-            try (var stream = getAssets().open("brand_cinematic_wp100.webp")) {
-                approved = BitmapFactory.decodeStream(stream);
-            } catch (IOException ignored) { }
-            final Bitmap artwork = approved;
-            handler.post(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                if (artwork == null) {
-                    showFallback("WP100 artwork decode");
-                    return;
-                }
-                var opening = new Wp100CinematicView(this, artwork, () -> {
-                    Log.i(TAG, "VH_SPLASH_COMPLETE");
-                    handler.post(enter);
-                });
-                setContentView(opening);
-                Log.i(TAG, "VH_SPLASH_OPENING");
-            });
-        }, "wp100-opening-artwork").start();
     }
 
     private void showFallback(String reason) {

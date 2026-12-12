@@ -86,12 +86,13 @@ android {
     sourceSets.main.assets.srcDir(privateAssets)
     namespace 'jp.valuehunter.privatewatch'
     compileSdk 35
+    androidResources.noCompress += ['mp4']
     defaultConfig {
         applicationId 'jp.valuehunter.privatewatch'
         minSdk 26
         targetSdk 34
         testInstrumentationRunner 'jp.valuehunter.privatewatch.JpxPdfGeometryProbe'
-        versionCode 40
+        versionCode 41
         versionName '0.6.24-test'
         def revision = providers.environmentVariable('GITHUB_SHA').orElse('local').get()
         resValue 'string', 'build_revision', revision ==~ /[0-9a-f]{40}/ ? revision : 'local'
