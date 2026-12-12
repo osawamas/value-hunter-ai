@@ -196,12 +196,12 @@ final class UsIndependentValuation {
 
         Assessment evaluate(JSONObject row, BigDecimal price, LocalDate day, LocalDate split,
                             boolean pairedOperating, boolean verifiedHistory) throws JSONException {
-            return evaluate(row, price, day, split, pairedOperating, verifiedHistory, Double.NaN, true, true);
+            return evaluate(row, price, day, split, pairedOperating, verifiedHistory, Double.NaN, true, true, true);
         }
 
         Assessment evaluate(JSONObject row, BigDecimal price, LocalDate day, LocalDate split,
                             boolean pairedOperating, boolean verifiedHistory, double yearlyPriceRatio,
-                            boolean minimumEvidence, boolean minimumEps) throws JSONException {
+                            boolean minimumEvidence, boolean minimumEps, boolean build34) throws JSONException {
             var direct = assess(row, price, day, split);
             var detail = new JSONObject();
             var evidence = row.optJSONObject("independent_facts");
@@ -338,7 +338,46 @@ final class UsIndependentValuation {
                 if (epsDecision != null && (decision == null || epsDecision.points() > decision.points()))
                     decision = epsDecision;
             }
+            if (decision == null && build34 && !disclosureRisk && !preferred && directCheap.isEmpty()
+                    && recentLoss && shareClasses.getOrDefault(cik, 0) == 1
+                    && sales != null && cash != null && usable(sales, day, split) && usable(cash, day, split)
+                    && !sales.optString("accession").isEmpty()
+                    && sales.optString("accession").equals(cash.optString("accession"))
+                    && sales.optString("end").equals(cash.optString("end"))
+                    && number(sales, "prior").signum() > 0
+                    && number(sales, "value").compareTo(number(sales, "prior")) < 0
+                    && number(cash, "value").signum() < 0
+                    && cash.has("fcf") && number(cash, "fcf").signum() < 0
+                    && above(metrics, "price_sales", 12) && above(metrics, "book_value", 5)) {
+                decision = new Decision("loss_cash_burn_premium", false, 68, 0, 0,
+                        "売上減、営業CF・FCF赤字。PSRとPBRが高水準");
+            }
+            if (decision == null && build34 && !financialRisk && !shrinkingCash && !recentLoss
+                    && directHigh.isEmpty() && (sic.isEmpty() || industry(sic))
+                    && shareClasses.getOrDefault(cik, 0) == 1) {
+                decision = growthEps(evidence.optJSONObject("eps"), cash, price, day, split);
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        private static Decision growthEps(JSONObject eps, JSONObject cash, BigDecimal price,
+                LocalDate day, LocalDate split) {
+            if (eps == null || cash == null || !usable(eps, day, split) || !usable(cash, day, split)
+                    || !eps.optString("end").equals(cash.optString("end"))
+                    || number(cash, "prior").signum() <= 0
+                    || number(cash, "value").compareTo(number(cash, "prior")) < 0
+                    || cash.has("fcf") && number(cash, "fcf").signum() <= 0) return null;
+            var earnings = eps.optJSONArray("series");
+            if (earnings == null || earnings.length() < 3) return null;
+            var latest = decimal(earnings.optString(0));
+            var prior = decimal(earnings.optString(1));
+            var older = decimal(earnings.optString(2));
+            if (older.signum() <= 0 || prior.compareTo(older) < 0
+                    || latest.compareTo(prior.multiply(new BigDecimal("1.20"))) < 0
+                    || price.compareTo(prior.multiply(BigDecimal.valueOf(10))) > 0
+                    || price.compareTo(latest.multiply(BigDecimal.valueOf(8))) > 0) return null;
+            return new Decision("growing_eps_and_cash", true, 68, 63, 1,
+                    "3期のEPS増益、前期EPS基準PER10倍以下、営業CF維持");
         }
 
         private static Decision minimumEps(JSONObject eps, JSONObject cash, JSONObject metrics,

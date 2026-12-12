@@ -315,10 +315,12 @@ public final class UsSecFinanceWorker extends Worker {
                     var symbol = symbols.next();
                     splits.put(symbol, LocalDate.parse(splitDates.getString(symbol)));
                 }
-                ledger = UsDeviceFinancials.screen(day, provider, hash, results, prices, fx, splits, priceHistory.data());
+                var screenInputs = new JSONObject(priceHistory.data().toString()).put("device_diagnostics", true);
+                ledger = UsDeviceFinancials.screen(day, provider, hash, results, prices, fx, splits, screenInputs);
                 scan.put("history_digest", priceHistory.digest());
                 DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
-                        "米国株価履歴 · " + priceHistory.source() + " · 取引日 " + day);
+                        "米国株価履歴 · " + priceHistory.source() + " · 取引日 " + day
+                                + " · " + scan.optString("history_summary", "蓄積・照合待ち"));
                 scan.put("ledger", ledger).remove("retained_ledger");
                 if (day.toString().equals(scan.optString("coverage_listing_date"))) {
                     try {
@@ -963,6 +965,18 @@ public final class UsSecFinanceWorker extends Worker {
                 var batch = store.batch(sessions, ids, provider, actions);
                 var verified = new java.util.TreeMap<>(UsDailyHistoryBridge.export(batch, prices));
                 boolean hasBenchmark = verified.remove(benchmark) != null;
+                int six = verified.size();
+                long twentyOne = verified.values().stream().filter(row -> Integer.valueOf(21).equals(row.get("sessions"))).count();
+                var summary = new JSONObject().put("day", day.toString())
+                        .put("sessions", sessions.size() - batch.unavailableDays())
+                        .put("six", hasBenchmark ? six : 0).put("twenty_one", hasBenchmark ? twentyOne : 0)
+                        .put("benchmark_verified", hasBenchmark);
+                scan.put("history_summary", summary);
+                try {
+                    UsDailyWorker.writeSnapshot(new AtomicFile(new File(directory, "us-history-summary.json")), summary);
+                } catch (IOException unavailable) {
+                    // Optional diagnostics cannot stop scan or price exploration.
+                }
                 verified.entrySet().removeIf(row -> !Boolean.TRUE.equals(row.getValue().get("shock")));
                 var merged = UsDailyHistoryMerge.merge(day, hasBenchmark, Map.of(), verified, prices);
                 rows = merged.added() == 0 ? new JSONObject() : new JSONObject((Map<?, ?>) merged.data().get("price_shocks"));

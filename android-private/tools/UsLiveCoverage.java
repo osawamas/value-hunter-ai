@@ -453,7 +453,7 @@ public final class UsLiveCoverage {
         history.put("activity_audit", true);
         long started = System.nanoTime();
         var minimumBefore = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, rows, prices, rate, splits,
-                new JSONObject(history.toString()).put("disable_build33_deep_decline", true))
+                new JSONObject(history.toString()).put("disable_build34", true))
                 .getJSONObject("reference_screen");
         long afterBaseline = System.nanoTime();
         var minimumAfter = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, rows, prices, rate, splits, history)
@@ -464,7 +464,7 @@ public final class UsLiveCoverage {
         var replay = new JSONObject().put("coverage_listing_date", day.toString()).put("coverage_symbols", scopeCodes)
                 .put("results", rows).put("host_replay_export", true).put("replay_condition_audit", true);
         var export = UsDeviceFinancials.scopedAssessment(day, "Alpaca SIP sample", hash, replay, prices, rate, splits,
-                new JSONObject(history.toString()).put("disable_build33_deep_decline", true)).getJSONObject("host_replay");
+                new JSONObject(history.toString()).put("disable_build34", true)).getJSONObject("host_replay");
         String revision = System.getenv("GITHUB_SHA");
         if (revision != null && revision.matches("[0-9a-f]{40}")) export.put("source_revision", revision);
         var inputHashes = new JSONObject();

@@ -60,6 +60,12 @@ public final class DebugDiagnosticsActivity extends Activity {
         LinearLayout shell=column();
         shell.setBackgroundColor(CREAM);
         shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
+        if (page == 0) {
+            var footer = column();
+            footer.setPadding(dp(16), 0, dp(16), 0);
+            action(footer, "診断ログをすべてコピー", this::copyReport, true);
+            shell.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+        }
         shell.addView(BrandNav.create(this,"診断"),new LinearLayout.LayoutParams(-1,-2));
         setContentView(shell);
         header(root);
@@ -90,8 +96,9 @@ public final class DebugDiagnosticsActivity extends Activity {
         LinearLayout controls = column();
         controls.setPadding(dp(16), 0, dp(16), 0);
         root.addView(controls, new LinearLayout.LayoutParams(-1, -2));
-        if (page == 0) action(controls, "診断ログをすべてコピー", this::copyReport, true);
         if (page == 3) {
+            action(controls, "簡易診断をコピー", this::copyQuickDiagnostic, true);
+            action(controls, "開発用完全診断ZIPを共有", this::prepareDevelopmentZip, false);
             action(controls, "検証用全レポートを一括コピー", () -> copySection(-1), true);
             for (int i = 0; i < REPORT_SECTIONS.length; i++) {
                 int sectionIndex = i;
@@ -402,6 +409,26 @@ public final class DebugDiagnosticsActivity extends Activity {
         return file;
     }
 
+    private void copyQuickDiagnostic() {
+        var context = getApplicationContext();
+        new Thread(() -> {
+            String report = DevelopmentDiagnostics.summary(context);
+            runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) copy(report); });
+        }, "quick-diagnostic").start();
+    }
+
+    private void prepareDevelopmentZip() {
+        var context = getApplicationContext();
+        new Thread(() -> {
+            try {
+                var file = DevelopmentDiagnostics.write(context);
+                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) shareReport(file, "application/zip"); });
+            } catch (java.io.IOException | org.json.JSONException | RuntimeException unavailable) {
+                runOnUiThread(() -> announce("完全診断ZIPを作成できなかった"));
+            }
+        }, "development-diagnostic").start();
+    }
+
     private void prepareDiagnosticText() {
         var context = getApplicationContext();
         new Thread(() -> {
@@ -414,9 +441,11 @@ public final class DebugDiagnosticsActivity extends Activity {
         }, "diagnostic-text").start();
     }
 
-    private void shareReportText(java.io.File file) {
+    private void shareReportText(java.io.File file) { shareReport(file, "text/plain"); }
+
+    private void shareReport(java.io.File file, String mimeType) {
         var uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".reports", file);
-        var share = new Intent(Intent.ACTION_SEND).setType("text/plain")
+        var share = new Intent(Intent.ACTION_SEND).setType(mimeType)
                 .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         share.setClipData(ClipData.newRawUri("共有レポート", uri));
         startActivity(Intent.createChooser(share, "共有レポートを共有"));

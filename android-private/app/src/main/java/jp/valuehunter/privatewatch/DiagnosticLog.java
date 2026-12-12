@@ -206,7 +206,7 @@ final class DiagnosticLog {
         return context.getString(R.string.app_name) + " 診断ログ（日本時間）\n"
                 + Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE
                 + "（API " + Build.VERSION.SDK_INT + "）\n"
-                + "アプリ: " + appVersion(context) + "\n"
+                + "アプリ: " + appVersion(context) + " · " + context.getPackageName() + " · " + context.getString(R.string.build_revision) + "\n"
                 + "現在の通信状態: " + route() + "\n\n"
                 + savedMarketSummary(context) + "\n\n"
                 + (events.isEmpty() ? "診断の記録はまだありません" : events)
@@ -257,6 +257,18 @@ final class DiagnosticLog {
         appendCount(result, snapshot, "financial_records", "財務記録数");
         appendCount(result, snapshot, "primary_assessed", "一次判定数（正式判定とは別）");
         appendCount(result, snapshot, "split_hold", "分割保留数");
+        appendCount(result, snapshot, "unassessed", "未判定数");
+        appendCount(result, snapshot, "estimated_candidates", "暫定候補数");
+        appendCount(result, snapshot, "us_price_shock_candidates", "急落探索候補数");
+        var strictTiers = snapshot.optJSONArray("strict_tiers");
+        var flexibleTiers = snapshot.optJSONArray("flexible_tiers");
+        if (strictTiers != null && flexibleTiers != null && strictTiers.length() == 3 && flexibleTiers.length() == 3) {
+            result.append("\n割安・かなり割安・超割安 ");
+            for (int index = 0; index < 3; index++) {
+                if (index > 0) result.append('/');
+                result.append(strictTiers.optInt(index) + flexibleTiers.optInt(index));
+            }
+        }
         appendCount(result, snapshot, "unusable_financials", "利用不可財務数");
         appendCount(result, snapshot, "partial_insufficient", "柔軟判定根拠不足数");
         var reasons = snapshot.optJSONObject("unassessed_reasons");
@@ -316,7 +328,7 @@ final class DiagnosticLog {
     }
 
     @SuppressWarnings("deprecation")
-    private static String appVersion(Context context) {
+    static String appVersion(Context context) {
         try {
             var info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
             long code = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;

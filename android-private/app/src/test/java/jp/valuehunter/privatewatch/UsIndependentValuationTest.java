@@ -9,6 +9,26 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class UsIndependentValuationTest {
+    @Test public void verifiesGrowthWithoutBookValueAndKeepsCashDeteriorationOut() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var period = new JSONObject().put("filed", "2026-11-11").put("end", "2026-09-30");
+        var eps = new JSONObject(period.toString()).put("value", "6")
+                .put("series", new JSONArray().put("6").put("4").put("3.5"));
+        var cash = new JSONObject(period.toString()).put("value", "140").put("prior", "120");
+        var row = new JSONObject().put("symbol", "TEST").put("exchange", "NYSE").put("cik", 1)
+                .put("independent_facts", new JSONObject().put("eps", eps).put("cash_flow", cash));
+        var price = BigDecimal.valueOf(39);
+        var stage = new UsIndependentValuation.Stage(new JSONArray().put(row), Map.of("TEST", price), day, Map.of());
+        assertNull(stage.evaluate(row, price, day, null, true, false, Double.NaN, true, true, false).decision());
+        var decision = stage.evaluate(row, price, day, null).decision();
+        assertEquals("growing_eps_and_cash", decision.route());
+        assertEquals(1, decision.ceiling());
+        cash.put("value", "119");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+        cash.put("value", "140").put("fcf", "-1");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+    }
+
     @Test public void minimumEpsCanAssessWithoutCashAndRaiseTiersWithCorroboration() throws Exception {
         var day = LocalDate.parse("2026-12-03");
         var common = new JSONObject().put("filed", "2026-11-11").put("end", "2026-09-30");
@@ -19,7 +39,7 @@ public class UsIndependentValuationTest {
         issuer.put("independent_facts", facts);
         var price = BigDecimal.TEN;
         var stage = new UsIndependentValuation.Stage(new JSONArray().put(issuer), Map.of("TEST", price), day, Map.of());
-        assertNull(stage.evaluate(issuer, price, day, null, true, false, Double.NaN, true, false).decision());
+        assertNull(stage.evaluate(issuer, price, day, null, true, false, Double.NaN, true, false, true).decision());
         var decision = stage.evaluate(issuer, price, day, null).decision();
         assertEquals("stable_reported_eps", decision.route());
         assertEquals(1, decision.ceiling());

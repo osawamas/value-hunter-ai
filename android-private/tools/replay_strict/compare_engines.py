@@ -1,4 +1,4 @@
-"""Compare actual Build32 and current Java outputs from the same frozen sample."""
+"""Compare actual baseline and current Java outputs from the same frozen sample."""
 import json
 import sys
 from pathlib import Path

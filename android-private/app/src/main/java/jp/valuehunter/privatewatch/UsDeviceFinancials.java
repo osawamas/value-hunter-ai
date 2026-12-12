@@ -272,7 +272,7 @@ final class UsDeviceFinancials {
         return counts;
     }
 
-    static final int ASSESSMENT_COUNT_VERSION = 14;
+    static final int ASSESSMENT_COUNT_VERSION = 15;
 
     static boolean currentScreenVersion(JSONObject ledger) {
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");
@@ -329,6 +329,7 @@ final class UsDeviceFinancials {
         var activityRows = new HashMap<String, JSONObject>();
         var activityAudit = new JSONObject();
         boolean auditActivity = history.optBoolean("activity_audit");
+        boolean deviceDiagnostics = history.optBoolean("device_diagnostics");
         for (int index = 0; index < records.length(); index++) {
             var row = records.getJSONObject(index);
             marketSectors.put(row.getString("symbol"), row.optString("sec_sic"));
@@ -699,8 +700,8 @@ final class UsDeviceFinancials {
                             !history.optBoolean("disable_paired_operating"), historySupports(history, symbol, day, close),
                             yearlyRatio,
                             !history.optBoolean("disable_minimum_evidence"),
-                            !history.optBoolean("disable_build32_eps"));
-            var score = independentAudit.record(symbol, assessment, auditActivity);
+                            !history.optBoolean("disable_build32_eps"), !history.optBoolean("disable_build34"));
+            var score = independentAudit.record(symbol, assessment, auditActivity || deviceDiagnostics);
             if (score == null) {
                 if (assessment.assessed()) provisional.put(symbol, assessment.detail());
                 continue;
@@ -760,7 +761,7 @@ final class UsDeviceFinancials {
             discoveryCounts.merge(discovery.name(), 1, Integer::sum);
             var marketContext = PriceFirstDiscovery.marketContext(shock);
             marketContextCounts.merge(marketContext.name(), 1, Integer::sum);
-            if (auditActivity) {
+            if (auditActivity || deviceDiagnostics) {
                 shockSymbols.put(symbol);
                 discoveryDetails.put(symbol, discovery.name());
                 marketContextDetails.put(symbol, marketContext.name());
@@ -775,7 +776,7 @@ final class UsDeviceFinancials {
             var shock = verifiedPriceShock(day, entry.getKey(), prices.get(entry.getKey()), history);
             if (shock != null && !shock.optBoolean("shock"))
                 opportunityWithoutShock.merge(status, 1, Integer::sum);
-            if (auditActivity) opportunityDetails.put(entry.getKey(), status);
+            if (auditActivity || deviceDiagnostics) opportunityDetails.put(entry.getKey(), status);
         }
         var sampledExploration = MarketActivityAssessment.explore(marketExploration, day.toEpochDay());
         var primaryEvaluated = new HashSet<>(observedSymbols);
