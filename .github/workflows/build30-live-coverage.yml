@@ -263,7 +263,7 @@ jobs:
           fi
           java -Xmx5g -cp "$dir/classes:$dir/json.jar" jp.valuehunter.privatewatch.UsLiveCoverage "$dir/input.json" --parallel-sample > coverage-results/us-parallel-operating-sample.json
           if [[ "${{ inputs.us_minimum_sample_only }}" == true ]]; then
-            baseline=375213ce5d8e2181bd7b40ea5ae5dae553d82192
+            baseline=e279e1edb3681da3da36c2fce602303d43207d15
             git fetch --depth=1 origin "$baseline"
             mkdir -p "$dir/baseline" "$dir/baseline-classes"
             git archive "$baseline" android-private | tar -x -C "$dir/baseline"
@@ -272,7 +272,7 @@ jobs:
             java -Xmx5g -cp "$dir/baseline-classes/classes:$dir/json.jar" jp.valuehunter.privatewatch.UsLiveCoverage "$dir/input.json" --parallel-sample > "$dir/before.json"
             python android-private/tools/replay_strict/compare_engines.py "$dir/input.json" "$dir/before.json" \
               coverage-results/us-parallel-operating-sample.json "$baseline" "$(git rev-parse HEAD)" \
-              > coverage-results/us-build36-engine-comparison.json
+              > coverage-results/us-build37-engine-comparison.json
           fi
           python - <<'PY_RESULT'
           import json

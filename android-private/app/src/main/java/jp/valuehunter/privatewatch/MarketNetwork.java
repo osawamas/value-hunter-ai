@@ -44,6 +44,7 @@ final class MarketNetwork {
     private static final Set<Runnable> LISTENERS = new CopyOnWriteArraySet<>();
     private static volatile boolean requested = true;
     private static volatile boolean wifiOnly;
+    private static volatile boolean savingNotice;
     private static ConnectivityManager connectivity;
     private static Context application;
     private static Handler events;
@@ -96,8 +97,8 @@ final class MarketNetwork {
     }
 
     static boolean noticeRequired(Context context) {
-        return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-                .getInt(NOTICE, 0) < NOTICE_VERSION;
+        int version = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getInt(NOTICE, 0);
+        return savingNotice || version < NOTICE_VERSION;
     }
 
     static boolean allowed() {
@@ -142,14 +143,20 @@ final class MarketNetwork {
     }
 
     static synchronized boolean setAllowed(Context context, boolean allowed) {
-        if (!allowed) stopImmediately();
-        boolean saved = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
-                .putBoolean(ALLOWED, allowed).putInt(NOTICE, NOTICE_VERSION).commit();
-        if (allowed && saved) {
-            requested = true;
-            refreshRoute(false);
+        boolean firstChoice = noticeRequired(context);
+        if (firstChoice) savingNotice = true;
+        try {
+            if (!allowed) stopImmediately();
+            boolean saved = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+                    .putBoolean(ALLOWED, allowed).putInt(NOTICE, NOTICE_VERSION).commit();
+            if (allowed && saved) {
+                requested = true;
+                refreshRoute(false);
+            }
+            return saved;
+        } finally {
+            if (firstChoice) savingNotice = false;
         }
-        return saved;
     }
 
     static synchronized boolean setWifiOnly(Context context, boolean enabled) {

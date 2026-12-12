@@ -273,6 +273,17 @@ final class UsIndependentValuation {
                     .put("risk", new JSONObject().put("negative_equity", negativeEquity)
                             .put("recent_loss", recentLoss).put("shrinking_cash", shrinkingCash)
                             .put("disclosure", disclosureRisk).put("financial_hold", financialRisk));
+            if (row.optJSONObject("independent_facts") != null) {
+                detail.put("route_inputs", new JSONObject()
+                        .put("cash_usable", cash != null && usable(cash, day, split))
+                        .put("sales_usable", sales != null && usable(sales, day, split))
+                        .put("book_usable", book != null && usable(book, day, split))
+                        .put("single_share_class", shareClasses.getOrDefault(cik, 0) == 1)
+                        .put("industrial_comparables", industry(sic))
+                        .put("verified_history", verifiedHistory)
+                        .put("premium_signal", !directHigh.isEmpty())
+                        .put("discount_signal", !directCheap.isEmpty()));
+            }
             int rangeDirection = sales == null || !industry(sic) || !usable(sales, day, split) ? 0
                     : valuationRange(detail, sales, price, sic, cik);
             boolean quality = industry(sic) && shareClasses.getOrDefault(cik, 0) == 1 && !financialRisk && !shrinkingCash;
@@ -366,6 +377,22 @@ final class UsIndependentValuation {
                     && directHigh.isEmpty() && (sic.isEmpty() || industry(sic))
                     && shareClasses.getOrDefault(cik, 0) == 1) {
                 decision = growthEps(evidence.optJSONObject("eps"), cash, price, day, split);
+            }
+            // Negative equity prevents an asset-based valuation. A first-tier
+            // operating discount can still be assessed against durable earnings and cash.
+            if (decision == null && negativeEquity && !recentLoss && !disclosureRisk && !preferred
+                    && !shrinkingCash && row.optInt("meter_balance", -1) != 0 && industry(sic)
+                    && shareClasses.getOrDefault(cik, 0) == 1 && directHigh.isEmpty()
+                    && cash != null && sales != null && usable(cash, day, split) && usable(sales, day, split)
+                    && !cash.optString("accession").isEmpty()
+                    && cash.optString("accession").equals(sales.optString("accession"))
+                    && cash.optString("end").equals(sales.optString("end"))
+                    && number(cash, "prior").signum() > 0 && number(sales, "prior").signum() > 0
+                    && number(sales, "value").compareTo(number(sales, "prior").multiply(new BigDecimal("0.90"))) >= 0
+                    && below(metrics, "reported_eps", 10) && below(metrics, "normalized_eps", 10)
+                    && below(metrics, "free_cash_flow", 8) && below(metrics, "price_sales", .6)) {
+                decision = new Decision("negative_equity_operating_discount", true, 63, 62, 1,
+                        "純資産は負。実績・正常化PER、FCFと売上倍率による事業価値の割引");
             }
             return new Assessment(direct, detail, decision);
         }

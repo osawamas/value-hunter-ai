@@ -89,7 +89,7 @@ def main(root, day, extended=False, broaden=False):
                 eligible.append({"symbol": symbol, "exchange": exchange, "cik": cik, "name": name})
         # Fix selection independently of price and the new decision rules.
         eligible.sort(key=lambda row: hashlib.sha256(row["symbol"].encode()).digest())
-        targets.extend(eligible[:72])
+        targets.extend(eligible[:152])
     scope = [row["symbol"] for row in targets]
     if not scope:
         raise ValueError("No unambiguous listed symbols")

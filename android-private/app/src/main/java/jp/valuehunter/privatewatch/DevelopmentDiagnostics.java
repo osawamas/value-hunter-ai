@@ -93,6 +93,8 @@ final class DevelopmentDiagnostics {
             var runtime = Runtime.getRuntime();
             put(zip, "manifest.json", new JSONObject().put("schema", "vh-development-diagnostics-v1")
                     .put("captured_at", Instant.now().toString()).put("build_revision", context.getString(R.string.build_revision))
+                    .put("app_version", DiagnosticLog.appVersion(context))
+                    .put("signer_sha256", signingDigest(context))
                     .put("elapsed_ms", SystemClock.elapsedRealtime() - started)
                     .put("java_heap_used_bytes", runtime.totalMemory() - runtime.freeMemory())
                     .put("unavailable_inputs", issues).put("us_checkpoint_available", scan != null).put("jpx_assessment_available", jp != null).toString());
@@ -100,6 +102,25 @@ final class DevelopmentDiagnostics {
         } catch (IOException | JSONException | RuntimeException failure) {
             output.delete();
             throw failure;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static String signingDigest(Context context) {
+        try {
+            var pm = context.getPackageManager();
+            android.content.pm.Signature[] signatures;
+            if (Build.VERSION.SDK_INT >= 28) {
+                var info = pm.getPackageInfo(context.getPackageName(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+                signatures = info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners();
+            } else {
+                signatures = pm.getPackageInfo(context.getPackageName(),
+                        android.content.pm.PackageManager.GET_SIGNATURES).signatures;
+            }
+            return signatures != null && signatures.length == 1
+                    ? UsReferenceAlerts.sha256(signatures[0].toByteArray()) : "unavailable";
+        } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException failure) {
+            return "unavailable";
         }
     }
 
@@ -210,7 +231,8 @@ final class DevelopmentDiagnostics {
             if (shocks != null && shocks.has(code)) row.put("shock_exploration", shocks.optString(code));
             if (routeRows != null && routeRows.optJSONObject(code) != null)
                 row.put("route", select(routeRows.getJSONObject(code),
-                        Set.of("selected_route", "hold_reason", "status", "confidence", "risk")));
+                        Set.of("selected_route", "hold_reason", "status", "confidence", "risk", "metrics",
+                                "supporting", "contrary", "peer_value_range_usd", "route_inputs")));
             zip.write((row + "\n").getBytes(StandardCharsets.UTF_8));
         }
         zip.closeEntry();
