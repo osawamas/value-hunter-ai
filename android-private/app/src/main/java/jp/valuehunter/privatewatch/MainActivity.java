@@ -228,13 +228,13 @@ public final class MainActivity extends Activity {
         notificationSwitch = optionSwitch(notifications, "無音通知", ScanWorker.notificationsRequested(this));
         notificationSwitch.setOnCheckedChangeListener((view, checked) -> {
             ScanWorker.setNotificationsRequested(state, checked);
-            DiagnosticLog.record(this, DiagnosticLog.Area.ALERT, checked ? "設定で通知オン" : "設定で通知オフ");
+            logSetting(DiagnosticLog.Area.ALERT, checked ? "設定で通知オン" : "設定で通知オフ");
         });
         wakeScreen = optionSwitch(notifications, "通知時に画面を点灯",
                 state.getBoolean(NotificationScreenWake.ENABLED, true));
         wakeScreen.setOnCheckedChangeListener((view, checked) -> {
             state.edit().putBoolean(NotificationScreenWake.ENABLED, checked).apply();
-            DiagnosticLog.record(this, DiagnosticLog.Area.WAKE, checked ? "設定で点灯オン" : "設定で点灯オフ");
+            logSetting(DiagnosticLog.Area.WAKE, checked ? "設定で点灯オン" : "設定で点灯オフ");
         });
         notificationStatus = label(notifications, "", 13, MUTED, false, 5);
         notificationButton = button(notifications, "", PAGE, 7);
@@ -268,7 +268,7 @@ public final class MainActivity extends Activity {
             state.edit().putBoolean(ValueAlertPreview.LIVE, checked)
                     .putLong(ScanWorker.FINANCIAL_ALERT_GENERATION,
                             state.getLong(ScanWorker.FINANCIAL_ALERT_GENERATION, 0) + 1).apply();
-            DiagnosticLog.record(this, DiagnosticLog.Area.ALERT, checked ? "割安メーター通知オン" : "割安メーター通知オフ");
+            logSetting(DiagnosticLog.Area.ALERT, checked ? "割安メーター通知オン" : "割安メーター通知オフ");
         });
         label(notifications, "オンで新規入り・昇格を3段階で通知。比較資料のある銘柄が対象。", 13, MUTED, false, 5);
         button(notifications, "割安アラートの境界", PAGE, 5)
@@ -657,12 +657,18 @@ public final class MainActivity extends Activity {
         if (approvedUi != null) approvedUi.refresh();
     }
 
+    private void logSetting(DiagnosticLog.Area area, String event) {
+        var context = getApplicationContext();
+        MARKET_SETTINGS.execute(() -> DiagnosticLog.record(context, area, event));
+    }
+
     private void refreshUsStatus() {
         if (statusReading) {
             statusPending = true;
             return;
         }
         statusReading = true;
+        boolean refreshBadges = approvedUi == null || nativeVisible;
         var context = getApplicationContext();
         new Thread(() -> {
             String result;
@@ -676,10 +682,12 @@ public final class MainActivity extends Activity {
                 result = "米国株の保存状態を再確認中";
             }
             final String status = result;
+            int[] badges = refreshBadges ? readBadgeCounts() : null;
             runOnUiThread(() -> {
                 statusReading = false;
                 if (!renderActive || isFinishing() || isDestroyed()) return;
                 usDailyStatus.setText(status);
+                if (refreshBadges) showBadgeCounts(badges);
                 if (statusPending) {
                     statusPending = false;
                     refreshUsStatus();
@@ -850,6 +858,9 @@ public final class MainActivity extends Activity {
         gauges[1].update(MarketCoverage.US.summary(state));
         marketMeters.setText(marketText);
         if (signageStatus != null) signageStatus.setText(marketText + "\n\n" + monitorStatus.getText());
+    }
+
+    private int[] readBadgeCounts() {
         int[] counts = new int[4];
         boolean available = false;
         var thresholds = ValueAlertMeter.Thresholds.read(state.getString(ValueAlertPreview.SETTINGS, ""));
@@ -861,9 +872,13 @@ public final class MainActivity extends Activity {
                 if (entry.shares() > 0) counts[entry.score().level(thresholds)]++;
             }
         }
+        return available ? counts : null;
+    }
+
+    private void showBadgeCounts(int[] counts) {
         for (int i = 0; i < resultBadges.length; i++) {
             resultBadges[i].setText(ValueAlertMeter.LABELS.get(i + 1) + " · "
-                    + (available ? counts[i + 1] + "件" : "未確認"));
+                    + (counts != null ? counts[i + 1] + "件" : "未確認"));
         }
     }
 

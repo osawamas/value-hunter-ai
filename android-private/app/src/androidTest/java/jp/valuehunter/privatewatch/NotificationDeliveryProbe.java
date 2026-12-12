@@ -780,7 +780,7 @@ final class NotificationDeliveryProbe {
                 visible.set(focused && inWindow && copy.getHeight() > 0);
             });
             return visible.get();
-        }, 12_000);
+        });
         if (!ready) {
             // Capture before failing instrumentation can itself return to the launcher.
             var focus = shell(instrumentation, "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mShowingLockscreen'");
