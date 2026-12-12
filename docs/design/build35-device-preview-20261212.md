@@ -1,21 +1,22 @@
 # Build 35 実機公開候補
 
-2026年12月16日の実機確認に向けた署名付き試作。ソースは Draft PR #163、実装 `2a1117cc5cf816ab00413ff7b4b4e852669d1740`。APKはテスト用のPRマージ参照 `1a1118ea63264f0667541076b26e0f79bbe04944` から生成された。mainへのマージは行っていない。マージ参照にはmain側で更新済みのJPX権利異動データ2件の差分も含まれる。
+2026年12月16日の実機確認に向けた署名付き試作。ソースは Draft PR #163、実装 `2a1117cc5cf816ab00413ff7b4b4e852669d1740`、診断修正 `51f46a1f7965e8ccfb68eeddc9ca80f18a75deb2`。APKはテスト用のPRマージ参照 `9799034d858257e650c215374927b6d28752d773` から生成された。mainへのマージは行っていない。マージ参照にはmain側で更新済みのJPX権利異動データ2件の差分も含まれる。
 
 ## 実装と実測の範囲
 
 - 米国候補一覧は、終値・照合元・保存ハッシュ・為替・発行体を突き合わせ、既存の正式な三段階のスコア行を参照する。PER・PBRや株数の欠損だけで既存の柔軟判定を一覧から除外しない。予算上限10万円を再確認し、従来の参考候補を明示する。
 - 一覧に市場・終値・割安段階を、詳細に価格取得時刻・保存財務の提出日・記録済み評価根拠を表示する。保存済みデータの読み込みは別スレッドで行う。承認済みデザイン資産とスプラッシュはAPK内でハッシュ一致を検証した。市場判定、通知条件、保存形式は変更していない。
+- 初回のAPI 35回帰では診断画面の表示に約10秒かかり、コピー操作の検査に失敗した。診断概要の同期ログ読み込みをバックグラウンドへ移し、固定コピーボタンと共有導線は既存の配置と検査を維持した。
 - ローカル単体試験382件成功。柔軟判定行、予算外、発行体不一致、取引日不一致を検証した。正式判定率の新規実測は行っていない。直近のBuild34は12月10日の米国88銘柄標本で61/88から63/88、割安3・かなり割安0・超割安1。全市場への外挿やBuild35による純増は未確認。
 
-[Build34実測と保留理由](build34-validation-20261212.md) / [Build35ビルド](https://github.com/osawamas/value-hunter-ai/actions/runs/48950569765) / [画面回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48950569763) / [通知・診断回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48950569741)
+[Build34実測と保留理由](build34-validation-20261212.md) / [Build35ビルド](https://github.com/osawamas/value-hunter-ai/actions/runs/48951117288) / [画面回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48951117282) / [通知・診断回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48951117361)
 
 ## APKと安全な更新
 
-[GitHub Actions APK](https://github.com/osawamas/value-hunter-ai/actions/runs/48950569765/artifacts/16606746630) 0.6.24-test-wp100trial4、Build 35、`jp.valuehunter.privatewatch.wp100trial4`、minSdk 26。保存期限は2026年12月19日17:08 JST。配布ZIPを取得し、APKのハッシュとv2署名を照合した。
+[GitHub Actions APK](https://github.com/osawamas/value-hunter-ai/actions/runs/48951117288/artifacts/16606653560) 0.6.24-test-wp100trial4、Build 35、`jp.valuehunter.privatewatch.wp100trial4`、minSdk 26。保存期限は2026年12月19日17:15 JST。配布ZIPを取得し、APKのハッシュとv2署名を照合した。
 
-- APK SHA-256 `96d4c62f164e96daad9eedf63f8279d76f8ef312e22672dce9dffb7ce522df08`
-- Android Debug署名証明書 SHA-256 `cc05045a1572275de63b8ba9c43e469269648dbe67f94a5a1c621587b6c450e1`
+- APK SHA-256 `cbbab22a0df19144f5ca604401e89bed7e7e63d64c26f6792e7f3724769a9ba3`
+- Android Debug署名証明書 SHA-256 `07eb29a267ba9578e6d6c4161931deee85a7e8726b05c7c40a4cb6ae4bfa9355`
 - Build34と同じアプリIDで署名は異なる。wp100trial4が導入済みの端末は既存アプリを削除せず、稼働版を保持する。別IDの既存版と共存でき、wp100trial4が未導入の端末は新規に検証できる。固定署名への移行は既存の管理鍵経路を使う。すでに入っているAPKからの更新には、インストール済み版と同じ鍵が必要。
 
 ## 12月16日までに実機で確認する項目
