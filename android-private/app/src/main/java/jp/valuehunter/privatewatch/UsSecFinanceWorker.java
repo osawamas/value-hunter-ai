@@ -1,6 +1,7 @@
 package jp.valuehunter.privatewatch;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.AtomicFile;
 import android.os.SystemClock;
 
@@ -20,6 +21,7 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.DayOfWeek;
 import java.time.Instant;
@@ -28,6 +30,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -160,7 +163,8 @@ public final class UsSecFinanceWorker extends Worker {
             var prices = UsDeviceFinancials.prices(quote.getJSONArray("closes"));
             var verifiedListings = UsListingHistory.verifiedSupplementSymbols(directory, day);
             var scan = resume(checkpoint);
-            if (scan == null || !hash.equals(scan.optString("hash"))) {
+            if (scan == null || !hash.equals(scan.optString("hash"))
+                    || scan.optInt("meter_evidence_version") != UsDeviceFinancials.METER_EVIDENCE_VERSION) {
                 var nasdaq = listings("nasdaqlisted.txt", true);
                 var nyse = listings("otherlisted.txt", false);
                 try {
@@ -196,10 +200,14 @@ public final class UsSecFinanceWorker extends Worker {
                                 + "銘柄 · 取引日 " + day);
                 UsDailyWorker.writeSnapshot(checkpoint, scan);
                 publishCoverage(preferences, closeFile, scan, prices.keySet(), verifiedListings);
-            } else if (!scan.has("coverage_listing_date")) {
+            } else if (!day.toString().equals(scan.optString("coverage_listing_date"))) {
                 // Add a dated scope to a checkpoint created before coverage was available.
-                saveCoverageScope(scan, UsListingHistory.retainedScope(directory, day));
-                UsDailyWorker.writeSnapshot(checkpoint, scan);
+                var recoveredScope = UsListingHistory.retainedScope(directory, day);
+                if (recoveredScope != null) {
+                    saveCoverageScope(scan, recoveredScope);
+                    scan.remove("ledger");
+                    UsDailyWorker.writeSnapshot(checkpoint, scan);
+                }
             }
             boolean latestSession = day.equals(UsDailyCloses.onOrBeforeTradingDay(
                     UsDailyCloses.mostRecentEligibleDay(Instant.now())));
@@ -223,23 +231,45 @@ public final class UsSecFinanceWorker extends Worker {
                 return Result.retry();
             }
 
+            var priceHistory = withLocalHistory(context, day, provider, prices, scan, priceHistory(context, day));
+            if (position == 0 && priceHistory.data().has("price_shocks")) {
+                var preferred = new java.util.ArrayList<JSONObject>();
+                var others = new java.util.ArrayList<JSONObject>();
+                for (int index = 0; index < targets.length(); index++) {
+                    var target = targets.getJSONObject(index);
+                    var code = target.getString("symbol");
+                    var shock = UsDeviceFinancials.verifiedPriceShock(day, code, prices.get(code), priceHistory.data());
+                    (shock != null && shock.optBoolean("shock") ? preferred : others).add(target);
+                }
+                if (!preferred.isEmpty()) {
+                    preferred.addAll(others);
+                    targets = new JSONArray(preferred);
+                    scan.put("targets", targets);
+                }
+            }
             if (position < targets.length()) {
                 long deadline = SystemClock.elapsedRealtime() + BATCH_MILLIS;
                 try {
                     int end = Math.min(targets.length(), position + BATCH);
                     while (position < end && !networkStopped() && SystemClock.elapsedRealtime() < deadline) {
                         var target = targets.getJSONObject(position);
-                        JSONObject row;
+                        UsDeviceFinancials.FetchAssessment assessment;
                         try {
-                            row = facts(target, day);
+                            assessment = facts(target, day, scan.optBoolean("disclosure_suspended"),
+                                    UsDeviceFinancials.marketActivityCandidate(day, target.getString("symbol"), prices, priceHistory.data()));
                         } catch (IOException unavailable) {
                             if (!networkStopped()) scan.put("coverage_failed", target.getString("symbol"));
                             throw unavailable;
                         }
                         if (networkStopped()) break;
                         scan.remove("coverage_failed");
-                        if (row != null) results.put(row);
+                        if (assessment.row() != null) results.put(assessment.row());
+                        UsDeviceFinancials.recordFetchOutcome(scan, target.getString("symbol"), assessment);
                         scan.put("cursor", ++position);
+                        if (disclosureThrottle != null) {
+                            scan.put("disclosure_suspended", true);
+                            throw disclosureThrottle;
+                        }
                         if (position < end) Thread.sleep(BETWEEN_REQUESTS_MILLIS);
                     }
                 } finally {
@@ -261,19 +291,20 @@ public final class UsSecFinanceWorker extends Worker {
 
             if (networkStopped()) return paused();
             var ledger = scan.optJSONObject("ledger");
-            if (!UsReferenceAlerts.hasTradeDateFx(ledger, day)
-                    || (!ledger.getJSONObject("reference_screen").has("meter_rows")
-                    && scan.optJSONObject("valuation_evidence") != null)) {
+            boolean rebuilt = !UsReferenceAlerts.hasTradeDateFx(ledger, day)
+                    || ledger == null || !ledger.has("estimated_value")
+                    || !UsDeviceFinancials.currentScreenVersion(ledger)
+                    || !priceHistory.digest().equals(scan.optString("history_digest"))
+                    || scan.optJSONObject("valuation_evidence") == null
+                    || scan.optJSONObject("valuation_evidence").optInt("split_window_version",0)!=2;
+            if (rebuilt) {
                 var evidence = scan.optJSONObject("valuation_evidence");
-                if (evidence == null) {
+                if (evidence == null || evidence.optInt("split_window_version",0)!=2) {
                     var rates = new JSONArray(download.get(
                             FX + "&from=" + day.minusDays(UsScreen.FX_LOOKBACK_DAYS) + "&to=" + day));
                     var fx = tradeDateFx(rates, day);
-                    var splits = UsDoltCloses.allSplits(day.minusDays(150), day,
-                            url -> new JSONObject(download.get(url)));
-                    var dates = new JSONObject();
-                    for (var entry : splits.entrySet()) dates.put(entry.getKey(), entry.getValue().toString());
-                    evidence = new JSONObject().put("fx_rate", fx.yenPerDollar()).put("splits", dates);
+                    var dates = splitEvidence(scan, day);
+                    evidence = new JSONObject().put("fx_rate", fx.yenPerDollar()).put("splits", dates).put("split_window_version",2);
                     scan.put("valuation_evidence", evidence);
                 }
                 var fx = new UsScreen.Fx(day, evidence.getDouble("fx_rate"));
@@ -284,12 +315,49 @@ public final class UsSecFinanceWorker extends Worker {
                     var symbol = symbols.next();
                     splits.put(symbol, LocalDate.parse(splitDates.getString(symbol)));
                 }
-                ledger = UsDeviceFinancials.screen(day, provider, hash, results, prices, fx, splits);
+                var screenInputs = new JSONObject(priceHistory.data().toString()).put("device_diagnostics", true);
+                ledger = UsDeviceFinancials.screen(day, provider, hash, results, prices, fx, splits, screenInputs);
+                scan.put("history_digest", priceHistory.digest());
+                DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+                        "米国株価履歴 · " + priceHistory.source() + " · 取引日 " + day
+                                + " · " + scan.optString("history_summary", "蓄積・照合待ち"));
                 scan.put("ledger", ledger).remove("retained_ledger");
+                if (day.toString().equals(scan.optString("coverage_listing_date"))) {
+                    try {
+                        var summary = UsDeviceFinancials.scopedAssessment(day, provider, hash, scan, prices, fx, splits, priceHistory.data());
+                        UsDailyWorker.writeSnapshot(new AtomicFile(new File(directory, "us-assessment.json")), summary);
+                        DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+                                "米国株全監視対象の判定集計 · " + summary);
+                    } catch (IOException | JSONException unavailable) {
+                        DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE, "米国株全監視対象の判定集計を保留 · " + unavailable.getClass().getSimpleName());
+                    }
+                }
                 scan.remove("supplement_recheck");
                 UsDailyWorker.writeSnapshot(checkpoint, scan);
             }
-            var budget = prepareBudget(quote, ledger, directory, day, hash, preferences);
+            var measured = ledger.getJSONObject("reference_screen").optJSONObject("diagnostics");
+            if (rebuilt && measured != null && measured.optInt("assessment_count_version") == UsDeviceFinancials.ASSESSMENT_COUNT_VERSION) {
+                var scope = scan.optJSONArray("coverage_symbols");
+                DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+                    "米国株判定可能数実測 · 取引日 " + day
+                    + " · 上場対象 " + (scope == null ? "未確認" : scope.length())
+                    + " · 終値取得 " + prices.size()
+                    + " · 厳格判定 " + measured.getInt("strict_assessed")
+                    + " · 柔軟判定追加 " + measured.getInt("partial_assessed")
+                    + " · 合計 " + measured.getInt("total_assessed")
+                    + " · 予算内三段階該当（標準設定） " + measured.getInt("total_eligible_default")
+                    + " · 柔軟三段階内訳 " + measured.getJSONArray("flexible_tiers"));
+            }
+            var missingReasons = UsDeviceFinancials.fetchHoldCounts(scan);
+            if (rebuilt && !missingReasons.isEmpty()) DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+                    "SEC財務未取得の理由別集計 · " + missingReasons);
+            // The ledger and prior quote identify the work already published for this session.
+            // A delayed repair or another close-worker wake can enter the same checkpoint.
+            String budgetInput = latestSession ? priorBudgetInput(directory) : "";
+            boolean budgetCached = latestSession && !rebuilt && budgetCoolingDown(scan, budgetInput,
+                    System.currentTimeMillis());
+            var budget = latestSession && !budgetCached
+                    ? prepareBudget(quote, ledger, directory, day, hash, preferences) : null;
             synchronized (UsDailyWorker.QUOTE_LOCK) {
                 if (networkStopped()) return paused();
                 if (!hash.equals(UsReferenceAlerts.sha256(closeFile.readFully()))) {
@@ -300,14 +368,24 @@ public final class UsSecFinanceWorker extends Worker {
                 if (!UsDailyWorker.applyFinancialScreen(context, preferences, ledger, day, provider, hash, this::networkStopped)) {
                     return networkStopped() ? paused() : Result.retry();
                 }
+                var estimated = ledger.optJSONObject("estimated_value");
+                if (estimated != null) publishEstimated(context, preferences, estimated, day, latestSession, this::networkStopped);
                 if (!networkStopped()) {
                     UsDailyWorker.screenRepairProgress(preferences, quote, ledger, day);
-                    if (!applyBudget(context, preferences, day, budget)) return networkStopped() ? paused() : Result.retry();
+                    if (latestSession && !budgetCached
+                            && !applyBudget(context, preferences, day, budget)) return networkStopped() ? paused() : Result.retry();
                     if (budget != null && budget.retry() && getRunAttemptCount() < MAX_BUDGET_RETRIES) {
                         return Result.retry();
                     }
-                    if (budget != null && budget.official().more() && !budget.official().retry())
+                    if (budget != null && budget.official().more() && !budget.retry()) {
                         enqueue(context, ExistingWorkPolicy.APPEND_OR_REPLACE);
+                        return Result.success();
+                    }
+                    if (latestSession && !budgetCached) {
+                        scan.put("budget_input", budgetInput)
+                                .put("budget_retry_after", System.currentTimeMillis() + REPAIR_DELAY);
+                        UsDailyWorker.writeSnapshot(checkpoint, scan);
+                    }
                 }
             }
             if (networkStopped()) return paused();
@@ -339,7 +417,7 @@ public final class UsSecFinanceWorker extends Worker {
         } catch (IOException | JSONException | DateTimeParseException unavailable) {
             if (networkStopped()) return paused();
             boolean secAccessDenied = unavailable instanceof UsDailyWorker.HttpStatus http
-                    && http.code == 403 && SecAccess.isSecHost(lastHttpErrorHost);
+                    && http != disclosureThrottle && http.code == 403 && SecAccess.isSecHost(lastHttpErrorHost);
             if (unavailable instanceof UsDailyWorker.HttpStatus http) {
                 DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                         "米国株財務取得先 " + lastHttpErrorHost + " · HTTP " + http.code
@@ -378,6 +456,7 @@ public final class UsSecFinanceWorker extends Worker {
         }
         var ready = new HashSet<String>();
         var repair = new JSONArray();
+        var fetchHolds = scan.optJSONObject("fetch_holds");
         for (int index = 0; index < results.length(); index++) {
             var row = results.getJSONObject(index);
             var symbol = row.getString("symbol");
@@ -386,9 +465,18 @@ public final class UsSecFinanceWorker extends Worker {
         }
         for (int index = 0; index < targets.length(); index++) {
             var target = targets.getJSONObject(index);
-            if (!ready.contains(target.getString("symbol"))) repair.put(target);
+            String symbol = target.getString("symbol");
+            String reason = fetchHolds == null ? "" : fetchHolds.optString(symbol, "");
+            if (!ready.contains(symbol) && retrySameSession(reason)) repair.put(target);
         }
         return repair;
+    }
+
+    // A complete response with missing/ambiguous dated facts is not a transport failure.
+    // Revisit on the next session; do not repeatedly download unchanged companyfacts today.
+    static boolean retrySameSession(String reason) {
+        return reason == null || reason.isEmpty() || "unknown".equals(reason)
+                || "invalid_sec_payload".equals(reason);
     }
 
     static boolean prepareRepair(JSONObject scan) throws JSONException {
@@ -406,7 +494,60 @@ public final class UsSecFinanceWorker extends Worker {
         scan.put("targets", repair).put("results", retained).put("cursor", 0).put("reused", retained.length())
                 .put("repair_round", scan.optInt("repair_round") + 1).remove("repair_after");
         scan.put("retained_ledger", scan.getJSONObject("ledger")).remove("ledger");
+        scan.remove("budget_input");
+        scan.remove("budget_retry_after");
         return true;
+    }
+
+    private static int estimatedLimit(SharedPreferences state) {
+        return UsEstimatedValue.dailyLimit(state.getInt(UsEstimatedValue.LIMIT,
+                state.getBoolean(UsEstimatedValue.NOTIFY, false) ? 1 : 0));
+    }
+
+    static void publishEstimated(Context context, SharedPreferences state, JSONObject snapshot, LocalDate day,
+                                 boolean latestSession, java.util.function.BooleanSupplier stopped)
+            throws IOException, JSONException {
+        UsDailyWorker.writeSnapshot(new AtomicFile(new File(context.getNoBackupFilesDir(), UsEstimatedValue.SNAPSHOT)), snapshot);
+        if (latestSession && !stopped.getAsBoolean()) notifyEstimated(context, state, snapshot, day, stopped);
+    }
+
+    static void notifyEstimated(Context context, SharedPreferences state, JSONObject snapshot, LocalDate day,
+                                java.util.function.BooleanSupplier stopped) throws JSONException {
+        if (estimatedLimit(state) == 0 || !ScanWorker.alertBlockReason(context).isEmpty()) return;
+        var candidates = snapshot.getJSONArray("candidates");
+        String key = "us_estimated_sent_" + day;
+        var sent = new java.util.HashSet<>(state.getStringSet(key, java.util.Set.of()));
+        var recent = new java.util.HashSet<String>();
+        for (int i = 0; i <= 3; i++) {
+            LocalDate recentDay = day.minusDays(i);
+            String prior = state.getString("us_estimated_symbol_" + recentDay, "");
+            if (i == 0 && !prior.isEmpty()) sent.add(prior);
+            if (i > 0) {
+                if (!prior.isEmpty()) recent.add(prior);
+                recent.addAll(state.getStringSet("us_estimated_sent_" + recentDay, java.util.Set.of()));
+            }
+        }
+        if (sent.size() >= estimatedLimit(state)) return;
+        var names = UsCompanyNames.read(context);
+        for (int i = 0; i < candidates.length(); i++) {
+            if (stopped.getAsBoolean() || sent.size() >= estimatedLimit(state)) return;
+            var item = candidates.getJSONObject(i);
+            if (!UsEstimatedValue.eligible(item, sent, recent)) continue;
+            String symbol = item.getString("symbol");
+            String name = names.getOrDefault(symbol, symbol);
+            String title = "推定割安 · " + (name.equals(symbol) ? symbol : name + " (" + symbol + ")");
+            String receipt = ScanWorker.notificationReceipt("US estimated value", day + "/" + symbol);
+            int notificationId = 0x55000000 | (receipt.hashCode() & 0x00ffffff);
+            if (!ScanWorker.postNotification(context, notificationId, title, UsEstimatedValue.detail(item), receipt,
+                    () -> !stopped.getAsBoolean() && sent.size() < estimatedLimit(state))) return;
+            sent.add(symbol);
+            var edit = state.edit().putStringSet(key, new java.util.HashSet<>(sent));
+            for (String savedKey : state.getAll().keySet()) {
+                if (savedKey.startsWith("us_estimated_sent_") && savedKey.compareTo("us_estimated_sent_" + day.minusDays(3)) < 0)
+                    edit.remove(savedKey);
+            }
+            if (!edit.commit()) return;
+        }
     }
 
     private static UsListingHistory.DatedScope coverageScope(File directory, LocalDate day,
@@ -467,10 +608,16 @@ public final class UsSecFinanceWorker extends Worker {
         var day = LocalDate.parse(scan.getString("day"));
         if (UsReferenceAlerts.hasTradeDateFx(ledger, day)
                 && scan.getString("hash").equals(ledger.optString("close_sha256"))) {
-            screened = UsReferenceAlerts.read(ledger).rows().keySet();
+            var observations = UsReferenceAlerts.read(ledger).rows();
+            screened = new HashSet<>(observations.keySet());
             for (int index = 0; index < results.length(); index++) {
                 var row = results.getJSONObject(index);
-                if (UsDeviceFinancials.nonPositiveFinancials(row)) {
+                var observation = observations.get(row.getString("symbol"));
+                if (row.optBoolean("partial_value")
+                        && (observation == null || !"partial_assessed".equals(observation.status()))) {
+                    screened.remove(row.getString("symbol"));
+                    reasons.put(row.getString("symbol"), MarketCoverage.Reason.FINANCIALS);
+                } else if (UsDeviceFinancials.nonPositiveFinancials(row)) {
                     reasons.put(row.getString("symbol"), MarketCoverage.Reason.NON_POSITIVE_FINANCIALS);
                 }
             }
@@ -506,6 +653,20 @@ public final class UsSecFinanceWorker extends Worker {
         var fx = UsScreen.readFx(rates, day);
         if (!day.equals(fx.date())) throw new JSONException("US financial screen is waiting for trade-date FX");
         return fx;
+    }
+
+    private static String priorBudgetInput(File directory) {
+        try {
+            var prior = new AtomicFile(new File(directory, UsDailyWorker.PREVIOUS_QUOTE_FILE));
+            return UsReferenceAlerts.sha256(UsDailyWorker.readQuote(prior));
+        } catch (IOException absent) {
+            return "prior-unavailable";
+        }
+    }
+
+    static boolean budgetCoolingDown(JSONObject scan, String priorInput, long now) {
+        return priorInput.equals(scan.optString("budget_input"))
+                && scan.optLong("budget_retry_after") > now;
     }
 
     private BudgetCheck prepareBudget(JSONObject quote, JSONObject ledger, File directory,
@@ -735,6 +896,131 @@ public final class UsSecFinanceWorker extends Worker {
         return null;
     }
 
+    private record PriceHistory(JSONObject data, String digest, String source) {}
+
+    private static PriceHistory priceHistory(Context context, LocalDate day) {
+        var cache = new AtomicFile(new File(context.getNoBackupFilesDir(), "us-valuation-history.json"));
+        try (var input = cache.openRead()) {
+            var saved = readHistory(input, day, "端末キャッシュ");
+            if (saved != null) return saved;
+        } catch (IOException | JSONException unavailable) {
+            // Missing or unusable cache can fall back to a verified APK asset.
+        }
+        try (var input = context.getAssets().open("us-valuation-history.json")) {
+            var bundled = readHistory(input, day, "APK同梱");
+            if (bundled != null) return bundled;
+        } catch (IOException | JSONException unavailable) {
+            // History is auxiliary. Financial screening continues.
+        }
+        return new PriceHistory(new JSONObject(), "", "検証済み同日履歴なし");
+    }
+
+    private JSONObject splitEvidence(JSONObject scan, LocalDate day) throws IOException, JSONException {
+        var existing = scan.optJSONObject("valuation_evidence");
+        if (existing != null && existing.optInt("split_window_version") == 2
+                && existing.optJSONObject("splits") != null) return existing.getJSONObject("splits");
+        var prior = scan.optJSONObject("history_split_evidence");
+        if (day.toString().equals(scan.optString("history_split_day")) && prior != null) return prior;
+        var splits = UsDoltCloses.allSplits(day.minusMonths(16), day, url -> {
+            if (networkStopped()) throw new IOException("Worker stopped");
+            return new JSONObject(download.get(url));
+        });
+        var dates = new JSONObject();
+        for (var entry : splits.entrySet()) dates.put(entry.getKey(), entry.getValue().toString());
+        scan.put("history_split_day", day.toString()).put("history_split_evidence", dates);
+        return dates;
+    }
+
+    static java.util.List<LocalDate> historySessions(LocalDate day) {
+        var sessions = new java.util.ArrayList<LocalDate>();
+        if (day.getYear() < 2026 || day.getYear() > 2028 || !UsDailyCloses.tradingDay(day)) return sessions;
+        for (var candidate = day; candidate.getYear() >= 2026 && sessions.size() < 21; candidate = candidate.minusDays(1)) {
+            if (UsDailyCloses.tradingDay(candidate)) sessions.add(candidate);
+        }
+        java.util.Collections.reverse(sessions);
+        return sessions;
+    }
+
+    private PriceHistory withLocalHistory(Context context, LocalDate day, String provider,
+            Map<String, BigDecimal> prices, JSONObject scan, PriceHistory upstream) {
+        try {
+            var sessions = historySessions(day);
+            var directory = context.getNoBackupFilesDir();
+            var store = new UsDailyHistoryStore(new File(directory, UsDailyWorker.PRIVATE_HISTORY_DIR).toPath());
+            var benchmark = UsDailyWorker.EXPLORATION_BENCHMARK;
+            if (networkStopped() || !prices.containsKey(benchmark) || store.availablePrefix(sessions) < 6) return upstream;
+            String revision = store.revision(sessions);
+            var rows = scan.optJSONObject("history_local_rows");
+            if (rows == null || !revision.equals(scan.optString("history_local_revision"))) {
+                var ids = new java.util.HashMap<>(UsListingHistory.sessionSecurityIds(directory, day));
+                if (ids.isEmpty()) return upstream;
+                ids.put(benchmark, UsDailyWorker.EXPLORATION_BENCHMARK_ID);
+                var splits = splitEvidence(scan, day);
+                var actions = new java.util.HashMap<String, UsDailyHistoryStore.Coverage>();
+                for (var code : ids.keySet()) {
+                    String split = splits.optString(code);
+                    actions.put(code, new UsDailyHistoryStore.Coverage(sessions.get(0), day,
+                            split.isEmpty() ? Set.of() : Set.of(LocalDate.parse(split))));
+                }
+                var batch = store.batch(sessions, ids, provider, actions);
+                var verified = new java.util.TreeMap<>(UsDailyHistoryBridge.export(batch, prices));
+                boolean hasBenchmark = verified.remove(benchmark) != null;
+                int six = verified.size();
+                long twentyOne = verified.values().stream().filter(row -> Integer.valueOf(21).equals(row.get("sessions"))).count();
+                var summary = new JSONObject().put("day", day.toString())
+                        .put("sessions", sessions.size() - batch.unavailableDays())
+                        .put("six", hasBenchmark ? six : 0).put("twenty_one", hasBenchmark ? twentyOne : 0)
+                        .put("benchmark_verified", hasBenchmark);
+                scan.put("history_summary", summary);
+                try {
+                    UsDailyWorker.writeSnapshot(new AtomicFile(new File(directory, "us-history-summary.json")), summary);
+                } catch (IOException unavailable) {
+                    // Optional diagnostics cannot stop scan or price exploration.
+                }
+                verified.entrySet().removeIf(row -> !Boolean.TRUE.equals(row.getValue().get("shock")));
+                var merged = UsDailyHistoryMerge.merge(day, hasBenchmark, Map.of(), verified, prices);
+                rows = merged.added() == 0 ? new JSONObject() : new JSONObject((Map<?, ?>) merged.data().get("price_shocks"));
+                scan.put("history_local_revision", revision).put("history_local_rows", rows);
+            }
+            if (rows.length() == 0) return upstream;
+            var merged = new JSONObject(upstream.data().toString());
+            merged.put("date", day.toString()).put("benchmark", benchmark);
+            var shocks = merged.optJSONObject("price_shocks");
+            if (shocks == null) {
+                shocks = new JSONObject();
+                merged.put("price_shocks", shocks);
+            }
+            var keys = rows.keys();
+            while (keys.hasNext()) {
+                var code = keys.next();
+                if (UsDeviceFinancials.verifiedPriceShock(day, code, prices.get(code), upstream.data()) == null)
+                    shocks.put(code, rows.getJSONObject(code));
+            }
+            byte[] bytes = merged.toString().getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > UsDeviceFinancials.HISTORY_MAX_BYTES) return upstream;
+            return new PriceHistory(merged, UsReferenceAlerts.sha256(bytes), "端末の日次終値・急落探索");
+        } catch (IOException | JSONException | RuntimeException unavailable) {
+            return upstream;
+        }
+    }
+
+    private static PriceHistory readHistory(java.io.InputStream input, LocalDate day, String source)
+            throws IOException, JSONException {
+        int limit = UsDeviceFinancials.HISTORY_MAX_BYTES;
+        var output = new java.io.ByteArrayOutputStream();
+        var buffer = new byte[8192];
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            if (output.size() + count > limit) return null;
+            output.write(buffer, 0, count);
+        }
+        var raw = output.toByteArray();
+        var data = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+        if (!day.toString().equals(data.optString("date")) || !"IWV".equals(data.optString("benchmark")))
+            return null;
+        return new PriceHistory(data, UsReferenceAlerts.sha256(raw), source);
+    }
+
     private Set<Integer> changedIssuers(LocalDate since, LocalDate until) {
         if (since == null) return null;
         var changed = new HashSet<Integer>();
@@ -753,17 +1039,68 @@ public final class UsSecFinanceWorker extends Worker {
         }
     }
 
-    private JSONObject facts(JSONObject target, LocalDate day) throws IOException, JSONException {
+    private UsDailyWorker.HttpStatus disclosureThrottle;
+    private int originalDisclosuresRemaining = 3;
+
+    private UsDeviceFinancials.FetchAssessment facts(JSONObject target, LocalDate day, boolean disclosureSuspended,
+                                                boolean marketActivityCandidate) throws IOException, JSONException {
         try {
             int cik = target.getInt("cik");
-            var payload = new JSONObject(download.get(String.format(Locale.ROOT, SEC_FACTS, cik)));
-            return UsDeviceFinancials.financialRow(target, payload, day);
+            UsDeviceFinancials.FetchAssessment assessed;
+            try {
+                var payload = new JSONObject(download.get(String.format(Locale.ROOT, SEC_FACTS, cik)));
+                assessed = UsDeviceFinancials.assessFetch(target, payload, day);
+            } catch (UsDailyWorker.HttpStatus error) {
+                if (error.code != 404) throw error;
+                assessed = new UsDeviceFinancials.FetchAssessment(null, "sec_not_found");
+            } catch (JSONException invalidIssuer) {
+                assessed = new UsDeviceFinancials.FetchAssessment(null, "invalid_sec_payload");
+            }
+            // Companyfacts absence must not prevent a separately identity-checked
+            // submissions lookup. Keep transport throttles and cancellation intact.
+            if (assessed.row() != null && disclosureSuspended) {
+                assessed.row().put("disclosure_unavailable", true);
+            } else if (!disclosureSuspended && !networkStopped()
+                    && (assessed.row() != null || marketActivityCandidate && originalDisclosuresRemaining > 0)) {
+                var row = assessed.row() == null ? UsDeviceFinancials.activityRow(target) : assessed.row();
+                try {
+                    var filings = new JSONObject(download.get(UsDisclosureEvidence.url(cik)));
+                    String sic = UsDisclosureEvidence.industryCode(filings, cik);
+                    if (!sic.isEmpty()) row.put("sec_sic", sic);
+                    row.put("disclosure_events", UsDisclosureEvidence.read(filings, cik, day));
+                    var originals = originalDisclosuresRemaining > 0 && (marketActivityCandidate
+                            || row.has("operating_recovery") && UsDeviceFinancials.nonPositiveFinancials(row))
+                            ? UsDisclosureEvidence.recentActivity(filings, cik, day) : java.util.List.<UsDisclosureEvidence.Original>of();
+                    if (originalDisclosuresRemaining > 0 && marketActivityCandidate && !networkStopped()) {
+                        var insider = UsDisclosureEvidence.recentInsiderPurchaseFiling(filings,cik,day);
+                        if (insider != null) {
+                            originalDisclosuresRemaining--;
+                            var verified = UsDisclosureEvidence.confirmedInsiderPurchase(insider,download.get(insider.url()));
+                            if (verified != null) UsDisclosureEvidence.recordActivity(row,verified);
+                        }
+                    }
+                    for (var original : originals) {
+                        if (originalDisclosuresRemaining == 0 || networkStopped()) break;
+                        originalDisclosuresRemaining--;
+                        var verified = UsDisclosureEvidence.confirmedActivity(original, download.get(original.url()));
+                        if (verified != null) UsDisclosureEvidence.recordActivity(row, verified);
+                    }
+                    if (assessed.row() == null && row.has("verified_activities"))
+                        return new UsDeviceFinancials.FetchAssessment(row, assessed.hold());
+                } catch (UsDailyWorker.HttpStatus unavailable) {
+                    if (unavailable.code == 403 || unavailable.code == 429) disclosureThrottle = unavailable;
+                    row.put("disclosure_unavailable", true);
+                } catch (IOException | JSONException unavailable) {
+                    row.put("disclosure_unavailable", true);
+                }
+            }
+            return assessed;
         } catch (UsDailyWorker.HttpStatus error) {
-            if (error.code == 404) return null;
+            if (error.code == 404) return new UsDeviceFinancials.FetchAssessment(null, "sec_not_found");
             throw error;
         } catch (JSONException invalidIssuer) {
             // Invalid issuer facts cannot become a candidate.
-            return null;
+            return new UsDeviceFinancials.FetchAssessment(null, "invalid_sec_payload");
         }
     }
 

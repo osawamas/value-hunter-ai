@@ -22,6 +22,7 @@ import java.util.function.Supplier;
 final class DiagnosticLog {
     private static final String PREFS = "diagnostic-log";
     private static final String EVENTS = "events";
+    private static final String JPX_EVENTS = "jpx_recent_events";
     private static final String STRUCTURED = "structured_events";
     private static final long RETENTION_MS = 7L * 24 * 60 * 60 * 1000;
     private static final Pattern SECRET = Pattern.compile("(?i)(api[_-]?key|token|authorization|password|secret)\\s*[:=]\\s*[^\\s,;]+");
@@ -42,7 +43,11 @@ final class DiagnosticLog {
         Log.i("ValueHunterDiag", row);
         try {
             var state = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            state.edit().putString(EVENTS, append(state.getString(EVENTS, ""), row)).apply();
+            var editor = state.edit().putString(EVENTS, append(state.getString(EVENTS, ""), row));
+            if (area == Area.JPX) {
+                editor.putString(JPX_EVENTS, append(state.getString(JPX_EVENTS, ""), row, 24));
+            }
+            editor.apply();
             String level = classify(event);
             String location = "";
             String trace = "";
@@ -94,10 +99,14 @@ final class DiagnosticLog {
     }
 
     static String classify(String event) {
-        if (event.contains("再試行") || event.contains("待ち") || event.contains("タイムアウト")) return "RETRY";
+        // Counts in a completed screen are not worker retries (including nonzero holds).
+        if (event.startsWith("東証の条件入り:") || event.startsWith("割安判定の除外理由を集計")) return "INFO";
+        // A finance phase is not evidence of a failed write.
+        if (event.equals("保存状態: 財務・株数などの照合待ち")) return "INFO";
         if (event.contains("失敗") || event.contains("例外") || event.contains("エラー")
                 || event.contains("保存できず") || event.contains("取得できず")
                 || event.contains("読み込めなかった")) return "ERROR";
+        if (event.contains("再試行") || event.contains("待ち") || event.contains("タイムアウト")) return "RETRY";
         return "INFO";
     }
 
@@ -174,9 +183,13 @@ final class DiagnosticLog {
     }
 
     static String append(String saved, String row) {
+        return append(saved, row, LIMIT);
+    }
+
+    private static String append(String saved, String row, int limit) {
         var entries = new ArrayList<>(saved.isEmpty() ? List.<String>of() : List.of(saved.split("\n")));
         entries.add(row);
-        return String.join("\n", entries.subList(Math.max(0, entries.size() - LIMIT), entries.size()));
+        return String.join("\n", entries.subList(Math.max(0, entries.size() - limit), entries.size()));
     }
 
     static synchronized String read(Context context) {
@@ -189,16 +202,133 @@ final class DiagnosticLog {
 
     static String report(Context context) {
         String events = read(context);
+        String jpx = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(JPX_EVENTS, "");
         return context.getString(R.string.app_name) + " 診断ログ（日本時間）\n"
                 + Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE
                 + "（API " + Build.VERSION.SDK_INT + "）\n"
-                + "アプリ: " + appVersion(context) + "\n"
+                + "アプリ: " + appVersion(context) + " · " + context.getPackageName() + " · " + context.getString(R.string.build_revision) + "\n"
                 + "現在の通信状態: " + route() + "\n\n"
-                + (events.isEmpty() ? "診断の記録はまだありません" : events);
+                + savedMarketSummary(context) + "\n\n"
+                + (events.isEmpty() ? "診断の記録はまだありません" : events)
+                + (jpx.isEmpty() ? "" : "\n\n東証更新の直近記録（最大24件）\n" + jpx);
+    }
+
+    // Read existing atomic snapshots only. Never initiate network or valuation work from sharing.
+    private static JSONObject savedAssessment(Context context, String name) {
+        try {
+            var file = new android.util.AtomicFile(new java.io.File(context.getNoBackupFilesDir(), name));
+            return new JSONObject(new String(UsDailyWorker.readQuote(file), java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException | JSONException | RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    static String assessmentSummary(JSONObject snapshot, java.time.LocalDate coverageDay) {
+        if (snapshot == null) return "正式判定の詳細集計を保存待ち";
+        String day;
+        try {
+            day = java.time.LocalDate.parse(snapshot.optString("trading_date")).toString();
+        } catch (java.time.DateTimeException invalid) {
+            return "正式判定の詳細集計の日付を確認できない";
+        }
+        int scope = snapshot.optInt("scope", -1);
+        int strict = snapshot.optInt("strict_financial_assessed", -1);
+        int flexible = snapshot.optInt("formal_flexible_assessed", -1);
+        int total = snapshot.optInt("total_assessed", -1);
+        int closes = snapshot.optInt("closes", -1);
+        if (scope <= 0 || strict < 0 || flexible < 0 || total < 0 || closes < 0
+                || (long) strict + flexible != total || total > closes || closes > scope
+                || snapshot.optInt("unassessed", -1) != scope - total) {
+            return day + " · 正式判定の詳細集計に不整合あり";
+        }
+        var result = new StringBuilder(day).append(" · 保存済み正式判定の詳細集計");
+        if (coverageDay == null || !day.equals(coverageDay.toString()))
+            result.append("（現在の市場メーターとは取引日が未一致・未確認）");
+        result.append("\n監視対象 ").append(scope).append(" · 終値 ").append(closes)
+                .append("\n厳格判定 ").append(strict).append(" · 柔軟判定 ").append(flexible)
+                .append(" · 正式判定合計 ").append(total).append(" / ").append(scope)
+                .append(String.format(Locale.ROOT, "（%.2f%%）", 100.0 * total / scope))
+                .append(" · 未判定 ").append(scope - total);
+        int inclusive = snapshot.optInt("evaluation_including_simple", -1);
+        if (inclusive >= total && inclusive <= scope) {
+            result.append("\n簡易監視等を含む別集計 ").append(inclusive)
+                    .append("（正式判定合計には加算しない）");
+        }
+        appendCount(result, snapshot, "financial_records", "財務記録数");
+        appendCount(result, snapshot, "primary_assessed", "一次判定数（正式判定とは別）");
+        appendCount(result, snapshot, "split_hold", "分割保留数");
+        appendCount(result, snapshot, "unassessed", "未判定数");
+        appendCount(result, snapshot, "estimated_candidates", "暫定候補数");
+        appendCount(result, snapshot, "us_price_shock_candidates", "急落探索候補数");
+        var strictTiers = snapshot.optJSONArray("strict_tiers");
+        var flexibleTiers = snapshot.optJSONArray("flexible_tiers");
+        if (strictTiers != null && flexibleTiers != null && strictTiers.length() == 3 && flexibleTiers.length() == 3) {
+            result.append("\n割安・かなり割安・超割安 ");
+            for (int index = 0; index < 3; index++) {
+                if (index > 0) result.append('/');
+                result.append(strictTiers.optInt(index) + flexibleTiers.optInt(index));
+            }
+        }
+        appendCount(result, snapshot, "unusable_financials", "利用不可財務数");
+        appendCount(result, snapshot, "partial_insufficient", "柔軟判定根拠不足数");
+        var reasons = snapshot.optJSONObject("unassessed_reasons");
+        if (reasons != null) {
+            var counts = new java.util.TreeMap<String, Integer>();
+            int other = 0;
+            var keys = reasons.keys();
+            var allowed = java.util.Set.of("missing_close", "corporate_action_unverified",
+                    "insufficient_verified_financials", "outside_finance_acquisition_budget",
+                    "split_hold", "non_positive_financials", "insufficient_valuation_evidence",
+                    "financial_or_identity_unavailable", "parent_equity_missing",
+                    "parent_equity_ambiguous", "parent_equity_stale", "shares_for_filing_missing",
+                    "shares_for_filing_ambiguous", "preferred_equity_present",
+                    "annual_profit_unconfirmed", "previous_annual_profit_unconfirmed",
+                    "current_ytd_profit_unconfirmed", "prior_ytd_profit_unconfirmed",
+                    "invalid_sec_payload", "unknown");
+            while (keys.hasNext()) {
+                String key = keys.next();
+                int count = reasons.optInt(key, -1);
+                if (count < 0 || count > scope) continue;
+                if (allowed.contains(key)) counts.put(key, count);
+                else other += count;
+            }
+            if (other > 0) counts.put("other", other);
+            result.append("\n未判定理由別集計 ").append(counts);
+        }
+        return result.toString();
+    }
+
+    private static void appendCount(StringBuilder out, JSONObject source, String key, String label) {
+        int count = source.optInt(key, -1);
+        if (count >= 0) out.append("\n").append(label).append(" ").append(count);
+    }
+
+    static String savedMarketSummary(Context context) {
+        try {
+            var state = ScanWorker.prefs(context);
+            var out = new StringBuilder("--- 保存済み市場集計（共有時点・通信なし） ---");
+            for (var market : MarketCoverage.values()) {
+                boolean us = market == MarketCoverage.US;
+                out.append("\n").append(us ? "米国株" : "日本株").append("\n")
+                        .append(market.summary(state)).append("\n")
+                        .append(assessmentSummary(savedAssessment(context,
+                                us ? "us-assessment.json" : "jpx-assessment.json"), market.day(state)));
+                if (us) {
+                    out.append("\n終値保存日: ").append(MarketFreshness.US_CLOSE.day(state))
+                            .append(" · 財務判定保存日: ").append(MarketFreshness.US_FINANCE.day(state))
+                            .append("\n終値更新待ち: ").append(MarketFreshness.US_CLOSE.waiting(state))
+                            .append(" · 財務更新待ち: ").append(MarketFreshness.US_FINANCE.waiting(state));
+                }
+                out.append("\n");
+            }
+            return out.toString();
+        } catch (RuntimeException unavailable) {
+            return "保存済み市場集計を読み込めなかった";
+        }
     }
 
     @SuppressWarnings("deprecation")
-    private static String appVersion(Context context) {
+    static String appVersion(Context context) {
         try {
             var info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
             long code = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;

@@ -50,6 +50,10 @@ final class JpxIssuerArchive {
         }
     }
 
+    static String archiveEndpoint() {
+        return DETAIL.toString();
+    }
+
     private JpxIssuerArchive() {}
 
     record Disclosure(LocalDate day, String title, URI annualLink, URI pdfLink, boolean results) {
@@ -145,6 +149,12 @@ final class JpxIssuerArchive {
         return page != null && page.clearSince(since);
     }
 
+    static boolean dilutiveEvent(String title) {
+        return title.contains("増資") || title.contains("新株式発行") || title.contains("新株の発行")
+                || title.contains("新株予約権の行使") || title.contains("自己株式の処分")
+                || title.contains("株式交換") || title.contains("株式交付") || title.contains("吸収合併");
+    }
+
     static boolean shareChange(String title) {
         return SHARE_CHANGE.matcher(title).find();
     }
@@ -196,7 +206,7 @@ final class JpxIssuerArchive {
                 }
             }
             URI pdfLink = null;
-            if (shareChange(title)) {
+            if (shareChange(title) || JpxDisclosureEvidence.relevant(title)) {
                 var pdfs = PDF_LINK.matcher(rows.group(4));
                 if (pdfs.find()) {
                     URI link = HOME.resolve(pdfs.group(1));
@@ -225,13 +235,18 @@ final class JpxIssuerArchive {
         List<String> audited = new ArrayList<>();
         var session = new Session();
         boolean offline = false;
+        int requests = 0;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 20_000;
         for (String code : JpxDailyCheck.WATCH_CODES) {
             if (!rights.coveredCodes().contains(code)
                     || rights.firstChange(code, JpxReferenceFinancials.periodEnd(code), through) != null) continue;
             String key = code + "/" + since;
             String reviewed = cache.getString(key, "");
             String current = through.toString() + ":";
-            if (!reviewed.startsWith(current) && !offline) {
+            if (!reviewed.startsWith(current) && !offline && requests < 3
+                    && android.os.SystemClock.elapsedRealtime() < deadline
+                    && !Thread.currentThread().isInterrupted()) {
+                requests++;
                 try {
                     var page = session.archive(code);
                     boolean clear = page != null && page.clearSince(since.minusYears(1));
@@ -240,6 +255,8 @@ final class JpxIssuerArchive {
                 } catch (IOException failure) {
                     // Keep prior verified coverage. An unavailable site cannot certify a new session.
                     offline = true;
+                    DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "東証開示の補完を保留 · "
+                            + failure.getClass().getSimpleName() + " · " + failure.getMessage());
                 } catch (IllegalArgumentException | java.time.DateTimeException malformed) {
                     // A changed page format cannot certify a session.
                 }

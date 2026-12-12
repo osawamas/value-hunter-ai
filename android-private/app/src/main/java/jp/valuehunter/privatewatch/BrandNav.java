@@ -11,7 +11,7 @@ import android.widget.TextView;
 import android.util.TypedValue;
 import android.widget.LinearLayout;
 
-/** Shared bottom navigation, matching the approved ivory/navy/copper layout. */
+/** Shared bottom navigation, matching the navy and gold interface. */
 final class BrandNav {
     private BrandNav(){}
     static View create(Activity activity, String selected) {
@@ -19,7 +19,7 @@ final class BrandNav {
         bar.setGravity(Gravity.CENTER);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(dp(activity,7),dp(activity,8),dp(activity,7),dp(activity,8));
-        bar.setBackgroundColor(0xfffffbf6);
+        bar.setBackgroundColor(0xff071320);
         String[] names={"ホーム","相場","通知","診断"};
         String[] marks={"⌂","▥","♧","◇"};
         for(int i=0;i<names.length;i++){
@@ -34,9 +34,9 @@ final class BrandNav {
             button.setTextSize(TypedValue.COMPLEX_UNIT_SP,12);
             button.setSingleLine(true);
             boolean active=names[i].equals(selected);
-            button.setTextColor(active?0xff9a4c22:0xff435365);
+            button.setTextColor(active?0xfff2cf75:0xffadbdd0);
             GradientDrawable bg=new GradientDrawable();
-            bg.setColor(active?0xfff3d9c5:0xfffffbf6);
+            bg.setColor(active?0xff25281f:0xff071320);
             bg.setCornerRadius(dp(activity,17));
             button.setBackground(bg);
             button.setClickable(true);

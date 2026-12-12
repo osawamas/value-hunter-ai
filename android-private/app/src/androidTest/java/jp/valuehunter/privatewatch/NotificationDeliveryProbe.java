@@ -3,7 +3,6 @@ package jp.valuehunter.privatewatch;
 import android.app.Instrumentation;
 import android.app.Notification;
 import android.app.NotificationManager;
-import android.content.Intent;
 import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -41,11 +40,45 @@ final class NotificationDeliveryProbe {
         var power = context.getSystemService(PowerManager.class);
         var history = NotificationHistory.file(context);
         var prefs = ScanWorker.prefs(context);
+        if ("delivery_core".equals(phase)) {
+            var file = DevelopmentDiagnostics.write(context);
+            try (var zip = new java.util.zip.ZipFile(file)) {
+                var manifest = zip.getEntry("manifest.json");
+                require(manifest != null && zip.getEntry("summary.txt") != null, "Missing offline diagnostic sections");
+                try (var input = zip.getInputStream(manifest); var bytes = new java.io.ByteArrayOutputStream()) {
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = input.read(buffer)) >= 0) bytes.write(buffer, 0, count);
+                    var parsed = new org.json.JSONObject(new String(bytes.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                    require("vh-development-diagnostics-v1".equals(parsed.getString("schema")), "Invalid diagnostic schema");
+                }
+            } finally {
+                file.delete();
+            }
+        }
+        if ("composite_tiers".equals(phase)) return UsReferenceDeliveryProbe.verifyCompositeTiers(context, manager);
+        if ("splash_renderer".equals(phase)) return exerciseSplashRendererFailure(instrumentation);
+        if ("estimated".equals(phase)) return estimatedDelivery(context, manager, history, prefs);
         if ("recovery".equals(phase)) return exerciseMarketRecovery(instrumentation);
         if ("archive_repair_prep".equals(phase)) return ArchivedRepairProbe.prepare(context);
         if ("archive_repair_resume".equals(phase)) return ArchivedRepairProbe.resume(context);
         if ("interrupted_prepare".equals(phase)) return prepareInterruptedDelivery(context, manager, history);
         if ("interrupted_resume".equals(phase)) return resumeInterruptedDelivery(context, manager, history);
+        if ("delivery_core_restore".equals(phase)) {
+            var saved = NotificationHistory.recent(history, System.currentTimeMillis());
+            require(saved.size() == 2 && saved.stream().anyMatch(row -> row.detail().equals(JP_DETAIL))
+                    && saved.stream().anyMatch(row -> row.detail().equals(US_DETAIL)),
+                    "Core delivery history should survive restart");
+            require(prefs.edit().putBoolean(NotificationScreenWake.ENABLED, true).commit(),
+                    "Cannot enable wake for replay check");
+            sleep(instrumentation, power);
+            require(ScanWorker.postNotification(context, JAPAN, JP_TITLE, JP_DETAIL),
+                    "Saved JPX receipt was not acknowledged");
+            SystemClock.sleep(350);
+            require(active(manager, JAPAN) == null && !power.isInteractive(),
+                    "Saved receipt allowed a duplicate or a second screen wake");
+            return "ALERT_CORE_RESTART_OK";
+        }
         if ("restore".equals(phase)) {
             require("60,75,90".equals(ScanWorker.prefs(context).getString(ValueAlertPreview.SETTINGS, "")),
                     "Saved alert thresholds did not survive reboot");
@@ -74,8 +107,15 @@ final class NotificationDeliveryProbe {
             ListingArchiveProbe.checkAfterReboot(context);
             return "ALERT_HISTORY_AFTER_REBOOT_OK\nUS_LISTING_ARCHIVE_AFTER_REBOOT_OK";
         }
-        if (!"post".equals(phase)) throw new IllegalArgumentException("Unknown alert probe phase");
-        exerciseCommunicationNotice(instrumentation, power);
+        boolean coreOnly = "delivery_core".equals(phase);
+        if (!coreOnly && !"post".equals(phase)) throw new IllegalArgumentException("Unknown alert probe phase");
+        if (coreOnly) {
+            require(MarketNetwork.setAllowed(context, true), "Cannot enable communication for core delivery");
+        } else {
+            progress(instrumentation, "communication_notice");
+            exerciseCommunicationNotice(instrumentation, power);
+        }
+        progress(instrumentation, "silent_post_and_wake");
         manager.cancelAll();
         if (history.exists() && !history.delete()) throw new IOException("Cannot clear alert probe state");
         require(prefs.edit().putBoolean(NotificationScreenWake.ENABLED, true).commit(), "Cannot enable wake");
@@ -117,6 +157,8 @@ final class NotificationDeliveryProbe {
                 "Diagnostic notification ignored disabled wake or changed real history");
         manager.cancel(ScanWorker.TEST_NOTIFICATION_ID);
 
+        if (coreOnly) return "ALERT_CORE_DELIVERY_OK";
+        progress(instrumentation, "settings_and_wifi");
         var disconnected = new CountDownLatch(1);
         var connection = MarketNetwork.open(openUntilStopped(disconnected));
         var input = MarketNetwork.input(connection);
@@ -141,6 +183,46 @@ final class NotificationDeliveryProbe {
         exerciseWifiOnly(instrumentation, power);
         ListingArchiveProbe.prepare(context);
         return "ALERT_SILENT_WAKE_AND_HISTORY_OK\nMARKET_WIFI_SWITCH_OK";
+    }
+
+    private static String estimatedDelivery(android.content.Context context, NotificationManager manager, File history,
+                                            android.content.SharedPreferences prefs) throws Exception {
+        require(MarketNetwork.setAllowed(context, true) && MarketNetwork.setWifiOnly(context, false),
+                "Cannot enable market network for estimated delivery");
+        require(prefs.edit().putBoolean(ScanWorker.NOTIFICATIONS_ENABLED, true).commit(), "Cannot enable notifications");
+        var day = java.time.LocalDate.of(2026, 12, 3);
+        var rows = new org.json.JSONArray();
+        for (String symbol : java.util.List.of("SAMPLEA", "SAMPLEB", "SAMPLEC", "SAMPLED")) {
+            var assessment = new org.json.JSONObject().put("metrics", new org.json.JSONObject()
+                    .put("book_value", new org.json.JSONObject().put("direction", "cheap").put("multiple", .29)));
+            rows.put(UsEstimatedValue.candidate(symbol, java.math.BigDecimal.ONE, java.math.BigDecimal.valueOf(150),
+                    day, assessment, null, MarketActivityAssessment.Activity.EMPTY, false));
+        }
+        var snapshot = new org.json.JSONObject().put("candidates", rows);
+        UsSecFinanceWorker.publishEstimated(context, prefs, snapshot, day, true, () -> false);
+        require(NotificationHistory.recent(history, System.currentTimeMillis()).isEmpty(), "Default setting posted an alert");
+        var file = new android.util.AtomicFile(new File(context.getNoBackupFilesDir(), UsEstimatedValue.SNAPSHOT));
+        var saved = new org.json.JSONObject(new String(file.readFully(), java.nio.charset.StandardCharsets.UTF_8));
+        require(saved.getJSONArray("candidates").length() == 4, "Estimated candidates were not persisted");
+        require(prefs.edit().putInt(UsEstimatedValue.LIMIT, 3).commit(), "Cannot set estimated limit");
+        UsSecFinanceWorker.publishEstimated(context, prefs, snapshot, day, true, () -> false);
+        require(NotificationHistory.recent(history, System.currentTimeMillis()).size() == 3, "Expected three saved estimated alerts");
+        require(prefs.edit().putInt(UsEstimatedValue.LIMIT, -1).commit(), "Cannot enable all eligible");
+        UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day, () -> true);
+        require(NotificationHistory.recent(history, System.currentTimeMillis()).size() == 3, "Paused worker posted an alert");
+        UsSecFinanceWorker.publishEstimated(context, prefs, snapshot, day, true, () -> false);
+        UsSecFinanceWorker.notifyEstimated(context, prefs, snapshot, day.plusDays(1), () -> false);
+        var entries = NotificationHistory.recent(history, System.currentTimeMillis());
+        require(entries.size() == 4 && entries.stream().allMatch(item -> item.title().startsWith("推定割安")
+                && item.detail().contains("単独指標による参考通知")),
+                "Estimated duplicates or mislabelled history");
+        return "US_ESTIMATED_DELIVERY_AND_LIMIT_OK";
+    }
+
+    private static void progress(Instrumentation instrumentation, String phase) {
+        var status = new android.os.Bundle();
+        status.putString("stream", "\nALERT_PROBE_PHASE " + phase + "\n");
+        instrumentation.sendStatus(1, status);
     }
 
     private static final int INTERRUPTED_ID = 54;
@@ -205,8 +287,7 @@ final class NotificationDeliveryProbe {
         shell(instrumentation, "input keyevent KEYCODE_WAKEUP");
         shell(instrumentation, "wm dismiss-keyguard");
         shell(instrumentation, "svc data enable");
-        var activity = instrumentation.startActivitySync(new Intent(context, MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var activity = startMainActivity(instrumentation);
         Runnable disconnect = () -> changeWifi(instrumentation, false);
         Runnable reconnect = () -> changeWifi(instrumentation, true);
         try {
@@ -240,7 +321,6 @@ final class NotificationDeliveryProbe {
             shell(instrumentation, "svc wifi enable");
             shell(instrumentation, "svc data enable");
             instrumentation.runOnMainSync(activity::finish);
-            instrumentation.waitForIdleSync();
         }
     }
 
@@ -248,6 +328,9 @@ final class NotificationDeliveryProbe {
         try {
             if (connected) {
                 shell(instrumentation, "svc wifi enable");
+                if (android.os.Build.VERSION.SDK_INT >= 30 && !await(MarketNetwork::allowed, 5_000)) {
+                    shell(instrumentation, "cmd wifi connect-network AndroidWifi open");
+                }
                 if (!await(MarketNetwork::allowed, 10_000)) {
                     // Some emulator images prefer their cellular transport after reconnecting.
                     // Force route selection for the fixture, then require the normal Wi-Fi gate to open.
@@ -273,8 +356,7 @@ final class NotificationDeliveryProbe {
         shell(instrumentation, "svc data enable");
         shell(instrumentation, "svc wifi disable");
         require(await(power::isInteractive), "Screen could not turn on for the Wi-Fi test");
-        var activity = instrumentation.startActivitySync(new Intent(context, MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var activity = startMainActivity(instrumentation);
         try {
             instrumentation.runOnMainSync(() -> {
                 var root = activity.getWindow().getDecorView();
@@ -283,7 +365,12 @@ final class NotificationDeliveryProbe {
                 require(wifi != null && network != null && !network.isChecked(), "Communication options missing");
                 wifi.performClick();
                 network.performClick();
-                require(wifi.isChecked() && network.isChecked() && MarketNetwork.requested()
+            });
+            awaitCommunicationSave(instrumentation, activity);
+            instrumentation.runOnMainSync(() -> {
+                var root = activity.getWindow().getDecorView();
+                require(control(root, "Wi-Fi接続時のみ更新", Switch.class).isChecked()
+                        && control(root, "相場データの通信", Switch.class).isChecked() && MarketNetwork.requested()
                         && MarketNetwork.wifiOnly(), "Wi-Fi wait changed the user's ON setting");
             });
             require(await(MarketNetwork::waitingForWifi, 25_000), "App did not wait while Wi-Fi was disabled");
@@ -306,20 +393,25 @@ final class NotificationDeliveryProbe {
             }
 
             changeWifi(instrumentation, true);
-            require(!androidx.work.WorkManager.getInstance(context)
-                            .getWorkInfosForUniqueWork(UsDailyWorker.ON_WIFI).get(5, TimeUnit.SECONDS).isEmpty(),
-                    "Restoring Wi-Fi did not queue the US update");
+            var work = androidx.work.WorkManager.getInstance(context);
+            long enqueueDeadline = SystemClock.elapsedRealtime() + 10_000;
+            var queued = work.getWorkInfosForUniqueWork(UsDailyWorker.ON_WIFI).get(5, TimeUnit.SECONDS);
+            while (queued.isEmpty() && SystemClock.elapsedRealtime() < enqueueDeadline) {
+                SystemClock.sleep(100);
+                queued = work.getWorkInfosForUniqueWork(UsDailyWorker.ON_WIFI).get(5, TimeUnit.SECONDS);
+            }
+            require(!queued.isEmpty(), "Restoring Wi-Fi did not queue the US update");
             instrumentation.runOnMainSync(() -> {
                 var network = control(activity.getWindow().getDecorView(), "相場データの通信", Switch.class);
                 require(network.isChecked(), "Wi-Fi loss changed the requested communication state");
                 network.performClick();
             });
             require(MarketNetwork.wifiOnly() && !MarketNetwork.requested(), "OFF did not keep the Wi-Fi preference");
+            awaitCommunicationSave(instrumentation, activity);
         } finally {
             shell(instrumentation, "svc wifi enable");
             shell(instrumentation, "svc data enable");
             instrumentation.runOnMainSync(activity::finish);
-            instrumentation.waitForIdleSync();
         }
     }
 
@@ -370,21 +462,88 @@ final class NotificationDeliveryProbe {
 
     private static void chooseCommunication(Instrumentation instrumentation, String choice) {
         var context = instrumentation.getTargetContext();
-        var activity = instrumentation.startActivitySync(new Intent(context, MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var activity = startMainActivity(instrumentation);
         try {
             require(await(() -> findDialogText(instrumentation, "通信量について") != null, 12_000),
                     "First-open communication notice was not visible for " + choice);
-            require(await(() -> findDialogText(instrumentation, "従量制のモバイル回線") != null
-                    && findDialogText(instrumentation, "データ無制限") != null),
-                    "The warning did not describe affected plans and recommended networks");
+            boolean warningVisible = await(() -> findDialogText(instrumentation, "従量制のモバイル回線") != null
+                    && findDialogText(instrumentation, "データ無制限") != null, 12_000);
+            if (!warningVisible) {
+                boolean metered = findDialogText(instrumentation, "従量制のモバイル回線") != null;
+                boolean unlimited = findDialogText(instrumentation, "データ無制限") != null;
+                boolean title = findDialogText(instrumentation, "通信量について") != null;
+                boolean buttonVisible = findDialogText(instrumentation, choice) != null;
+                require(false, "The warning did not describe affected plans and recommended networks"
+                        + " [api=" + android.os.Build.VERSION.SDK_INT
+                        + ", choice=" + choice + ", title=" + title + ", metered=" + metered
+                        + ", unlimited=" + unlimited + ", button=" + buttonVisible + "]");
+            }
             var button = findDialogText(instrumentation, choice);
             require(button != null && button.performAction(AccessibilityNodeInfo.ACTION_CLICK),
                     "Could not select " + choice);
             require(await(() -> !MarketNetwork.noticeRequired(context)), "Communication choice was not saved");
         } finally {
             instrumentation.runOnMainSync(activity::finish);
-            instrumentation.waitForIdleSync();
+        }
+    }
+
+    private static String exerciseSplashRendererFailure(Instrumentation instrumentation) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 29) return "VH_RENDERER_TERMINATION_UNAVAILABLE";
+        var context = instrumentation.getTargetContext();
+        var splashMonitor = instrumentation.addMonitor(SplashActivity.class.getName(), null, false);
+        var mainMonitor = instrumentation.addMonitor(MainActivity.class.getName(), null, false);
+        try {
+            shell(instrumentation, "am start -W -f 0x10008000 -n "
+                    + context.getPackageName() + "/jp.valuehunter.privatewatch.SplashActivity");
+            var splash = instrumentation.waitForMonitorWithTimeout(splashMonitor, 8_000);
+            require(splash != null, "Splash did not open");
+            var terminated = new java.util.concurrent.atomic.AtomicBoolean();
+            require(await(() -> {
+                instrumentation.runOnMainSync(() -> {
+                    ViewGroup content = splash.findViewById(android.R.id.content);
+                    if (content.getChildAt(0) instanceof android.webkit.WebView web
+                            && web.getWebViewRenderProcess() != null) {
+                        terminated.set(web.getWebViewRenderProcess().terminate());
+                    }
+                });
+                return terminated.get();
+            }, 4_000), "Could not terminate the cinematic WebView renderer");
+            var fallback = new java.util.concurrent.atomic.AtomicBoolean();
+            require(await(() -> {
+                instrumentation.runOnMainSync(() -> {
+                    ViewGroup content = splash.findViewById(android.R.id.content);
+                    fallback.set(content.getChildAt(0) instanceof android.widget.ImageView);
+                });
+                return fallback.get();
+            }, 4_000), "Renderer failure did not show the legacy image");
+            var main = instrumentation.waitForMonitorWithTimeout(mainMonitor, 8_000);
+            require(main != null, "Could not open home after falling back");
+            instrumentation.runOnMainSync(main::finish);
+            return "VH_RENDERER_FALLBACK_OK";
+        } finally {
+            instrumentation.removeMonitor(splashMonitor);
+            instrumentation.removeMonitor(mainMonitor);
+        }
+    }
+
+    private static android.app.Activity startMainActivity(Instrumentation instrumentation) {
+        var context = instrumentation.getTargetContext();
+        var monitor = instrumentation.addMonitor(MainActivity.class.getName(), null, false);
+        try {
+            var launch = new android.content.Intent(context, MainActivity.class)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            context.startActivity(launch);
+            var activity = instrumentation.waitForMonitorWithTimeout(monitor, 12_000);
+            require(activity != null, "Main activity did not start");
+            require(await(() -> {
+                var laidOut = new java.util.concurrent.atomic.AtomicBoolean();
+                instrumentation.runOnMainSync(() ->
+                        laidOut.set(activity.getWindow().getDecorView().getHeight() > 0));
+                return laidOut.get();
+            }, 12_000), "Main activity did not lay out");
+            return activity;
+        } finally {
+            instrumentation.removeMonitor(monitor);
         }
     }
 
@@ -410,33 +569,48 @@ final class NotificationDeliveryProbe {
         var state = ScanWorker.prefs(instrumentation.getTargetContext());
         require(state.edit().remove(ValueAlertPreview.SETTINGS).commit(), "Cannot reset the meter fixture");
         openValueMeter(instrumentation, activity);
-        require(await(() -> findDialogText(instrumentation, "割安 · 60点以上") != null
-                && findDialogText(instrumentation, "かなり割安 · 75点以上") != null
-                && findDialogText(instrumentation, "超割安 · 85点以上") != null), "Bad meter defaults");
-        var slider = findDialogText(instrumentation, "下限スライダー 超割安 · 85点以上");
-        var value = new android.os.Bundle();
-        value.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 90);
-        require(slider != null && slider.performAction(
-                AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId(), value),
-                "Cannot change the highest threshold");
-        require(await(() -> findDialogText(instrumentation, "超割安 · 90点以上") != null), "Meter did not update");
-        var save = findDialogText(instrumentation, "境界を保存");
-        require(save != null && save.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Cannot save the threshold");
-        require(await(() -> "60,75,90".equals(state.getString(ValueAlertPreview.SETTINGS, ""))),
-                "Meter did not persist thresholds");
+        var main = (MainActivity) activity;
+        instrumentation.runOnMainSync(() -> {
+            var dialog = main.valueMeterDialogView();
+            require(dialog != null && control(dialog, "割安 · 60点以上", TextView.class) != null
+                    && control(dialog, "かなり割安 · 75点以上", TextView.class) != null
+                    && control(dialog, "超割安 · 85点以上", TextView.class) != null, "Bad meter defaults");
+            var slider = meterSlider(dialog, "下限スライダー 超割安 · 85点以上");
+            var value = new android.os.Bundle();
+            value.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 90);
+            require(slider != null && slider.performAccessibilityAction(
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId(), value),
+                    "Cannot change the highest threshold");
+            require(control(dialog, "超割安 · 90点以上", TextView.class) != null, "Meter did not update");
+            require(control(dialog, "境界を保存", Button.class).performClick(), "Cannot save the threshold");
+        });
+        require("60,75,90".equals(state.getString(ValueAlertPreview.SETTINGS, "")), "Meter did not persist thresholds");
         openValueMeter(instrumentation, activity);
-        require(await(() -> findDialogText(instrumentation, "超割安 · 90点以上") != null), "Saved threshold did not reopen");
-        var reset = findDialogText(instrumentation, "初期値に戻す");
-        require(reset != null && reset.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Cannot reset the meter");
-        require(await(() -> findDialogText(instrumentation, "超割安 · 85点以上") != null), "Reset did not restore defaults");
-        var recreation = new android.os.Bundle();
-        instrumentation.runOnMainSync(() -> instrumentation.callActivityOnSaveInstanceState(activity, recreation));
-        require("60,75,85".equals(recreation.getString("valueMeterDraft")),
-                "Uncommitted thresholds were lost from the activity state");
-        var cancel = findDialogText(instrumentation, "キャンセル");
-        require(cancel != null && cancel.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Cannot close the meter");
+        instrumentation.runOnMainSync(() -> {
+            var dialog = main.valueMeterDialogView();
+            require(dialog != null && control(dialog, "超割安 · 90点以上", TextView.class) != null,
+                    "Saved threshold did not reopen");
+            require(control(dialog, "初期値に戻す", Button.class).performClick(), "Cannot reset the meter");
+            require(control(dialog, "超割安 · 85点以上", TextView.class) != null, "Reset did not restore defaults");
+            var recreation = new android.os.Bundle();
+            instrumentation.callActivityOnSaveInstanceState(activity, recreation);
+            require("60,75,85".equals(recreation.getString("valueMeterDraft")),
+                    "Uncommitted thresholds were lost from the activity state");
+            require(control(dialog, "キャンセル", Button.class).performClick(), "Cannot close the meter");
+        });
         require("60,75,90".equals(state.getString(ValueAlertPreview.SETTINGS, "")),
                 "Cancel persisted the reset without saving");
+    }
+
+    private static android.widget.SeekBar meterSlider(View view, String description) {
+        if (view instanceof android.widget.SeekBar slider && description.equals(slider.getContentDescription())) return slider;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                var match = meterSlider(group.getChildAt(i), description);
+                if (match != null) return match;
+            }
+        }
+        return null;
     }
 
     private static void openValueMeter(Instrumentation instrumentation, android.app.Activity activity) {
@@ -454,26 +628,19 @@ final class NotificationDeliveryProbe {
         shell(instrumentation, "input keyevent KEYCODE_WAKEUP");
         shell(instrumentation, "wm dismiss-keyguard");
         require(await(power::isInteractive), "Screen could not turn on to inspect settings");
-        var activity = instrumentation.startActivitySync(new Intent(context, MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var activity = startMainActivity(instrumentation);
         try {
             instrumentation.runOnMainSync(() -> {
                 var root = activity.getWindow().getDecorView();
-                // The real build23 banner is a bitmap, not fallback TextViews.
-                var header = brandImage(root);
-                require(header != null && header.getDrawable() != null,
-                        "Approved build23 banner was not decoded/displayed");
-                require(header.getHeight() > 0 && header.getWidth() > header.getHeight(),
-                        "Banner has zero height or an incorrect aspect ratio");
-                try (var headerStream = context.getAssets().open("brand_header.webp");
-                     var splashStream = context.getAssets().open("brand_splash.webp");
-                     var widgetStream = context.getAssets().open("brand_widget.webp")) {
-                    require(headerStream.read() >= 0 && splashStream.read() >= 0
-                            && widgetStream.read() >= 0,
-                            "One or more approved build23 art assets are empty");
-                } catch (IOException missing) {
-                    throw new AssertionError("Approved build23 assets missing from APK", missing);
-                }
+                var emblem = brandImage(root);
+                require(emblem != null && emblem.getDrawable() instanceof android.graphics.drawable.BitmapDrawable,
+                        "Official gold emblem was not decoded/displayed");
+                require(emblem.getWidth() > 0 && emblem.getHeight() > 0,
+                        "Official gold emblem has no display area");
+                var bitmap = ((android.graphics.drawable.BitmapDrawable) emblem.getDrawable()).getBitmap();
+                require(bitmap == BrandEmblem.bitmap(context) && bitmap.hasAlpha()
+                                && bitmap.getWidth() == 1303 && bitmap.getHeight() == 1207,
+                        "Header is not displaying the original transparent gold emblem");
                 var alerts = control(root, "無音通知", Switch.class);
                 var wake = control(root, "通知時に画面を点灯", Switch.class);
                 var network = control(root, "相場データの通信", Switch.class);
@@ -499,20 +666,36 @@ final class NotificationDeliveryProbe {
                         "Manual network actions are available with communication off");
                 require(control(root, "通知履歴（7日間）", Button.class).isEnabled(), "Offline history is unavailable");
                 require(!alerts.isChecked() && wake.isChecked(), "Communication toggle affected notification options");
-                network.performClick();
+            });
+            awaitCommunicationSave(instrumentation, activity);
+            instrumentation.runOnMainSync(() -> control(activity.getWindow().getDecorView(),
+                    "相場データの通信", Switch.class).performClick());
+            awaitCommunicationSave(instrumentation, activity);
+            instrumentation.runOnMainSync(() -> {
+                var root = activity.getWindow().getDecorView();
+                var network = control(root, "相場データの通信", Switch.class);
                 require(network.isChecked() && MarketNetwork.allowed()
                         && control(root, "終値と判定の詳細", Button.class).isEnabled(),
                         "Turning communication on did not restore manual updates");
                 network.performClick();
             });
+            awaitCommunicationSave(instrumentation, activity);
             exerciseValueMeter(instrumentation, activity);
             exerciseMeterEntries(context);
             exerciseDiagnosticCopy(instrumentation, activity);
             requireBlocked();
         } finally {
             instrumentation.runOnMainSync(activity::finish);
-            instrumentation.waitForIdleSync();
         }
+    }
+
+    private static void awaitCommunicationSave(Instrumentation instrumentation, android.app.Activity activity) {
+        var ready = new java.util.concurrent.atomic.AtomicBoolean();
+        require(await(() -> {
+            instrumentation.runOnMainSync(() -> ready.set(control(activity.getWindow().getDecorView(),
+                    "相場データの通信", Switch.class).isEnabled()));
+            return ready.get();
+        }), "Communication settings did not finish saving");
     }
 
     private static void exerciseMeterEntries(android.content.Context context) {
@@ -561,22 +744,44 @@ final class NotificationDeliveryProbe {
 
     private static void exerciseDiagnosticCopy(Instrumentation instrumentation, android.app.Activity activity) {
         var context = instrumentation.getTargetContext();
-        instrumentation.runOnMainSync(() -> {
-            var button = control(activity.getWindow().getDecorView(), "デバッグ診断・エラー一覧", Button.class);
-            require(button != null && button.performClick(), "Cannot open diagnostics offline");
+        var monitor = instrumentation.addMonitor(DebugDiagnosticsActivity.class.getName(), null, false);
+        final android.app.Activity diagnostics;
+        try {
+            instrumentation.runOnMainSync(() -> {
+                var button = control(activity.getWindow().getDecorView(), "デバッグ診断・エラー一覧", Button.class);
+                require(button != null && button.performClick(), "Cannot open diagnostics offline");
+            });
+            diagnostics = instrumentation.waitForMonitorWithTimeout(monitor, 12_000);
+            require(diagnostics != null, "Branded diagnostics activity did not start");
+        } finally {
+            instrumentation.removeMonitor(monitor);
+        }
+        var visible = new java.util.concurrent.atomic.AtomicBoolean();
+        var condition = new java.util.concurrent.atomic.AtomicReference<>("not laid out");
+        boolean ready = await(() -> {
+            instrumentation.runOnMainSync(() -> {
+                var decor = diagnostics.getWindow().getDecorView();
+                var copy = control(decor, "診断ログをすべてコピー", Button.class);
+                if (copy == null) {
+                    condition.set("control missing");
+                    return;
+                }
+                var bounds = new android.graphics.Rect();
+                boolean inWindow = copy.isShown() && copy.getGlobalVisibleRect(bounds)
+                        && bounds.height() >= copy.getHeight() / 2;
+                boolean focused = diagnostics.hasWindowFocus();
+                condition.set("focus=" + focused + " attached=" + copy.isAttachedToWindow()
+                        + " visibleHeight=" + bounds.height() + " buttonHeight=" + copy.getHeight()
+                        + " decorHeight=" + decor.getHeight());
+                visible.set(focused && inWindow && copy.getHeight() > 0);
+            });
+            return visible.get();
         });
-        require(await(() -> findDialogText(instrumentation, "診断ログをすべてコピー") != null), "Branded diagnostics screen is not visible");
-        var copy = findDialogText(instrumentation, "診断ログをすべてコピー");
-        // Scroll the dedicated diagnostics page so its action is visible on
-        // small Android 9, 14 and 15 emulator screens.
-        if (copy != null && !copy.isVisibleToUser())
-            copy.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
-        require(await(() -> {
-            var node = findDialogText(instrumentation, "診断ログをすべてコピー");
-            return node != null && node.isVisibleToUser();
-        }), "Diagnostic copy control could not be scrolled into view");
-        copy = findDialogText(instrumentation, "診断ログをすべてコピー");
-        require(copy != null && copy.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Cannot copy the diagnostic report");
+        require(ready, "Diagnostic copy control is not visible and focused: " + condition.get());
+        instrumentation.runOnMainSync(() -> {
+            var copy = control(diagnostics.getWindow().getDecorView(), "診断ログをすべてコピー", Button.class);
+            require(copy != null && copy.performClick(), "Cannot copy the diagnostic report");
+        });
         var clipboard = context.getSystemService(android.content.ClipboardManager.class);
         require(await(() -> {
             var clip = clipboard.getPrimaryClip();
@@ -592,7 +797,7 @@ final class NotificationDeliveryProbe {
     private static android.widget.ImageView brandImage(View view) {
         if (view instanceof android.widget.ImageView iv
                 && iv.getContentDescription() != null
-                && "他力本願寺 VALUE HUNTER AI".contentEquals(iv.getContentDescription()))
+                && "正式採用の黄金エンブレム".contentEquals(iv.getContentDescription()))
             return iv;
         if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
@@ -651,10 +856,13 @@ final class NotificationDeliveryProbe {
         require(await(() -> !power.isInteractive()), "Emulator could not enter screen-off state");
     }
 
-    private static void shell(Instrumentation instrumentation, String command) throws IOException {
+    private static String shell(Instrumentation instrumentation, String command) throws IOException {
         try (var input = new ParcelFileDescriptor.AutoCloseInputStream(
-                instrumentation.getUiAutomation().executeShellCommand(command))) {
-            while (input.read() >= 0) { /* Wait for the command to finish. */ }
+                instrumentation.getUiAutomation().executeShellCommand(command));
+             var output = new java.io.ByteArrayOutputStream()) {
+            byte[] buffer = new byte[1024];
+            for (int size; (size = input.read(buffer)) != -1;) output.write(buffer, 0, size);
+            return output.toString("UTF-8");
         }
     }
 

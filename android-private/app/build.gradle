@@ -4,6 +4,8 @@ plugins {
 
 def privateAssets = layout.buildDirectory.dir('generated/privateAssets')
 def historyPath = providers.gradleProperty('jpxHistoryFile').orNull
+def rightsPath = providers.gradleProperty('jpxHistoricalRightsFile').orNull
+def usHistoryPath = providers.gradleProperty('usHistoryFile').orNull
 def usMonitorPath = providers.gradleProperty('usMonitorFile').orNull
 def massiveKeyPath = providers.gradleProperty('massiveKeyFile').orNull
 def syncPrivateAssets = tasks.register('syncPrivateAssets', Sync) {
@@ -15,6 +17,24 @@ def syncPrivateAssets = tasks.register('syncPrivateAssets', Sync) {
         }
         from(historyFile) {
             rename { 'jpx-history.json' }
+        }
+    }
+    if (rightsPath != null) {
+        def rightsFile = rootProject.file(rightsPath)
+        if (!rightsFile.isFile()) {
+            throw new GradleException('jpxHistoricalRightsFile must point to a verified rights JSON file')
+        }
+        from(rightsFile) {
+            rename { 'jpx-historical-rights.json' }
+        }
+    }
+    if (usHistoryPath != null) {
+        def historyFile = rootProject.file(usHistoryPath)
+        if (!historyFile.isFile()) {
+            throw new GradleException('usHistoryFile must point to a local history JSON file')
+        }
+        from(historyFile) {
+            rename { 'us-valuation-history.json' }
         }
     }
     if (massiveKeyPath != null) {
@@ -40,50 +60,9 @@ def syncPrivateAssets = tasks.register('syncPrivateAssets', Sync) {
 
 // Reuse the actual bundled bronze emblem for the launcher icon instead
 // of substituting a newly drawn lookalike. The image never leaves the APK.
-def generatedBrandRes = layout.buildDirectory.dir('generated/brandRes')
-def generateBrandIcon = tasks.register('generateBrandIcon') {
-    def source = file('src/main/java/jp/valuehunter/privatewatch/BrandEmblem.java')
-    inputs.file(source)
-    // Prefer the approved full-resolution icon recovered from build 23, when available.
-    // The embedded 80px emblem is only a standalone CI fallback.
-    def restored = file('src/main/assets/launcher_original.png')
-    if (restored.isFile()) inputs.file(restored)
-    outputs.dir(generatedBrandRes)
-    doLast {
-        def matcher = (source.getText('UTF-8') =~ /private static final String IMAGE = "([^"]+)"/)
-        if (!matcher.find()) throw new GradleException('Canonical bronze emblem not found')
-        def raw = java.util.Base64.getDecoder().decode(matcher.group(1))
-        def original = restored.isFile() ? javax.imageio.ImageIO.read(restored) : javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(raw))
-        if (original == null) throw new GradleException('Cannot decode canonical emblem')
-        def dir = generatedBrandRes.get().file('drawable').asFile
-        dir.mkdirs()
-        // Eliminate the embedded light-colored square corners, never let the
-        // Android launcher generate a white background for the historic PNG.
-        for (def adaptive : [false, true]) {
-            def image = new java.awt.image.BufferedImage(432, 432,
-                    java.awt.image.BufferedImage.TYPE_INT_ARGB)
-            def g = image.createGraphics()
-            g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
-                    java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
-            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,
-                    java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-            // Both formats have transparent corners. Never paint a square tile
-            // behind the approved circular logo (Huawei launcher showed it as white).
-            int size = adaptive ? 320 : 402
-            int inset = (432 - size) / 2
-            g.setClip(new java.awt.geom.Ellipse2D.Double(inset, inset, size, size))
-            g.drawImage(original, inset, inset, size, size, null)
-            g.dispose()
-            def target = new File(dir, adaptive ? 'launcher_foreground.png' : 'launcher_exact.png')
-            javax.imageio.ImageIO.write(image, 'PNG', target)
-        }
-    }
-}
-
 def verifyBrandIcons = tasks.register('verifyBrandIcons') {
-    dependsOn(generateBrandIcon)
     doLast {
-        def dir = generatedBrandRes.get().file('drawable').asFile
+        def dir = file('src/main/res/drawable-nodpi')
         for (def name : ['launcher_exact.png', 'launcher_foreground.png']) {
             def bitmap = javax.imageio.ImageIO.read(new File(dir, name))
             if (bitmap == null || bitmap.width != 432 || bitmap.height != 432) {
@@ -101,9 +80,10 @@ def verifyBrandIcons = tasks.register('verifyBrandIcons') {
     }
 }
 
+def isolatedDeviceTest = providers.gradleProperty('isolatedDeviceTest').map { it == 'true' }.getOrElse(false)
+
 android {
     sourceSets.main.assets.srcDir(privateAssets)
-    sourceSets.main.res.srcDir(generatedBrandRes)
     namespace 'jp.valuehunter.privatewatch'
     compileSdk 35
     defaultConfig {
@@ -111,14 +91,20 @@ android {
         minSdk 26
         targetSdk 34
         testInstrumentationRunner 'jp.valuehunter.privatewatch.JpxPdfGeometryProbe'
-        versionCode 30
+        versionCode 36
         versionName '0.6.24-test'
+        def revision = providers.environmentVariable('GITHUB_SHA').orElse('local').get()
+        resValue 'string', 'build_revision', revision ==~ /[0-9a-f]{40}/ ? revision : 'local'
     }
     buildTypes {
         debug {
             // Temporary second diagnostic package: preserve both existing installations when CI debug signing changes.
             applicationIdSuffix '.diagnostic19'
             versionNameSuffix '-separate19'
+            if (isolatedDeviceTest) {
+                applicationIdSuffix '.wp100trial4'
+                versionNameSuffix '-wp100trial4'
+            }
         }
     }
     compileOptions {

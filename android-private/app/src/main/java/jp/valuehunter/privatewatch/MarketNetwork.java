@@ -136,11 +136,13 @@ final class MarketNetwork {
         return waitingForWifi() ? ListenableWorker.Result.retry() : ListenableWorker.Result.success();
     }
 
+    static synchronized void stopImmediately() {
+        requested = false;
+        refreshRoute(false);
+    }
+
     static synchronized boolean setAllowed(Context context, boolean allowed) {
-        if (!allowed) {
-            requested = false;
-            refreshRoute(false);
-        }
+        if (!allowed) stopImmediately();
         boolean saved = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
                 .putBoolean(ALLOWED, allowed).putInt(NOTICE, NOTICE_VERSION).commit();
         if (allowed && saved) {

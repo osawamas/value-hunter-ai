@@ -36,7 +36,14 @@ final class ValueAlertMeter {
         }
     }
 
-    record Score(int points, int ceiling, int confirmed) {
+    record Score(int points, int ceiling, int confirmed, String evidence) {
+        Score(int points, int ceiling, int confirmed) { this(points, ceiling, confirmed, ""); }
+        Score withEvidence(String detail) { return new Score(points, ceiling, confirmed, detail); }
+        Score adjusted(int newPoints, int newCeiling) { return new Score(newPoints, newCeiling, confirmed, evidence); }
+        org.json.JSONArray encode(int shares, String name) {
+            var values = new org.json.JSONArray().put(points).put(ceiling).put(confirmed).put(shares);
+            return evidence.isEmpty() && name.isEmpty() ? values : values.put(evidence).put(name);
+        }
         int level(Thresholds thresholds) { return Math.min(ceiling, thresholds.level(points)); }
     }
 
@@ -46,6 +53,7 @@ final class ValueAlertMeter {
                 || price.signum() <= 0 || profit.signum() <= 0 || equity.signum() <= 0) return new Score(0, 0, 0);
         double per = price.divide(profit, MathContext.DECIMAL64).doubleValue();
         double pbr = price.divide(equity, MathContext.DECIMAL64).doubleValue();
+        String evidence = String.format(java.util.Locale.ROOT, "実績PER %.2f倍 · PBR %.2f倍", per, pbr);
         int perPoints = multiple(per, 7, 10, 15, 25);
         int pbrPoints = multiple(pbr, .6, .8, 1, 1.8);
         boolean growthKnown = annualEps.size() >= 2 && annualEps.get(1).signum() > 0;
@@ -60,10 +68,10 @@ final class ValueAlertMeter {
         int confirmed = 3 + (cash == null ? 0 : 1) + (peers == null ? 0 : 1) + (balance == null ? 0 : 1);
         boolean warning = falling || loss || (cash != null && cash == 0) || (balance != null && balance == 0);
         if (warning || !atMost(price, profit, "15") || !atMost(price, equity, "1")) {
-            return new Score(score, 0, confirmed);
+            return new Score(score, 0, confirmed, evidence);
         }
         if (threeProfitable && positive(cash) && positive(peers) && positive(balance)
-                && atMost(price, profit, "9") && atMost(price, equity, "0.8")) return new Score(score, 3, confirmed);
+                && atMost(price, profit, "9") && atMost(price, equity, "0.8")) return new Score(score, 3, confirmed, evidence);
         // SEC companyfacts supplies comparable EPS and operating cash flow, but not a
         // reliable peer score or balance-strength score for the broad US universe.
         // Never treat missing evidence as confirmed: require substantially cheaper
@@ -72,11 +80,11 @@ final class ValueAlertMeter {
         // Explicit adverse peer/balance evidence must not be bypassed by this fallback.
         if (threeProfitable && positive(cash) && peers == null && balance == null
                 && atMost(price, profit, "7") && atMost(price, equity, "0.6")) {
-            return new Score(score, 3, confirmed);
+            return new Score(score, 3, confirmed, evidence);
         }
         if (growthKnown && (positive(cash) || positive(peers))
-                && atMost(price, profit, "12") && atMost(price, equity, "0.9")) return new Score(score, 2, confirmed);
-        return new Score(score, 1, confirmed);
+                && atMost(price, profit, "12") && atMost(price, equity, "0.9")) return new Score(score, 2, confirmed, evidence);
+        return new Score(score, 1, confirmed, evidence);
     }
 
     /**
@@ -100,7 +108,7 @@ final class ValueAlertMeter {
         if (annualEps.get(0).compareTo(annualEps.get(1).multiply(new BigDecimal("0.8"))) <= 0)
             return measured;
         if (atMost(price, profit, "7") && atMost(price, equity, "0.6"))
-            return new Score(measured.points(), 3, measured.confirmed());
+            return measured.adjusted(measured.points(), 3);
         return measured;
     }
 
@@ -112,7 +120,7 @@ final class ValueAlertMeter {
         if (measured.ceiling() == 3 || peers != null || !positive(balance)) return measured;
         var conservative = assess(price, profit, equity, annualEps, cash, null, null);
         if (conservative.ceiling() == 3)
-            return new Score(measured.points(), 3, measured.confirmed());
+            return measured.adjusted(measured.points(), 3);
         return measured;
     }
 

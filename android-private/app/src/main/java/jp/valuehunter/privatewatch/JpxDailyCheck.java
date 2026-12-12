@@ -241,14 +241,410 @@ final class JpxDailyCheck {
 
         JSONObject meterRows(Screening screen, JpxAutomaticFinance.Batch finance, JpxShareRights rights)
                 throws JSONException {
-            return meterRows(latest, screen.assessedCodes(), finance, rights);
+            return meterRows(screen, finance, rights, JpxHistoryReference.empty());
+        }
+
+        JSONObject meterRows(Screening screen, JpxAutomaticFinance.Batch finance, JpxShareRights rights,
+                             JpxHistoryReference history) throws JSONException {
+            var rows = meterRowsBeforeMarketActivity(screen, finance, rights, history);
+            if (history.operatingPeersEnabled()) applyMarketActivity(latest, screen, finance, rights, rows, history, true);
+            return rows;
+        }
+
+        JSONObject meterRowsBeforeMarketActivity(Screening screen, JpxAutomaticFinance.Batch finance,
+                                                JpxShareRights rights, JpxHistoryReference history) throws JSONException {
+            return withPartialRows(latest, screen.assessedCodes(), finance, rights,
+                    meterRows(latest, screen.assessedCodes(), finance, rights), history);
         }
 
         JSONObject previousMeterRows(Screening screen, JpxAutomaticFinance.Batch finance, JpxShareRights rights)
                 throws JSONException {
+            return previousMeterRows(screen, finance, rights, JpxHistoryReference.empty());
+        }
+
+        JSONObject previousMeterRows(Screening screen, JpxAutomaticFinance.Batch finance, JpxShareRights rights,
+                                     JpxHistoryReference history) throws JSONException {
             var comparable = new HashSet<>(screen.assessedCodes());
             for (var held : screen.holds()) comparable.remove(held.code());
-            return meterRows(previous, comparable, finance, rights);
+            return withPartialRows(previous,comparable,finance,rights,
+                    meterRows(previous, comparable, finance, rights), history);
+        }
+
+        JSONObject marketActivityAudit(Screening screen, JpxAutomaticFinance.Batch finance, JpxShareRights rights,
+                                       JSONObject baseline, JpxHistoryReference history) throws JSONException {
+            return applyMarketActivity(latest, screen, finance, rights, baseline, history, false);
+        }
+
+        private static JSONObject applyMarketActivity(Report report, Screening screen, JpxAutomaticFinance.Batch finance,
+                JpxShareRights rights, JSONObject rows, JpxHistoryReference history, boolean apply) throws JSONException {
+            var day = report.date();
+            var paths = history.marketPaths(day, report.quotes().keySet());
+            var sectors = new java.util.HashMap<String, String>();
+            for (String code : paths.keySet()) sectors.put(code, history.sector(code, day));
+            var exploration = new HashSet<String>();
+            int relativeExploration = 0, added = 0, nonMatch = 0, verifiedActivities = 0;
+            var details = new JSONObject();
+            var fusion = new ParallelValuation.Audit(!apply);
+            int fused = 0;
+            int totalsEligible = 0, totalsAdditional = 0, totalsTierUpgrade = 0;
+            var totalsDetails = new JSONObject();
+            var headlineKinds = new java.util.TreeMap<String, Integer>();
+            for (String code : report.quotes().keySet()) {
+                var path = paths.get(code);
+                if (rows.has(code) || screen.assessedCodes().contains(code)) continue;
+                var close = report.close(code);
+                if (close == null) continue;
+                var entry = finance.entries().get(code);
+                var events = entry == null ? java.util.List.<JpxDisclosureEvidence.Event>of() : entry.events();
+                var activity = JpxDisclosureEvidence.activity(events, day);
+                var annual = entry == null ? null : entry.annualFor(day);
+                boolean adverse = JpxDisclosureEvidence.adverse(events, day)
+                        || annual != null && annual.bps() != null && annual.bps().signum() <= 0;
+                var kinds = new HashSet<String>();
+                for (var event : events) {
+                    if (event.day().isBefore(day) && !event.day().isBefore(day.minusDays(30))) kinds.add(event.kind());
+                }
+                for (String kind : kinds) headlineKinds.merge(kind, 1, Integer::sum);
+                if (events.stream().anyMatch(event -> event.originalVerified() && event.day().isBefore(day)
+                        && !event.day().isBefore(day.minusDays(60)))) verifiedActivities++;
+                var peers = MarketActivityAssessment.comparables(paths, sectors, code, sectors.get(code));
+                boolean basis = path != null && history.marketBasisVerified(code, day, close, rights, finance.updates());
+                var result = MarketActivityAssessment.assess(path, peers,
+                        basis ? activity : MarketActivityAssessment.Activity.EMPTY, adverse);
+                if (result.status() != MarketActivityAssessment.Status.NON_MATCH) {
+                    var inputs = new java.util.ArrayList<ParallelValuation.Evidence>();
+                    if (basis) ParallelValuation.market(inputs, path, peers);
+                    ParallelValuation.activity(inputs, activity);
+                    if (annual != null && annual.bps() != null
+                            && entry.evidenceFailure(code, day, finance.updates()).isEmpty()
+                            && rights.confirmsAdjustments(annual.adjustments())
+                            && rights.firstUnadjustedChange(code, annual.end(), day, annual.adjustments()) == null) {
+                        ParallelValuation.book(inputs, close, bookPerTradingShare(annual, day), 89);
+                    }
+                    if (!apply && basis && annual != null && entry != null
+                            && JpxAutomaticFinance.SHARE_BASIS_HOLD.equals(entry.hold())
+                            && annual.end().isBefore(day)
+                            && !annual.end().isBefore(day.minusMonths(13))
+                            && operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())
+                            && freshIssuerTotals(code, entry.checkedThrough(), day, finance.updates())) {
+                        var health = issuerTotalsEvidence(annual.operating());
+                        if (health != null) {
+                            totalsEligible++;
+                            var baseline = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.HYBRID);
+                            var trialInputs = new java.util.ArrayList<>(inputs);
+                            trialInputs.add(health);
+                            var trial = ParallelValuation.evaluate(trialInputs, adverse, ParallelValuation.Model.HYBRID);
+                            int before = baseline.score() == null ? -1 : baseline.score().level(ValueAlertMeter.DEFAULT);
+                            int after = trial.score() == null ? -1 : trial.score().level(ValueAlertMeter.DEFAULT);
+                            // Count only genuinely new positive candidates, excluding existing relative matches.
+                            boolean additional = after > 0 && before < 0
+                                    && result.status() != MarketActivityAssessment.Status.RELATIVE_VALUE;
+                            boolean upgrade = before > 0 && after > before;
+                            if (additional) totalsAdditional++;
+                            if (upgrade) totalsTierUpgrade++;
+                            totalsDetails.put(code, new JSONObject().put("baseline_tier", before)
+                                    .put("trial_tier", after).put("additional_positive", additional)
+                                    .put("tier_upgrade", upgrade).put("confidence", trial.confidence())
+                                    .put("quantity", budgetQuantity(close))
+                                    .put("company", companyName(code, day, annual, finance)));
+                        }
+                    }
+                    if (!apply) fusion.record(code, inputs, adverse);
+                    var combined = ParallelValuation.evaluate(inputs, adverse, ParallelValuation.Model.HYBRID);
+                    var relativeScore = new ValueAlertMeter.Score(result.points(), 1, 2);
+                    if (combined.score() != null && (result.status() != MarketActivityAssessment.Status.RELATIVE_VALUE
+                            || ParallelValuation.improvesPositiveTier(relativeScore, combined.score()))) {
+                        fused++;
+                        if (apply) rows.put(code, ValueAlertPreview.encode(combined.score(), budgetQuantity(close)));
+                        if (!apply) details.put(code, new JSONObject().put("status", "PARALLEL_ASSESSED")
+                                .put("confidence", combined.confidence()).put("sources", combined.sources())
+                                .put("tier", combined.score().level(ValueAlertMeter.DEFAULT)));
+                        continue;
+                    }
+                }
+                if (!apply) details.put(code, new JSONObject().put("status", result.status().name())
+                        .put("reason", MarketActivityAssessment.barrier(result, activity, peers.size(), adverse, basis))
+                        .put("activity_strength", activity.strength()).put("activity_families", activity.families())
+                        .put("peer_count", peers.size()).put("confidence", result.confidence()));
+                if (result.status() == MarketActivityAssessment.Status.EXPLORATION) {
+                    exploration.add(code);
+                    if (result.points() >= 70) relativeExploration++;
+                } else if (result.status() == MarketActivityAssessment.Status.RELATIVE_VALUE
+                        || result.status() == MarketActivityAssessment.Status.NON_MATCH) {
+                    added++;
+                    boolean value = result.status() == MarketActivityAssessment.Status.RELATIVE_VALUE;
+                    if (!value) nonMatch++;
+                    if (apply) rows.put(code, ValueAlertPreview.encode(
+                            new ValueAlertMeter.Score(result.points(), value ? 1 : 0, 2), budgetQuantity(close)));
+                }
+            }
+            if (apply) return null;
+            return new JSONObject().put("paths", paths.size()).put("exploration_candidates", exploration.size())
+                    .put("relative_exploration_candidates", relativeExploration)
+                    .put("sample", new org.json.JSONArray(MarketActivityAssessment.explore(exploration, day.toEpochDay())))
+                    .put("parallel_added", fused).put("parallel_models", fusion.report(day.toEpochDay()))
+                    .put("issuer_totals_shadow", new JSONObject().put("eligible", totalsEligible)
+                            .put("additional_positive", totalsAdditional).put("tier_upgrade", totalsTierUpgrade)
+                            .put("by_symbol", totalsDetails))
+                    .put("by_symbol", details).put("headline_categories", new JSONObject(headlineKinds)).put("verified_activity", verifiedActivities).put("added", added).put("non_match", nonMatch);
+        }
+
+        private JSONObject withPartialRows(Report report, Set<String> strict, JpxAutomaticFinance.Batch finance,
+                                           JpxShareRights rights, JSONObject rows, JpxHistoryReference history) throws JSONException {
+            if (report==null) return rows;
+            var day=report.date();
+            for (var item:finance.entries().entrySet()) {
+                var code=item.getKey();
+                if(strict.contains(code) || rows.has(code)) continue;
+                var entry=item.getValue();
+                var annual=entry.annualFor(day);
+                var close=report.close(code);
+                if (annual != null && close != null && JpxAutomaticFinance.SHARE_BASIS_HOLD.equals(entry.hold())) {
+                    var score = unresolvedShareBasisScore(code, entry, annual, day, close, finance, rights, history);
+                    if (score != null) rows.put(code, ValueAlertPreview.encode(
+                            JpxDisclosureEvidence.adjust(score, entry.events(), day), budgetQuantity(close), companyName(code, day, annual, finance)));
+                    continue;
+                }
+                if(entry.annual()==null || annual==null || close==null
+                    || !entry.evidenceFailure(code,day,finance.updates()).isEmpty()
+                    || !rights.confirmsAdjustments(annual.adjustments())
+                    || rights.firstUnadjustedChange(code,annual.end(),day,annual.adjustments())!=null) continue;
+                var score = partialEarningsScore(code, entry, annual, day, rights, close);
+                if (score == null && (annual.bps() == null || annual.bps().signum() <= 0
+                        || annual.eps().signum() <= 0)
+                        && operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())) {
+                    score = JpxOperatingValuation.assess(annual, day, close);
+                }
+                if (score == null && annual.operating() == null && annual.eps().signum() <= 0
+                        && operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())) {
+                    score = recoverableBookScore(code, entry, annual, day, rights, close);
+                }
+                if (score == null && annual.bps() == null && annual.operating() == null) {
+                    var eps = annual.onShareBasis(day, annual.eps(), false)
+                            .divide(annual.onShareBasis(day, BigDecimal.ONE, true), java.math.MathContext.DECIMAL64);
+                    score = history.corroborateEarnings(code, day, close, eps, rights);
+                    var peer = peerEarningsScore(code, annual, report, finance, rights, history, close, eps);
+                    if (peer != null && score == null) score = peer;
+                    else if (peer != null) score = new ValueAlertMeter.Score(78, 2, 3);
+                }
+                if (history.operatingPeersEnabled() && (score == null || score.ceiling() == 0)
+                        && operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())) {
+                    var operatingPeer = peerOperatingScore(code, annual, report, finance, rights, history, close);
+                    if (score == null || (operatingPeer != null && operatingPeer.ceiling() > 0)) score = operatingPeer;
+                }
+                if (score != null) {
+                    score = JpxDisclosureEvidence.adjust(score, entry.events(), day);
+                    rows.put(code, ValueAlertPreview.encode(score, budgetQuantity(close), companyName(code, day, annual, finance)));
+                }
+            }
+            return rows;
+        }
+
+        private static ValueAlertMeter.Score unresolvedShareBasisScore(String code, JpxAutomaticFinance.Entry entry,
+                JpxAnnualSummary.Annual annual, LocalDate day, BigDecimal close, JpxAutomaticFinance.Batch finance,
+                JpxShareRights rights, JpxHistoryReference history) {
+            if (annual.end().isBefore(day.minusMonths(13)) || annual.bps() != null && annual.bps().signum() <= 0
+                    || !history.supportsIndependentRecovery(code, day, close, rights, finance.updates())
+                    || !operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())) return null;
+            for (var next = entry.checkedThrough().plusDays(1); !next.isAfter(day); next = next.plusDays(1)) {
+                var update = finance.updates().get(next);
+                if (update == null || update.rights().contains(code) || update.annual().contains(code)) return null;
+            }
+            var facts = annual.operating();
+            if (facts == null || facts.cashFlow() == null || facts.priorCashFlow() == null
+                    || facts.priorCashFlow().signum() <= 0 || facts.cashFlow().compareTo(facts.priorCashFlow()) < 0
+                    || facts.priorProfit() == null || facts.operatingProfit() == null || facts.priorProfit().signum() <= 0
+                    || facts.operatingProfit().compareTo(facts.priorProfit()) < 0
+                    || facts.cashFlow().compareTo(facts.revenue().multiply(new BigDecimal("0.15"))) < 0
+                    || facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.60"))) < 0) return null;
+            // Margins and operating trends use issuer totals. The history independently
+            // verifies its own share basis, and no financial multiple uses a share count.
+            return new ValueAlertMeter.Score(65, 1, 4);
+        }
+
+        // Diagnostic-only corroboration: issuer totals are not a price anchor.
+        static ParallelValuation.Evidence issuerTotalsEvidence(JpxAnnualSummary.OperatingFacts facts) {
+            if (facts == null || facts.revenue() == null || facts.assets() == null
+                    || facts.netAssets() == null || facts.cashFlow() == null
+                    || facts.operatingProfit() == null || facts.priorProfit() == null
+                    || facts.priorCashFlow() == null || facts.revenue().signum() <= 0
+                    || facts.assets().signum() <= 0 || facts.priorProfit().signum() <= 0
+                    || facts.priorCashFlow().signum() <= 0
+                    || facts.operatingProfit().compareTo(facts.priorProfit()) < 0
+                    || facts.cashFlow().compareTo(facts.priorCashFlow()) < 0
+                    || facts.netAssets().compareTo(facts.assets()) > 0
+                    || facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.40"))) < 0
+                    || facts.cashFlow().compareTo(facts.revenue().multiply(new BigDecimal("0.10"))) < 0)
+                return null;
+            return new ParallelValuation.Evidence(ParallelValuation.Origin.FINANCIAL_STATEMENTS, 70, 75, false);
+        }
+
+        private static boolean freshIssuerTotals(String code, LocalDate through, LocalDate day,
+                Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
+            if (through.isAfter(day)) return false;
+            for (var next = through.plusDays(1); !next.isAfter(day); next = next.plusDays(1)) {
+                var update = updates.get(next);
+                if (update == null || update.rights().contains(code) || update.annual().contains(code))
+                    return false;
+            }
+            return true;
+        }
+
+        private record OperatingMultiples(BigDecimal priceToSales, BigDecimal cashYield) {}
+
+        private static OperatingMultiples operatingMultiples(JpxAnnualSummary.Annual annual, LocalDate day,
+                                                             BigDecimal close) {
+            var facts = annual.operating();
+            if (facts == null || facts.cashFlow() == null || close.signum() <= 0
+                    || facts.revenue().signum() <= 0 || facts.issuedShares().signum() <= 0) return null;
+            var cap = annual.onShareBasis(day, close, true).multiply(facts.issuedShares());
+            var sales = annual.onShareBasis(day, facts.revenue(), false);
+            var cash = annual.onShareBasis(day, facts.cashFlow(), false);
+            var precision = java.math.MathContext.DECIMAL64;
+            return new OperatingMultiples(cap.divide(sales, precision), cash.divide(cap, precision));
+        }
+
+        private static ValueAlertMeter.Score peerOperatingScore(String code, JpxAnnualSummary.Annual annual,
+                Report report, JpxAutomaticFinance.Batch finance, JpxShareRights rights,
+                JpxHistoryReference history, BigDecimal close) {
+            var day = report.date();
+            var sector = history.sector(code, day);
+            var current = operatingMultiples(annual, day, close);
+            if (sector == null || annual.reportingBasis().isEmpty() || current == null) return null;
+            var sales = new java.util.ArrayList<BigDecimal>();
+            var cash = new java.util.ArrayList<BigDecimal>();
+            for (var item : finance.entries().entrySet()) {
+                var peer = item.getKey();
+                if (code.equals(peer) || !sector.equals(history.sector(peer, day))) continue;
+                var entry = item.getValue();
+                var facts = entry.annualFor(day);
+                var price = report.close(peer);
+                if (facts == null || price == null || !annual.reportingBasis().equals(facts.reportingBasis())
+                        || Math.abs(java.time.temporal.ChronoUnit.DAYS.between(annual.end(), facts.end())) > 92
+                        || !entry.evidenceFailure(peer, day, finance.updates()).isEmpty()
+                        || !operatingShareCountVerified(peer, entry.checkedThrough(), day, finance.updates())
+                        || !rights.confirmsAdjustments(facts.adjustments())
+                        || rights.firstUnadjustedChange(peer, facts.end(), day, facts.adjustments()) != null) continue;
+                var multiples = operatingMultiples(facts, day, price);
+                if (multiples == null) continue;
+                sales.add(multiples.priceToSales());
+                cash.add(multiples.cashYield());
+            }
+            if (sales.size() < 8) return null;
+            var facts = annual.operating();
+            var salesMedian = peerMedian(sales);
+            var cashMedian = peerMedian(cash);
+            boolean cheap = current.priceToSales().compareTo(salesMedian.multiply(new BigDecimal("0.70"))) <= 0
+                    && current.cashYield().compareTo(cashMedian) > 0
+                    && current.cashYield().compareTo(new BigDecimal("0.10")) >= 0;
+            boolean weak = (annual.bps() != null && annual.bps().signum() <= 0)
+                    || facts.operatingProfit() != null && facts.operatingProfit().signum() < 0
+                    || current.cashYield().signum() <= 0;
+            boolean expensive = current.priceToSales().compareTo(salesMedian) >= 0
+                    && current.cashYield().compareTo(cashMedian) <= 0;
+            if (weak || expensive) return new ValueAlertMeter.Score(0, 0, 2);
+            boolean sound = facts.operatingProfit() != null && facts.operatingProfit().signum() > 0
+                    && facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.40"))) >= 0;
+            if (!cheap || !sound) return null;
+            boolean historyConfirmed = history.supportsRecovery(code, day, close, rights);
+            return operatingPeerGrade(facts, current.cashYield(), historyConfirmed);
+        }
+
+        static ValueAlertMeter.Score operatingPeerGrade(JpxAnnualSummary.OperatingFacts facts,
+                BigDecimal cashYield, boolean historyConfirmed) {
+            if (!historyConfirmed) return new ValueAlertMeter.Score(65, 1, 3);
+            boolean expandingProfit = facts.priorProfit() != null && facts.priorProfit().signum() > 0
+                    && facts.operatingProfit().compareTo(facts.priorProfit()) > 0;
+            boolean expandingCash = facts.priorCashFlow() != null && facts.priorCashFlow().signum() > 0
+                    && facts.cashFlow().compareTo(facts.priorCashFlow()) >= 0;
+            if (expandingProfit && expandingCash && cashYield.compareTo(new BigDecimal("0.25")) >= 0
+                    && facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.60"))) >= 0) {
+                return new ValueAlertMeter.Score(88, 3, 5);
+            }
+            return new ValueAlertMeter.Score(78, 2, 4);
+        }
+
+        private static BigDecimal peerMedian(java.util.ArrayList<BigDecimal> values) {
+            values.sort(BigDecimal::compareTo);
+            int mid = values.size() / 2;
+            return values.size() % 2 == 0 ? values.get(mid).add(values.get(mid - 1)).divide(BigDecimal.valueOf(2))
+                    : values.get(mid);
+        }
+
+        private static ValueAlertMeter.Score peerEarningsScore(String code, JpxAnnualSummary.Annual annual,
+                Report report, JpxAutomaticFinance.Batch finance, JpxShareRights rights,
+                JpxHistoryReference history, BigDecimal close, BigDecimal eps) {
+            var day = report.date();
+            var sector = history.sector(code, day);
+            if (sector == null || annual.reportingBasis().isEmpty() || eps.signum() <= 0) return null;
+            var multiple = close.divide(eps, java.math.MathContext.DECIMAL64);
+            if (multiple.compareTo(BigDecimal.valueOf(12)) > 0) return null;
+            var peers = new java.util.ArrayList<BigDecimal>();
+            for (var item : finance.entries().entrySet()) {
+                var peer = item.getKey();
+                if (code.equals(peer) || !sector.equals(history.sector(peer, day))) continue;
+                var entry = item.getValue();
+                var facts = entry.annualFor(day);
+                var price = report.close(peer);
+                if (facts == null || price == null || price.signum() <= 0 || facts.eps().signum() <= 0
+                        || facts.bps() == null || facts.bps().signum() <= 0
+                        || !annual.reportingBasis().equals(facts.reportingBasis())
+                        || Math.abs(java.time.temporal.ChronoUnit.DAYS.between(annual.end(), facts.end())) > 92
+                        || !entry.evidenceFailure(peer, day, finance.updates()).isEmpty()
+                        || !rights.confirmsAdjustments(facts.adjustments())
+                        || rights.firstUnadjustedChange(peer, facts.end(), day, facts.adjustments()) != null) continue;
+                peers.add(facts.onShareBasis(day, price, true).divide(
+                        facts.onShareBasis(day, facts.eps(), false), java.math.MathContext.DECIMAL64));
+            }
+            if (peers.size() < 8) return null;
+            peers.sort(BigDecimal::compareTo);
+            int mid = peers.size() / 2;
+            var median = peers.get(mid);
+            if (peers.size() % 2 == 0) median = median.add(peers.get(mid - 1)).divide(BigDecimal.valueOf(2));
+            return multiple.compareTo(median.multiply(new BigDecimal("0.70"))) <= 0
+                    ? new ValueAlertMeter.Score(65, 1, 2) : null;
+        }
+
+        private ValueAlertMeter.Score partialEarningsScore(String code, JpxAutomaticFinance.Entry entry,
+                JpxAnnualSummary.Annual annual, LocalDate day, JpxShareRights rights, BigDecimal close) {
+            if (annual.bps() != null || annual.eps().signum() <= 0) return null;
+            var eps = recentEps(code, entry, annual, day, rights);
+            var prior = entry.previousAnnual();
+            BigDecimal priorBook = null;
+            if (eps.size() == 2 && !annual.reportingBasis().isEmpty()
+                    && annual.reportingBasis().equals(prior.reportingBasis()) && prior.bps() != null) {
+                priorBook = bookPerTradingShare(prior, day);
+            }
+            var score = FlexibleValueMeter.withVerifiedPriorBook(close, eps, priorBook);
+            return score.confirmed() >= 2 ? score : null;
+        }
+
+        private ValueAlertMeter.Score recoverableBookScore(String code, JpxAutomaticFinance.Entry entry,
+                JpxAnnualSummary.Annual current, LocalDate session, JpxShareRights rights, BigDecimal close) {
+            var previous = entry.previousAnnual();
+            var earnings = recentEps(code, entry, current, session, rights);
+            if (earnings.size() != 2 || current.reportingBasis().isEmpty()
+                    || !current.reportingBasis().equals(previous.reportingBasis())
+                    || current.bps() == null || previous.bps() == null
+                    || previous.bps().signum() <= 0 || current.bps().signum() <= 0) return null;
+            var currentBook = bookPerTradingShare(current, session);
+            var priorBook = bookPerTradingShare(previous, session);
+            return JpxOperatingValuation.assessRecoverableBook(close, currentBook, priorBook,
+                    earnings.get(0), earnings.get(1));
+        }
+
+        private static BigDecimal bookPerTradingShare(JpxAnnualSummary.Annual annual, LocalDate day) {
+            return annual.onShareBasis(day, annual.bps(), false)
+                    .divide(annual.onShareBasis(day, BigDecimal.ONE, true), java.math.MathContext.DECIMAL64);
+        }
+
+        private static boolean operatingShareCountVerified(String code, LocalDate through, LocalDate day,
+                Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
+            for (LocalDate next = through.plusDays(1); !next.isAfter(day); next = next.plusDays(1)) {
+                var update = updates.get(next);
+                if (update == null || update.dilution() == null || update.dilution().contains(code)) return false;
+            }
+            return true;
         }
 
         private JSONObject meterRows(Report report, Set<String> codes, JpxAutomaticFinance.Batch finance,
@@ -264,17 +660,29 @@ final class JpxDailyCheck {
                         : ValueAlertMeter.assessJpx(annual.onShareBasis(day, close, true),
                         annual.onShareBasis(day, annual.eps(), false), annual.onShareBasis(day, annual.bps(), false),
                         recentEps(code, entry, annual, day, rights));
-                if (score != null && score.confirmed() > 0) rows.put(code, ValueAlertPreview.encode(score, shares));
+                if (entry != null) score = JpxDisclosureEvidence.adjust(score, entry.events(), day);
+                if (score != null && score.confirmed() > 0) rows.put(code, ValueAlertPreview.encode(score, shares, companyName(code, day, annual, finance)));
             }
             return rows;
+        }
+
+        private static String companyName(String code, LocalDate day, JpxAnnualSummary.Annual annual,
+                                          JpxAutomaticFinance.Batch finance) {
+            if (annual != null && !annual.name().isEmpty()) return annual.name();
+            return finance.updates().entrySet().stream()
+                    .filter(item -> !item.getKey().isAfter(day) && item.getValue().names().containsKey(code))
+                    .max(Map.Entry.comparingByKey())
+                    .map(item -> item.getValue().names().get(code)).orElse("");
         }
 
         private List<BigDecimal> recentEps(String code, JpxAutomaticFinance.Entry entry,
                                            JpxAnnualSummary.Annual annual, LocalDate day, JpxShareRights rights) {
             var prior = entry.previousAnnual();
-            if (prior == null || !prior.end().isBefore(annual.end())) return List.of(annual.eps());
+            if (prior == null || !prior.released().isBefore(day) || !prior.end().isBefore(annual.end())) return List.of(annual.eps());
             long gap = java.time.temporal.ChronoUnit.DAYS.between(prior.end(), annual.end());
-            if (gap < 350 || gap > 380 || !rights.adjustments().containsAll(prior.adjustments())
+            boolean distinctBasis = !prior.reportingBasis().isEmpty() && !annual.reportingBasis().isEmpty()
+                    && !prior.reportingBasis().equals(annual.reportingBasis());
+            if (distinctBasis || gap < 350 || gap > 380 || !rights.confirmsAdjustments(prior.adjustments())
                     || rights.firstUnadjustedChange(code, prior.end(), day, prior.adjustments()) != null) {
                 return List.of(annual.eps());
             }
@@ -308,13 +716,26 @@ final class JpxDailyCheck {
                     dividendIntervalVerifiedFree, minimumAbsolutePercent);
         }
 
+        // Separate price-first exploration across the entire listing scope,
+        // including financially assessed issuers. No formal valuation promotion.
+        List<PriceOnlyScreen.RapidMove> verifiedPriceFirstDeclines(Set<String> exclusions,
+                BigDecimal threshold) {
+            if (exclusions == null || previous == null || !previous.date().isBefore(latest.date())) return List.of();
+            var codes = latest.universe() == null ? latest.quotes().keySet() : latest.universe().codes();
+            return PriceOnlyScreen.rapidMoves(codes, Set.of(),
+                    previous::close, latest::close, code -> !exclusions.contains(code),
+                    code -> !exclusions.contains(code), threshold).stream()
+                    .filter(move -> move.percent().signum() < 0).collect(java.util.stream.Collectors.toUnmodifiableList());
+        }
+
         private ReferenceChange automaticChange(String code, JpxShareRights rights,
                                                 JpxAutomaticFinance.Batch finance, JpxAutomaticFinance.Entry entry) {
             var held = new Candidate(code, 0, Level.HELD);
             String reason = entry.failure(code, latest.date(), finance.updates());
             if (!reason.isEmpty()) return new ReferenceChange(held, held, reason);
             var annual = entry.annualFor(latest.date());
-            if (!rights.adjustments().containsAll(annual.adjustments())) {
+            if (annual.bps()==null) return new ReferenceChange(held,held,"BPS未取得・柔軟判定経路");
+            if (!rights.confirmsAdjustments(annual.adjustments())) {
                 return new ReferenceChange(held, held, "JPX分割比率の再確認待ち");
             }
             var notice = rights.firstUnadjustedChange(code, annual.end(), latest.date(), annual.adjustments());
@@ -325,7 +746,7 @@ final class JpxDailyCheck {
             }
             var previousAnnual = entry.annualFor(previous.date());
             if (previousAnnual == null) return new ReferenceChange(held, now, "比較日時点の通期決算なし");
-            if (!rights.adjustments().containsAll(previousAnnual.adjustments())) {
+            if (!rights.confirmsAdjustments(previousAnnual.adjustments())) {
                 return new ReferenceChange(held, now, "比較日のJPX分割比率の再確認待ち");
             }
             var previousNotice = rights.firstUnadjustedChange(
