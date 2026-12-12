@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p jpx-live-watch
-app=jp.valuehunter.privatewatch.fieldtest10
-adb install android-private/app/build/outputs/apk/debug/app-debug.apk
-adb install android-private/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+apk=android-private/app/build/outputs/apk/debug/app-debug.apk
+test_apk=android-private/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+buildtools=$(find "${ANDROID_HOME:?}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+app=$("$buildtools/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+test_app=$("$buildtools/aapt" dump badging "$test_apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+test -n "$app" && test -n "$test_app"
+adb install "$apk"
+adb install "$test_apk"
 timeout 400 adb shell am instrument -w -e jpx_live_watch true \
-    "$app.test/jp.valuehunter.privatewatch.JpxPdfGeometryProbe" | tee jpx-live-watch/worker.txt
+    "$test_app/jp.valuehunter.privatewatch.JpxPdfGeometryProbe" | tee jpx-live-watch/worker.txt
 # Read back the cache only after production monitoring. Nothing is seeded into the device.
 cache=$(mktemp)
 if adb exec-out run-as "$app" cat shared_prefs/jpx-automatic-finance-v1.xml > "$cache"; then
