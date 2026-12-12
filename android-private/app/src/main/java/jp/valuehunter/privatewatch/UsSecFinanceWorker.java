@@ -951,6 +951,19 @@ public final class UsSecFinanceWorker extends Worker {
         return sessions;
     }
 
+    private static void saveHistoryHold(Context context, JSONObject scan, LocalDate day, int sessions,
+                                        String reason) throws JSONException {
+        var summary = new JSONObject().put("day", day.toString()).put("sessions", sessions)
+                .put("six", 0).put("twenty_one", 0).put("hold", reason);
+        scan.put("history_summary", summary);
+        var file = new AtomicFile(new File(context.getNoBackupFilesDir(), "us-history-summary.json"));
+        try {
+            UsDailyWorker.writeSnapshot(file, summary);
+        } catch (IOException unavailable) {
+            // Optional diagnostics do not gate the upstream history.
+        }
+    }
+
     private PriceHistory withLocalHistory(Context context, LocalDate day, String provider,
             Map<String, BigDecimal> prices, JSONObject scan, PriceHistory upstream) {
         try {
@@ -958,12 +971,21 @@ public final class UsSecFinanceWorker extends Worker {
             var directory = context.getNoBackupFilesDir();
             var store = new UsDailyHistoryStore(new File(directory, UsDailyWorker.PRIVATE_HISTORY_DIR).toPath());
             var benchmark = UsDailyWorker.EXPLORATION_BENCHMARK;
-            if (networkStopped() || !prices.containsKey(benchmark) || store.availablePrefix(sessions) < 6) return upstream;
+            if (networkStopped()) return upstream;
+            int localSessions = store.availablePrefix(sessions);
+            if (!prices.containsKey(benchmark) || localSessions < 6) {
+                saveHistoryHold(context, scan, day, localSessions,
+                        localSessions < 6 ? "insufficient_local_sessions" : "missing_benchmark_close");
+                return upstream;
+            }
             String revision = store.revision(sessions);
             var rows = scan.optJSONObject("history_local_rows");
             if (rows == null || !revision.equals(scan.optString("history_local_revision"))) {
                 var ids = new java.util.HashMap<>(UsListingHistory.sessionSecurityIds(directory, day));
-                if (ids.isEmpty()) return upstream;
+                if (ids.isEmpty()) {
+                    saveHistoryHold(context, scan, day, localSessions, "missing_security_identities");
+                    return upstream;
+                }
                 ids.put(benchmark, UsDailyWorker.EXPLORATION_BENCHMARK_ID);
                 var splits = splitEvidence(scan, day);
                 var actions = new java.util.HashMap<String, UsDailyHistoryStore.Coverage>();

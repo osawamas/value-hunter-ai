@@ -54,6 +54,22 @@ public final class JpxWatchWorker extends Worker {
     private static final String PENDING = "jpx_watch_pending";
     private static final String CHECKED_AT = "jpx_watch_checked_at";
     private static final String OUTCOME = "jpx_watch_outcome";
+    static JSONObject pendingCounts(SharedPreferences state) throws JSONException {
+        var pending = new JSONArray(state.getString(PENDING, "[]"));
+        var days = new java.util.TreeMap<String, Integer>();
+        int queuedSecurities = 0;
+        for (int index = 0; index < pending.length(); index++) {
+            var entry = pending.optJSONObject(index);
+            String day = entry == null ? "" : entry.optString("day");
+            if (!day.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) day = "unknown";
+            days.merge(day, 1, Integer::sum);
+            var codes = entry == null ? null : entry.optJSONArray("codes");
+            if (codes != null) queuedSecurities += codes.length();
+        }
+        return new JSONObject().put("queued_alerts", pending.length())
+                .put("queued_security_entries", queuedSecurities).put("by_day", new JSONObject(days));
+    }
+
     private static final String FINANCE_PENDING = "jpx_finance_pending";
     private static final DateTimeFormatter JAPAN_TIME = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.JAPAN)
             .withZone(ZoneId.of("Asia/Tokyo"));

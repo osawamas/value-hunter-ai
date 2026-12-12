@@ -84,6 +84,11 @@ final class DevelopmentDiagnostics {
         try (var zip = new ZipOutputStream(new java.io.BufferedOutputStream(new java.io.FileOutputStream(output)))) {
             put(zip, "summary.txt", summary(context));
             var issues = new JSONArray();
+            try {
+                put(zip, "jpx-notification-queue.json", JpxWatchWorker.pendingCounts(ScanWorker.prefs(context)).toString());
+            } catch (JSONException | ClassCastException unavailable) {
+                issues.put("jpx_notification_queue_invalid");
+            }
             var scan = optional(directory, "us-sec-financials.json", CHECKPOINT_LIMIT, issues);
             if (scan != null) writeUs(zip, scan, UsCompanyNames.read(context), verifiedCloses(directory, scan, issues));
             var jp = optional(directory, "jpx-assessment.json", 4 * 1024 * 1024, issues);
