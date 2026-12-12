@@ -17,3 +17,5 @@
 [Build 37 デバッグAPK](https://github.com/osawamas/value-hunter-ai/actions/runs/48978614452/artifacts/16618950431)、0.6.24-test-wp100trial4、jp.valuehunter.privatewatch.wp100trial4。期限は日本時間2026-12-19 22:16。APK SHA-256 `1cf1485d1b6cccd63012e9c92603016d3596fa4bc42a6354b253f34c2ff9fd67`、証明書 SHA-256 `bc9a1d4a4b0fa2729272424c8de9ebcbf4fc09344427dd4a6658f272476cc15d`。配布物をダウンロードして両方を照合した。署名が異なる既存同一ID版には上書き不可。旧版の削除はしない。
 
 固定署名は[Build 36引継ぎの設定手順](build36-device-preview-20261212.md#上書き更新の条件)を利用する。前回実行でSecrets4項目と証明書ピンがランナーに渡らず、この認証からはSecrets一覧も403。旧鍵採取は未確認。管理者が安全な場所で保管する鍵に対応するSecretsを登録し、固定署名モードで実行する。既存アプリの更新には、そのAPKと同じ秘密鍵が必要。新しい固定鍵は新規導入端末から利用する。
+
+追試（テストと文書のみの c90b27f2）では画面回帰API 28・35が合格。通知総合試験のAPI 35は画面を起こしたあともコピー画面がフォーカスを得ず、同じ検査で失敗した。次は診断起動時の最前面ウィンドウ・タスク状態を取得し、入力フォーカスを取得できない原因を分離する。12月17日公開の合格判定には端末での通し確認が必要。[追試](https://github.com/osawamas/value-hunter-ai/actions/runs/48979199560)
