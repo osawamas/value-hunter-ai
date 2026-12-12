@@ -467,12 +467,6 @@ public final class UsLiveCoverage {
                 new JSONObject(history.toString()).put("disable_build34", true)).getJSONObject("host_replay");
         String revision = System.getenv("GITHUB_SHA");
         if (revision != null && revision.matches("[0-9a-f]{40}")) export.put("source_revision", revision);
-        var inputHashes = new JSONObject();
-        for (String field : java.util.List.of("targets", "quotes", "splits", "facts", "fx", "history")) {
-            var value = sample.opt(field);
-            if (value != null) inputHashes.put(field, UsReferenceAlerts.sha256(
-                    value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        }
         var minimum = new JSONObject().put("before_ms", (afterBaseline - started) / 1_000_000)
                 .put("after_ms", (afterCandidate - afterBaseline) / 1_000_000)
                 .put("comparison_network_bytes", 0)
@@ -488,7 +482,7 @@ public final class UsLiveCoverage {
                 .getJSONObject("reference_screen");
         var comparison = compareParallelOperating(day, "Alpaca SIP sample", hash, rows, prices,
                 new UsScreen.Fx(day, sample.getDouble("fx")), splits, new JSONObject())
-                .put("minimum_evidence_comparison", minimum).put("shared_input_sha256", inputHashes)
+                .put("minimum_evidence_comparison", minimum)
                 .put("sample_scope", targets.length()).put("fx_source", sample.optString("fx_source")).put("sample_targets", targets)
                 .put("fetch_holds", new JSONObject(fetchHolds)).put("sec_failures", sample.getJSONArray("failures"))
                 .put("sec_fetch_ms", sample.getLong("sec_fetch_ms"))
