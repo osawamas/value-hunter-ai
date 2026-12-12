@@ -54,6 +54,12 @@ reboot_emulator() {
 }
 
 grant_notifications
+if [[ ${WP100_VIDEO_ONLY:-false} == true ]]; then
+  current_phase=wp100_video
+  timeout 75 adb shell am instrument -w -e wp100_video true "$runner" | tee "$RUNNER_TEMP/wp100-video.txt"
+  tr -d '\r' < "$RUNNER_TEMP/wp100-video.txt" | grep -x 'WP100_VIDEO_ROTATION_OK'
+  exit 0
+fi
 if [[ ${RECOVERY_ONLY:-false} == true ]]; then
   run_phase recovery market-recovery.txt
   tr -d '\r' < "$RUNNER_TEMP/market-recovery.txt" | grep -x 'MARKET_WIFI_RECOVERY_OK'

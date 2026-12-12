@@ -28,6 +28,7 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
     private boolean liveCoverage;
     private boolean annualParserProbe;
     private boolean liveWatch;
+    private boolean wp100Video;
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
@@ -36,6 +37,7 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
         liveCoverage = arguments != null && "true".equals(arguments.getString("coverage_fetch"));
         annualParserProbe = arguments != null && "true".equals(arguments.getString("jpx_xml_probe"));
         liveWatch = arguments != null && "true".equals(arguments.getString("jpx_live_watch"));
+        wp100Video = arguments != null && "true".equals(arguments.getString("wp100_video"));
         start();
     }
 
@@ -43,6 +45,12 @@ public final class JpxPdfGeometryProbe extends Instrumentation {
     public void onStart() {
         var result = new Bundle();
         try {
+            if (wp100Video) {
+                Wp100VideoProbe.run(this);
+                result.putString("stream", "\nWP100_VIDEO_ROTATION_OK\n");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (liveWatch) {
                 verifyJapaneseEraDates();
                 result.putString("stream", "\n" + runLiveWatch() + "\n");

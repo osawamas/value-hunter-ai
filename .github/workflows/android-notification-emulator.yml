@@ -3,6 +3,10 @@ name: Android silent notifications and history
 on:
   workflow_dispatch:
     inputs:
+      wp100_video_only:
+        description: Run the portrait MP4 playback and rotation probe on API 35
+        type: boolean
+        default: false
       recovery_only:
         description: Run the existing JPX and US network recovery assertions in isolation
         type: boolean
@@ -39,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON(inputs.recovery_only && '[28,35]' || inputs.composite_only && '[35]' || '[28,34,35]') }}
+        api: ${{ fromJSON(inputs.recovery_only && '[28,35]' || (inputs.composite_only || inputs.wp100_video_only) && '[35]' || '[28,34,35]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,6 +68,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           PROBE_API: ${{ matrix.api }}
+          WP100_VIDEO_ONLY: ${{ inputs.wp100_video_only }}
           RECOVERY_ONLY: ${{ inputs.recovery_only }}
           COMPOSITE_ONLY: ${{ inputs.composite_only }}
         with:
