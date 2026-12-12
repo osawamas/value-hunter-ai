@@ -32,27 +32,35 @@ public final class CurrentCandidatesActivity extends Activity {
         var explanation=new TextView(this);explanation.setTextColor(MUTED);explanation.setTextSize(13);
         explanation.setPadding(dp(20),dp(16),dp(20),dp(13));
         explanation.setMaxWidth(getResources().getDisplayMetrics().widthPixels-dp(12));
-        explanation.setText("通知がなくても表示。PER・PBRの参考判定と割安メーター3段階は別の指標。表示は保存済みの取引日が基準。");
+        explanation.setText("保存済みの米国株を読み込み中…");
         root.addView(explanation);
-        CurrentCandidates.Snapshot snapshot;
-        try {snapshot=CurrentCandidates.load(this);}
-        catch(Exception pending){
-            var content=new android.widget.ScrollView(this);
-            content.setFillViewport(true);
-            var message=new TextView(this);
-            message.setText("まだ一覧を表示できない。\n"+pending.getMessage()
-                    +"\n\n相場通信を許可し、米国株の財務照合が完了すると表示される。");
-            message.setTextColor(INK);message.setTextSize(16);
-            message.setPadding(dp(20),dp(25),dp(20),dp(25));
-            content.addView(message);
-            root.addView(content,new LinearLayout.LayoutParams(-1,0,1f));
-            root.addView(BrandNav.create(this,"相場"),
-                    new LinearLayout.LayoutParams(-1,-2));
-            return;
-        }
+        var content=new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
+        root.addView(BrandNav.create(this,"相場"),new LinearLayout.LayoutParams(-1,-2));
+        var context=getApplicationContext();
+        new Thread(()->{
+            try {
+                var snapshot=CurrentCandidates.load(context);
+                runOnUiThread(()->{
+                    if(isDestroyed() || isFinishing())return;
+                    explanation.setText("正式判定と参考候補を表示。株価は保存済みの終値です。");
+                    render(content,snapshot);
+                });
+            } catch(Exception pending){
+                runOnUiThread(()->{
+                    if(isDestroyed() || isFinishing())return;
+                    explanation.setText("株価と財務の照合待ち。保存済みのデータは保持されます。");
+                });
+            }
+        },"saved-us-candidates").start();
+    }
+
+    private void render(LinearLayout root,CurrentCandidates.Snapshot snapshot){
         var countLabel=new TextView(this);
-        countLabel.setText(snapshot.date()+" 米国取引日  ·  優先候補 "+snapshot.priority()
-                +"件  /  参考候補 "+snapshot.reference()+"件");
+        int formal=(int)snapshot.rows().stream().filter(CurrentCandidates.Row::formal).count();
+        countLabel.setText(snapshot.date()+" 米国取引日  ·  正式 "+formal
+                +"件  /  参考 "+(snapshot.rows().size()-formal)+"件");
         countLabel.setTextColor(INK);countLabel.setTextSize(15);
         countLabel.setPadding(dp(16),dp(12),dp(16),dp(8));root.addView(countLabel);
         var search=new EditText(this);
@@ -63,8 +71,6 @@ public final class CurrentCandidatesActivity extends Activity {
         root.addView(search,searchLayout);
         var list=new ListView(this);list.setDividerHeight(dp(1));
         root.addView(list,new LinearLayout.LayoutParams(-1,0,1));
-        root.addView(BrandNav.create(this,"相場"),
-                new LinearLayout.LayoutParams(-1,-2));
         var visible=new ArrayList<>(snapshot.rows());
         var adapter=new ArrayAdapter<CurrentCandidates.Row>(this,android.R.layout.simple_list_item_2,
                 android.R.id.text1,visible){
@@ -75,9 +81,9 @@ public final class CurrentCandidatesActivity extends Activity {
                 TextView bottom=item.findViewById(android.R.id.text2);
                 top.setText(row.code()+(row.name().isEmpty()?"":"  "+row.name()));
                 top.setTextColor(INK);top.setTextSize(16);
-                bottom.setText((row.status().equals("priority")?"優先候補":"参考候補")
-                        +" · "+row.grade()+" · "+row.quantity()+"株 "+row.purchaseYen()
-                        +"円 · PER "+row.per()+" · PBR "+row.pbr());
+                bottom.setText((row.formal()?row.grade():"参考候補")
+                        +" · 米国 "+row.market()+" · 終値 $"+row.closeUsd()
+                        +" · "+row.quantity()+"株 "+row.purchaseYen()+"円");
                 bottom.setTextColor(COPPER);bottom.setTextSize(12);
                 bottom.setSingleLine(false);
                 item.setPadding(dp(14),dp(8),dp(14),dp(8));
@@ -88,14 +94,13 @@ public final class CurrentCandidatesActivity extends Activity {
         list.setOnItemClickListener((parent,view,position,id)->{
             var row=adapter.getItem(position);
             new AlertDialog.Builder(this).setTitle(row.code()+(row.name().isEmpty()?"":" · "+row.name()))
-                    .setMessage("取引日 "+snapshot.date()+"\n"+row.market()
-                            +"\n"+(row.status().equals("priority")?"優先候補":"参考候補")
-                            +"（PER・PBR判定）\n割安メーター "+row.grade()
-                            +(row.score()>=0?" · "+row.score()+"点":"")
-                            +"\n終値 $"+row.closeUsd()+"\n購入 "+row.quantity()+"株 = "
-                            +row.purchaseYen()+"円（概算、手数料除外）"
-                            +"\nPER "+row.per()+"倍\nPBR "+row.pbr()+"倍"
-                            +"\n\n投資判断を保証するものではない。")
+                    .setMessage("米国 "+row.market()+" · 取引日 "+snapshot.date()
+                            +"\n終値 $"+row.closeUsd()+"（"+snapshot.source()+"）"
+                            +"\n終値取得 "+displayTime(snapshot.quoteFetched())
+                            +"\nSEC財務の提出日 "+(row.filed().isEmpty()?"記録なし":row.filed())
+                            +"\n"+(row.formal()?row.grade()+" · "+row.score()+"点":"参考候補")
+                            +"\n根拠 "+(row.rationale().isEmpty()?"保存された詳細根拠なし":row.rationale())
+                            +"\n購入 "+row.quantity()+"株 = "+row.purchaseYen()+"円（手数料除外）")
                     .setPositiveButton("閉じる",null).show();
         });
         search.addTextChangedListener(new TextWatcher(){
@@ -109,10 +114,17 @@ public final class CurrentCandidatesActivity extends Activity {
                 }
                 adapter.notifyDataSetChanged();
                 countLabel.setText(snapshot.date()+" · "+visible.size()+"件表示 / "
-                        +snapshot.rows().size()+"件  (優先 "+snapshot.priority()
-                        +" · 参考 "+snapshot.reference()+")");
+                        +snapshot.rows().size()+"件");
             }
             public void afterTextChanged(Editable e){}
         });
+    }
+    private static String displayTime(String value){
+        try {
+            return java.time.Instant.parse(value).atZone(java.time.ZoneId.of("Asia/Tokyo"))
+                    .format(java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm 'JST'"));
+        } catch(java.time.format.DateTimeParseException invalid){
+            return "記録なし";
+        }
     }
 }

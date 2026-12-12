@@ -21,8 +21,12 @@ import java.util.Comparator;
  * Never generates a candidate from incomplete/mismatched filings or stale price hashes. */
 final class CurrentCandidates {
     record Row(String code,String name,String market,String status,String grade,int score,
-               int quantity,String closeUsd,String purchaseYen,String per,String pbr) {}
-    record Snapshot(LocalDate date,String source,List<Row> rows,int priority,int reference) {}
+               int quantity,String closeUsd,String purchaseYen,String per,String pbr,
+               String rationale,String filed) {
+        boolean formal() { return score >= 0; }
+    }
+    record Snapshot(LocalDate date,String source,List<Row> rows,int priority,int reference,
+                    String quoteFetched) {}
 
     private CurrentCandidates() {}
 
@@ -77,42 +81,64 @@ final class CurrentCandidates {
         for(int i=0;i<observations.length();i++){
             JSONObject row=observations.getJSONObject(i);
             String status=row.getString("status");
-            if(!status.equals("priority")&&!status.equals("reference"))continue;
+            boolean legacy=status.equals("priority")||status.equals("reference");
             String code=row.getString("symbol");
             JSONObject facts=finance.get(code);
             BigDecimal close=prices.get(code);
             if(facts==null || close==null || facts.getInt("cik")!=row.getInt("cik")
                     || !facts.getString("exchange").equals(row.getString("exchange")))continue;
-            BigDecimal shares=new BigDecimal(facts.getString("shares"));
-            BigDecimal profit=new BigDecimal(facts.getString("profit"));
-            BigDecimal equity=new BigDecimal(facts.getString("equity"));
-            if(shares.signum()<=0||profit.signum()<=0||equity.signum()<=0)continue;
-            BigDecimal cap=close.multiply(shares);
             int quantity=row.getInt("quantity");
+            if(quantity!=1 && quantity!=100)continue;
+            BigDecimal cost=close.multiply(BigDecimal.valueOf(fx)).multiply(BigDecimal.valueOf(quantity));
+            if(cost.signum()<=0 || cost.compareTo(BigDecimal.valueOf(100_000))>0)continue;
             String grade="3段階未判定";
+            String rationale="";
             int points=-1;
-            if(scores!=null){
+            if(scores!=null && !status.equals("outside_budget")){
                 JSONArray meter=scores.optJSONArray(UsReferenceAlerts.meterKey(
                         row.getString("exchange"),row.getInt("cik"),code));
                 if(meter!=null && meter.length()>=4 && meter.optInt(3,0)==quantity){
-                    points=meter.getInt(0);
-                    int ceiling=meter.getInt(1),confirmed=meter.getInt(2);
-                    int level=new ValueAlertMeter.Score(points,ceiling,confirmed).level(thresholds);
-                    if(level>0)grade=ValueAlertMeter.LABELS.get(level);
+                    int confirmed=meter.getInt(2);
+                    int level=new ValueAlertMeter.Score(meter.getInt(0),meter.getInt(1),confirmed).level(thresholds);
+                    if(level>0 && confirmed>=2){
+                        grade=ValueAlertMeter.LABELS.get(level);
+                        points=meter.getInt(0);
+                        rationale=meter.optString(4,"");
+                    }
                 }
             }
-            String yen=close.multiply(BigDecimal.valueOf(fx)).multiply(BigDecimal.valueOf(quantity))
-                    .setScale(0,RoundingMode.HALF_UP).toPlainString();
-            String per=cap.divide(profit,2,RoundingMode.HALF_UP).toPlainString();
-            String pbr=cap.divide(equity,2,RoundingMode.HALF_UP).toPlainString();
+            if(points<0 && !legacy)continue;
+            BigDecimal shares=positive(facts,"shares");
+            BigDecimal cap=shares==null?null:close.multiply(shares);
+            String per=multiple(cap,positive(facts,"profit"));
+            String pbr=multiple(cap,positive(facts,"equity"));
+            if(points<0 && (per.isEmpty() || pbr.isEmpty()))continue;
+            if(rationale.isEmpty() && !per.isEmpty() && !pbr.isEmpty())
+                rationale="実績PER "+per+"倍 · PBR "+pbr+"倍";
+            String yen=cost.setScale(0,RoundingMode.HALF_UP).toPlainString();
             candidates.add(new Row(code,names.getOrDefault(code,""),row.getString("exchange"),status,grade,
-                    points,quantity,close.stripTrailingZeros().toPlainString(),yen,per,pbr));
-            if(status.equals("priority"))priority++;else reference++;
+                    points,quantity,close.stripTrailingZeros().toPlainString(),yen,per,pbr,rationale,
+                    facts.optString("filed","")));
+            if(status.equals("priority"))priority++;
+            else if(points<0)reference++;
         }
-        candidates.sort(Comparator.comparing((Row row)->!row.status().equals("priority"))
+        candidates.sort(Comparator.comparing((Row row)->!row.formal())
+                .thenComparing(Comparator.comparingInt(Row::score).reversed())
                 .thenComparing(row->row.quantity()!=100)
                 .thenComparing(Row::code));
         return new Snapshot(LocalDate.parse(day),screen.getString("provider"),List.copyOf(candidates),
-                priority,reference);
+                priority,reference,quote.optString("fetched_at_utc",""));
+    }
+    private static BigDecimal positive(JSONObject facts,String key){
+        try {
+            BigDecimal value=new BigDecimal(facts.optString(key,""));
+            return value.signum()>0?value:null;
+        } catch(NumberFormatException invalid){
+            return null;
+        }
+    }
+
+    private static String multiple(BigDecimal cap,BigDecimal amount){
+        return cap==null || amount==null?"":cap.divide(amount,2,RoundingMode.HALF_UP).toPlainString();
     }
 }
