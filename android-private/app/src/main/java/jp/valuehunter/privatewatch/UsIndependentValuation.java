@@ -389,7 +389,7 @@ final class UsIndependentValuation {
             // Negative equity prevents an asset-based valuation. A first-tier
             // operating discount can still be assessed against durable earnings and cash.
             if (decision == null && negativeEquity && !recentLoss && !disclosureRisk && !preferred
-                    && !shrinkingCash && row.optInt("meter_balance", -1) != 0 && industry(sic)
+                    && !shrinkingCash && row.optInt("meter_balance", -1) != 0 && (sic.isEmpty() || industry(sic))
                     && shareClasses.getOrDefault(cik, 0) == 1 && directHigh.isEmpty()
                     && cash != null && sales != null && usable(cash, day, split) && usable(sales, day, split)
                     && !cash.optString("accession").isEmpty()
@@ -397,6 +397,9 @@ final class UsIndependentValuation {
                     && cash.optString("end").equals(sales.optString("end"))
                     && number(cash, "prior").signum() > 0 && number(sales, "prior").signum() > 0
                     && number(sales, "value").compareTo(number(sales, "prior").multiply(new BigDecimal("0.90"))) >= 0
+                    && number(cash, "shares").signum() > 0
+                    && number(cash, "shares").compareTo(number(sales, "shares")) == 0
+                    && (!sic.isEmpty() || below(metrics, "price_sales", .4) && below(metrics, "free_cash_flow", 7.5))
                     && below(metrics, "reported_eps", 10) && below(metrics, "normalized_eps", 10)
                     && below(metrics, "free_cash_flow", 8) && below(metrics, "price_sales", .6)) {
                 decision = new Decision("negative_equity_operating_discount", true, 63, 62, 1,
