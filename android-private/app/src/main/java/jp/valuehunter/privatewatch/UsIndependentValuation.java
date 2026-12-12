@@ -280,6 +280,18 @@ final class UsIndependentValuation {
                         .put("book_usable", book != null && usable(book, day, split))
                         .put("single_share_class", shareClasses.getOrDefault(cik, 0) == 1)
                         .put("industrial_comparables", industry(sic))
+                        .put("cash_sales_same_filing", cash != null && sales != null
+                                && !cash.optString("accession").isEmpty()
+                                && cash.optString("accession").equals(sales.optString("accession")))
+                        .put("cash_sales_same_period", cash != null && sales != null
+                                && !cash.optString("end").isEmpty()
+                                && cash.optString("end").equals(sales.optString("end")))
+                        .put("cash_sales_same_shares", cash != null && sales != null
+                                && number(cash, "shares").signum() > 0
+                                && number(cash, "shares").compareTo(number(sales, "shares")) == 0)
+                        .put("positive_fcf", cash != null && usable(cash, day, split) && number(cash, "fcf").signum() > 0)
+                        .put("confirmed_weak_balance", row.optInt("meter_balance", -1) == 0)
+                        .put("preferred_equity", preferred)
                         .put("verified_history", verifiedHistory)
                         .put("premium_signal", !directHigh.isEmpty())
                         .put("discount_signal", !directCheap.isEmpty()));
