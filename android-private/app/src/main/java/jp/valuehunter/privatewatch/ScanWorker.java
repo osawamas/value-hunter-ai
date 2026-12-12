@@ -37,7 +37,8 @@ public final class ScanWorker extends Worker {
     private static final String PERIODIC = "japan-watch";
     private static final String MANUAL = "japan-check-now";
     static final String LEGACY_API_REQUEST = "explicit_legacy_api_request";
-    static final String CHANNEL = "value-alerts";
+    private static final String LEGACY_CHANNEL = "value-alerts";
+    static final String CHANNEL = "value-alerts-visible-v2";
     static final String NOTIFICATIONS_ENABLED = "notification_posts_enabled";
     static final int TEST_NOTIFICATION_ID = 2;
     private static final int SCREEN_VERSION = 2;
@@ -235,6 +236,7 @@ public final class ScanWorker extends Worker {
         var manager = context.getSystemService(NotificationManager.class);
         if (manager == null || !manager.areNotificationsEnabled()) return "端末の通知設定でブロック";
         var channel = manager.getNotificationChannel(CHANNEL);
+        if (channel == null) channel = manager.getNotificationChannel(LEGACY_CHANNEL);
         return channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE
                 ? "割安通知チャンネルがオフ" : "";
     }
@@ -245,16 +247,20 @@ public final class ScanWorker extends Worker {
             return new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
         }
-        createAlertChannel(manager);
+        var old = manager.getNotificationChannel(LEGACY_CHANNEL);
+        String settingsChannel = manager.getNotificationChannel(CHANNEL) == null && old != null
+                && old.getImportance() == NotificationManager.IMPORTANCE_NONE ? LEGACY_CHANNEL : CHANNEL;
+        if (CHANNEL.equals(settingsChannel)) createAlertChannel(manager);
         return new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName())
-                .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL);
+                .putExtra(Settings.EXTRA_CHANNEL_ID, settingsChannel);
     }
 
     private static void createAlertChannel(NotificationManager manager) {
-        var channel = new NotificationChannel(CHANNEL, "割安候補（無音）", NotificationManager.IMPORTANCE_LOW);
+        var channel = new NotificationChannel(CHANNEL, "割安候補（無音）", NotificationManager.IMPORTANCE_DEFAULT);
         channel.setSound(null, null);
         channel.enableVibration(false);
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         manager.createNotificationChannel(channel);
     }
 
@@ -290,9 +296,7 @@ public final class ScanWorker extends Worker {
                         .setContentText(preview.replace('\n', ' '))
                         .setStyle(new Notification.BigTextStyle().bigText(preview))
                         .setDeleteIntent(trackInteraction ? NotificationDismissal.intent(context, receiptKey) : null)
-                        .setGroup(CHANNEL)
-                        .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
-                        .setVisibility(Notification.VISIBILITY_PRIVATE)
+                        .setVisibility(Notification.VISIBILITY_PUBLIC)
                         .addExtras(extras).setContentIntent(tap).setAutoCancel(true).setOnlyAlertOnce(true).build());
                 submitted[0] = true;
                 if (trackInteraction) NotificationDismissal.recordSubmission(context, receiptKey);

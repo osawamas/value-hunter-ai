@@ -165,6 +165,8 @@ public final class UsSecFinanceWorker extends Worker {
             var scan = resume(checkpoint);
             if (scan == null || !hash.equals(scan.optString("hash"))
                     || scan.optInt("meter_evidence_version") != UsDeviceFinancials.METER_EVIDENCE_VERSION) {
+                // This branch requires SEC even if listings and prices are already cached.
+                SecAccess.userAgent(context);
                 var nasdaq = listings("nasdaqlisted.txt", true);
                 var nyse = listings("otherlisted.txt", false);
                 try {
@@ -419,7 +421,9 @@ public final class UsSecFinanceWorker extends Worker {
             DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                     "SEC連絡先未設定 · 設定後に取得を再開");
             MarketFreshness.US_FINANCE.waiting(preferences.edit(),
-                    MarketFreshness.Phase.FINANCE, attemptedDay).apply();
+                    MarketFreshness.Phase.FINANCE, attemptedDay)
+                    .putString(UsDailyWorker.PRIVATE_STATUS, "SEC連絡先を設定すると米国株の財務取得を開始します")
+                    .apply();
             return Result.success();
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();

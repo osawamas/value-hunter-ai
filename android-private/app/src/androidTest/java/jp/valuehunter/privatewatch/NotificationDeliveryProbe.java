@@ -126,10 +126,11 @@ final class NotificationDeliveryProbe {
         require(await(() -> DiagnosticLog.read(context).contains("点灯を観測")),
                 "Diagnostic log did not distinguish the wake request from the observation");
         var posted = active(manager, JAPAN);
-        require(posted != null && posted.getGroupAlertBehavior() == Notification.GROUP_ALERT_SUMMARY
-                && posted.fullScreenIntent == null, "Notification did not preserve silent group policy");
+        require(posted != null && posted.getGroup() == null && posted.visibility == Notification.VISIBILITY_PUBLIC
+                && posted.fullScreenIntent == null, "Notification did not preserve ungrouped public visibility");
         var channel = manager.getNotificationChannel(ScanWorker.CHANNEL);
-        require(channel.getSound() == null && !channel.shouldVibrate(), "Channel is not silent");
+        require(channel.getImportance() == NotificationManager.IMPORTANCE_DEFAULT
+                && channel.getSound() == null && !channel.shouldVibrate(), "Channel is not silent");
 
         long originalPostTime = postTime(manager, JAPAN);
         require(history.delete(), "Cannot reproduce interruption before saving history");

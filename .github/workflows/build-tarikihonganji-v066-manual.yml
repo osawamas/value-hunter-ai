@@ -75,7 +75,7 @@ jobs:
           done
           grep -Fq 'BrandNav.create(this' android-private/app/src/main/java/jp/valuehunter/privatewatch/MainActivity.java
           grep -Fq "applicationIdSuffix '.diagnostic19'" android-private/app/build.gradle
-          grep -Fq "versionCode 39" android-private/app/build.gradle
+          grep -Fq "versionCode 40" android-private/app/build.gradle
           grep -Fq '他力本願寺' android-private/app/src/main/java/jp/valuehunter/privatewatch/BrandHeader.java
           grep -Fq 'brand_cinematic.html' android-private/app/src/main/java/jp/valuehunter/privatewatch/SplashActivity.java
           grep -Fq 'android:name=".SplashActivity"' android-private/app/src/main/AndroidManifest.xml
@@ -122,6 +122,7 @@ jobs:
           python3 - <<'PY'
           import hashlib, zipfile
           names = {
+              'brand_cinematic_wp100.webp': '2b88c4a2a57e85b64ac5d7ad0192f740a7de94e8e021731280709739c826c0dc',
               'brand_cinematic.html': '5e4a96f3881e1a68b169d946d26d6b17c116ac6d963799f68cb59f74532e366c',
               'VH_OFFICIAL_GOLD_EMBLEM_20261208.webp': '84849ff62b3008de1d4be3ea561894f0cb056b9940bb4a2ac472f076a63bbbb7',
               'brand_header.webp': 'a41ca04197f662547c2de0f4c38fce45293077ae531724ca8862b790044b48aa',
@@ -176,7 +177,7 @@ jobs:
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
           suffix=diagnostic19
           if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=wp100trial4; fi
-          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='39'" /tmp/build30-badging.txt
+          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='40'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
         run: |
@@ -193,7 +194,7 @@ jobs:
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build39-update-wp100trial4' || 'tarikihonganji-build39-DEBUG-clean-install-only' }}
+          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build40-update-wp100trial4' || 'tarikihonganji-build40-DEBUG-clean-install-only' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt
