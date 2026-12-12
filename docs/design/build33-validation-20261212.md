@@ -21,3 +21,7 @@ Draft PR #163。基準 2592369c、Android実装 da9a3b2a、ホスト比較追補
 - APK SHA-256 12cef5d439892c3ee4441bc978a62a2b0aeda9069cbf59c90a4ff562a0c46a7a
 - 証明書 SHA-256 62dfe1e33bf70da790536642ba38b5e18ff6859141633cb8394cba43f372ac26
 - ダウンロード後にAPKのバイト列と証明書を再確認。Build31/32とは別アプリとして共存する。旧版のアンインストール・データ消去は不要。履歴は各パッケージ内に保存し、自動移行なし。
+
+[短期IWV照合を加えた実データ再生](https://github.com/osawamas/value-hunter-ai/actions/runs/48945018854/artifacts/16603823247) も正式33/49から変化なし。急落の探索候補4→4。新規正式・昇格・降格・消失0。判定のみのホスト試行55/13ms（単発。実機性能差の推定には使わない）。
+
+[米国回帰CI](https://github.com/osawamas/value-hunter-ai/actions/runs/48944770677) 合格。[画面CI](https://github.com/osawamas/value-hunter-ai/actions/runs/48944770704) API 28・35合格。[通知総合CI](https://github.com/osawamas/value-hunter-ai/actions/runs/48944770663) API 28合格、API 34・35は診断コピーボタンの表示検査で失敗。物理端末は未検証。WIFIで監視を起動し、数取引日のデータ蓄積後に「監視レポート → 端末の詳細診断 → 共有」で、終値取得日、米国株価履歴の診断、通知の投稿・点灯観測を確認する。
