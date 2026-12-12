@@ -271,6 +271,30 @@ public class UsIndependentValuationTest {
         assertNull(stage.evaluate(row, price, day, null, true, true).decision());
     }
 
+    @Test public void negativeEquityRequiresCurrentOperatingEvidenceAndCapsTheTier() throws Exception {
+        var day = LocalDate.parse("2026-12-03");
+        var row = issuer("TEST", 1).put("equity", "-50").put("profit", "60");
+        var facts = row.getJSONObject("independent_facts");
+        facts.getJSONObject("book").put("value", "-50");
+        var cash = facts.getJSONObject("cash_flow").put("accession", "same-filing")
+                .put("prior", "95").put("fcf", "80");
+        var sales = facts.getJSONObject("sales").put("accession", "same-filing");
+        facts.put("eps", new JSONObject().put("end", "2026-09-30").put("filed", "2026-11-01")
+                .put("value", "0.60").put("series", new JSONArray().put("0.60").put("0.55").put("0.50")));
+        var price = BigDecimal.valueOf(5);
+        var stage = new UsIndependentValuation.Stage(new JSONArray().put(row), Map.of("TEST", price), day, Map.of());
+        var decision = stage.evaluate(row, price, day, null).decision();
+        assertEquals("negative_equity_operating_discount", decision.route());
+        assertEquals(1, decision.ceiling());
+        sales.put("accession", "another-filing");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+        sales.put("accession", "same-filing");
+        cash.put("fcf", "-1");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+        cash.put("fcf", "80");
+        assertNull(stage.evaluate(row, price, day, day.minusDays(1)).decision());
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {

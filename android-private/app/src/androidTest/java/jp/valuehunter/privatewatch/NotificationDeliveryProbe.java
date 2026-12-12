@@ -742,7 +742,11 @@ final class NotificationDeliveryProbe {
         }
     }
 
-    private static void exerciseDiagnosticCopy(Instrumentation instrumentation, android.app.Activity activity) {
+    private static void exerciseDiagnosticCopy(Instrumentation instrumentation, android.app.Activity activity) throws IOException {
+        // Notification wake tests deliberately change screen state. Restore it
+        // before exercising a screen that requires foreground clipboard access.
+        shell(instrumentation, "input keyevent KEYCODE_WAKEUP");
+        shell(instrumentation, "wm dismiss-keyguard");
         var context = instrumentation.getTargetContext();
         var monitor = instrumentation.addMonitor(DebugDiagnosticsActivity.class.getName(), null, false);
         final android.app.Activity diagnostics;
