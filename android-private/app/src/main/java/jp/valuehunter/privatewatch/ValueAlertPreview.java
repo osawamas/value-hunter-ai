@@ -159,9 +159,12 @@ final class ValueAlertPreview {
         for (var entry : entries.values()) levels[entry.level()]++;
         var details = new java.util.StringJoiner(" / ");
         for (int level = 1; level < levels.length; level++) {
+            if (levels[level] == entries.size() && levels[level] > 0)
+                return market + " · " + ValueAlertMeter.LABELS.get(level)
+                        + " · 割安度の新規・昇格 " + entries.size() + "銘柄";
             if (levels[level] > 0) details.add(ValueAlertMeter.LABELS.get(level) + " " + levels[level]);
         }
-        return market + " · 新規・昇格 " + entries.size() + "銘柄 · " + details;
+        return market + " · 割安度の新規・昇格 " + entries.size() + "銘柄 · " + details;
     }
 
     private static int promotion(Row prior, Row current, ValueAlertMeter.Thresholds thresholds) {
