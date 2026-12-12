@@ -38,6 +38,21 @@ final class DevelopmentDiagnostics {
                 .append(" · 端末起動後 ").append(SystemClock.elapsedRealtime() / 60_000).append("分\n")
                 .append(Instant.now()).append("\n").append(DiagnosticLog.savedMarketSummary(context))
                 .append("\n通信 ").append(DiagnosticLog.route());
+        var preferences = ScanWorker.prefs(context);
+        for (var update : MarketUpdate.values()) {
+            String display = update.display(preferences);
+            if (!display.isEmpty()) result.append("\n").append(update.name()).append(" · ").append(display);
+        }
+        result.append("\n通知許可 ").append(ScanWorker.alertsEnabled(context));
+        try {
+            var receipts = NotificationHistory.recent(NotificationHistory.file(context), System.currentTimeMillis());
+            result.append("\n保存済み通知 ").append(receipts.size()).append("件");
+            if (!receipts.isEmpty()) result.append(" · 最新 ").append(Instant.ofEpochMilli(receipts.get(0).postedAt()));
+        } catch (IOException unavailable) {
+            result.append("\n通知履歴の読込に失敗");
+        }
+        long errors = DiagnosticLog.entries(context).stream().filter(event -> "ERROR".equals(event.optString("level"))).count();
+        result.append("\n直近の記録済みエラー ").append(errors).append("件");
         try (var stream = java.nio.file.Files.newDirectoryStream(new File(directory, "us-close-history-v1").toPath(), "*.tsv")) {
             int days = 0;
             for (var path : stream) if (path.getFileName().toString().matches("[0-9]{4}-[0-9]{2}-[0-9]{2}\\.tsv")) days++;
@@ -68,9 +83,10 @@ final class DevelopmentDiagnostics {
         long started = SystemClock.elapsedRealtime();
         try (var zip = new ZipOutputStream(new java.io.BufferedOutputStream(new java.io.FileOutputStream(output)))) {
             put(zip, "summary.txt", summary(context));
-            var scan = read(directory, "us-sec-financials.json", CHECKPOINT_LIMIT);
-            if (scan != null) writeUs(zip, scan, UsCompanyNames.read(context));
-            var jp = read(directory, "jpx-assessment.json", 4 * 1024 * 1024);
+            var issues = new JSONArray();
+            var scan = optional(directory, "us-sec-financials.json", CHECKPOINT_LIMIT, issues);
+            if (scan != null) writeUs(zip, scan, UsCompanyNames.read(context), verifiedCloses(directory, scan, issues));
+            var jp = optional(directory, "jpx-assessment.json", 4 * 1024 * 1024, issues);
             if (jp != null) put(zip, "jpx-assessment.json", select(jp, Set.of("trading_date", "scope", "closes",
                     "total_assessed", "strict_financial_assessed", "formal_flexible_assessed",
                     "financial_hold_counts", "financial_reason_by_issuer", "unassessed_reasons")).toString());
@@ -79,7 +95,7 @@ final class DevelopmentDiagnostics {
                     .put("captured_at", Instant.now().toString()).put("build_revision", context.getString(R.string.build_revision))
                     .put("elapsed_ms", SystemClock.elapsedRealtime() - started)
                     .put("java_heap_used_bytes", runtime.totalMemory() - runtime.freeMemory())
-                    .put("us_checkpoint_available", scan != null).put("jpx_assessment_available", jp != null).toString());
+                    .put("unavailable_inputs", issues).put("us_checkpoint_available", scan != null).put("jpx_assessment_available", jp != null).toString());
             return output;
         } catch (IOException | JSONException | RuntimeException failure) {
             output.delete();
@@ -102,7 +118,28 @@ final class DevelopmentDiagnostics {
         }
     }
 
-    private static void writeUs(ZipOutputStream zip, JSONObject scan, Map<String, String> names) throws IOException, JSONException {
+    private static JSONObject optional(File directory, String name, int limit, JSONArray issues) {
+        try {
+            return read(directory, name, limit);
+        } catch (IOException | JSONException unavailable) {
+            issues.put(name);
+            return null;
+        }
+    }
+
+    private static Map<String, java.math.BigDecimal> verifiedCloses(File directory, JSONObject scan, JSONArray issues) {
+        try {
+            byte[] bytes = UsDailyWorker.readQuote(new AtomicFile(new File(directory, "us-daily-closes.json")));
+            if (!UsReferenceAlerts.sha256(bytes).equals(scan.optString("hash"))) return Map.of();
+            var quotes = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+            return UsDeviceFinancials.prices(quotes.getJSONArray("closes"));
+        } catch (IOException | JSONException unavailable) {
+            issues.put("us-daily-closes.json");
+            return Map.of();
+        }
+    }
+
+    private static void writeUs(ZipOutputStream zip, JSONObject scan, Map<String, String> names, Map<String, java.math.BigDecimal> closes) throws IOException, JSONException {
         var byResult = index(scan.optJSONArray("results"));
         var byTarget = index(scan.optJSONArray("targets"));
         var scope = new TreeSet<String>();
@@ -143,6 +180,7 @@ final class DevelopmentDiagnostics {
             var row = select(identity, Set.of("cik", "exchange", "sec_sic", "filed", "accession",
                     "equity_date", "share_date", "strict_hold"));
             row.put("symbol", code);
+            if (closes.containsKey(code)) row.put("close_usd", closes.get(code).toPlainString());
             String name = names.getOrDefault(code, target == null ? "" : target.optString("name"));
             if (!name.isEmpty()) row.put("name", DiagnosticLog.redact(name));
             var facts = result == null ? null : result.optJSONObject("independent_facts");

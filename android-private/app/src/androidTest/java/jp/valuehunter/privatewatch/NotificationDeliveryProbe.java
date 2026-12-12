@@ -40,6 +40,22 @@ final class NotificationDeliveryProbe {
         var power = context.getSystemService(PowerManager.class);
         var history = NotificationHistory.file(context);
         var prefs = ScanWorker.prefs(context);
+        if ("delivery_core".equals(phase)) {
+            var file = DevelopmentDiagnostics.write(context);
+            try (var zip = new java.util.zip.ZipFile(file)) {
+                var manifest = zip.getEntry("manifest.json");
+                require(manifest != null && zip.getEntry("summary.txt") != null, "Missing offline diagnostic sections");
+                try (var input = zip.getInputStream(manifest); var bytes = new java.io.ByteArrayOutputStream()) {
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = input.read(buffer)) >= 0) bytes.write(buffer, 0, count);
+                    var parsed = new org.json.JSONObject(new String(bytes.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                    require("vh-development-diagnostics-v1".equals(parsed.getString("schema")), "Invalid diagnostic schema");
+                }
+            } finally {
+                file.delete();
+            }
+        }
         if ("composite_tiers".equals(phase)) return UsReferenceDeliveryProbe.verifyCompositeTiers(context, manager);
         if ("splash_renderer".equals(phase)) return exerciseSplashRendererFailure(instrumentation);
         if ("estimated".equals(phase)) return estimatedDelivery(context, manager, history, prefs);
