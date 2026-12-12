@@ -3,7 +3,24 @@ set -euo pipefail
 # Preserve diagnostics before the emulator runner tears down the device.
 # ERR must propagate into functions; marker failures are failures too.
 set -E
-trap 'rc=$?; echo "Notification probe failed: phase=${current_phase:-setup} line=$LINENO status=$rc" >&2; timeout 15 adb logcat -b crash -d -t 150 || true; timeout 15 adb logcat -d -t 350 -s AndroidRuntime ActivityManager ActivityTaskManager TestRunner || true; timeout 15 adb shell dumpsys activity lastanr || true; timeout 15 adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp|mTopFocusedDisplayId|mShowingLockscreen" || true; timeout 15 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity|mLastPausedActivity" || true; exit "$rc"' ERR
+report_failure() {
+  local line=$1 status=$2
+  echo "Notification probe failed: phase=${current_phase:-setup} line=$line status=$status" >&2
+  timeout 15 adb logcat -b crash -d -t 150 || true
+  timeout 15 adb logcat -d -t 350 -s AndroidRuntime ActivityManager ActivityTaskManager TestRunner || true
+  timeout 15 adb shell dumpsys activity lastanr || true
+  timeout 15 adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp|mTopFocusedDisplayId|mShowingLockscreen" || true
+  timeout 15 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity|mLastPausedActivity" || true
+  # Emit only the app main-thread stack from the test emulator, not a full bugreport.
+  timeout 15 adb shell dumpsys dropbox --print data_app_anr | awk '
+    /^Process: / { app = ($0 ~ /jp[.]valuehunter[.]privatewatch/); main = 0 }
+    app && /^Subject: / { print }
+    app && /^"main" / { main = 1; left = 30 }
+    main && left-- > 0 { if ($0 == "") main = 0; else print }
+  ' || true
+  exit "$status"
+}
+trap 'report_failure "$LINENO" "$?"' ERR
 
 app=${APP_PACKAGE:-jp.valuehunter.privatewatch.diagnostic19}
 runner="$app.test/jp.valuehunter.privatewatch.JpxPdfGeometryProbe"
