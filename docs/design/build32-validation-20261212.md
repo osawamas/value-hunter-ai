@@ -1,6 +1,6 @@
 # Build 32 — 米国独立評価、東証通知、共有レポート
 
-Draft PR #163、基準 b3946d9d。実装 4f1d54c1、8a9a5359。採用済みブランド素材を保持。追加サービス契約なし、mainマージなし。5分割資料を同一ディレクトリに展開、各PARTのSHA-256を照合した。資料内の89ケースは合成試験の記録。
+Draft PR #163、基準 b3946d9d。実装 4f1d54c1、8a9a5359、3e74e4fe。採用済みブランド素材を保持。追加サービス契約なし、mainマージなし。5分割資料を同一ディレクトリに展開、各PARTのSHA-256を照合した。資料内の89ケースは合成試験の記録。
 
 ## Android実装
 - 米国株の既存正式判定を先に処理。残った銘柄は、検証済みの2年連続の正のEPS、最低年EPSに対するPER6倍以下、利益の継続性を満たせば、同一提出書類の営業CFが欠けても第一段階を評価できる。既知悪材料・株式分割・指標間矛盾・複数株式クラスの疑義は維持。上位二段階は複数年EPS・安定営業CF・FCF割引を確認し、最上位には財務健全性の裏付けも求める。収録試作から考え方を採用しAndroidの既存経路・実際の閾値へ接続した。
@@ -18,8 +18,10 @@ Draft PR #163、基準 b3946d9d。実装 4f1d54c1、8a9a5359。採用済みブ�
 固定署名設定とデータを守る更新手順は [前回の記録](us-minimum-evidence-20261211.md) の署名項目を参照。既存アプリのデータは消去しない。
 
 ## 配布候補
-[Build 32署名・APK CI](https://github.com/osawamas/value-hunter-ai/actions/runs/48902595648) 合格。 [APK取得先](https://github.com/osawamas/value-hunter-ai/actions/runs/48902595648/artifacts/16583308664)。0.6.24-test-wp100trial3、versionCode 32、jp.valuehunter.privatewatch.wp100trial3。PR検証用ビルド元 5f54841b6cb7f8e5248dc0d21d9f1963012f1a3c。保存期限 2026-12-19 09:03 JST。
-- APK SHA-256: 9c71aa1bfe501d8430a6d9fc4d2a30c9c994f992227c992f9367d3b031c98126
-- 署名証明書 SHA-256: c09c759a431e621b60d774ba14178dbd37bba03488f0e148acf7bee375500f6b
+[Build 32署名・APK CI](https://github.com/osawamas/value-hunter-ai/actions/runs/48903366748) 合格。 [APK取得先](https://github.com/osawamas/value-hunter-ai/actions/runs/48903366748/artifacts/16585340045)。0.6.24-test-wp100trial3、versionCode 32、jp.valuehunter.privatewatch.wp100trial3。PR検証用ビルド元 d257afb34b50d8609760e3930621e0c63de63914。保存期限 2026-12-19 09:08 JST。
+- APK SHA-256: 52a09901c0e6711ec6aaaf3659023b06862e4bba3c9bf471bfc9e61745336f7f
+- 署名証明書 SHA-256: 13eb2819c449150bc1752896ce9539208f86111315d8d1d208612c55e0fee714
 - ダウンロードしたAPKで再照合。既配布Build31と同じアプリID・異なる証明書。上書きは不可。既存アプリを保持して未導入端末で試験するか、旧版と同一の固定鍵でビルドする。
 - 東証実データCIの初回は既存スクリプトの旧パッケージ名指定で起動前に失敗。スクリプトを修正して再試行した。 [再試験](https://github.com/osawamas/value-hunter-ai/actions/runs/48903005761)
+
+初回通知CIでは過去1取引日のキューが残る回帰がAPI28・35で再現。最終APKの実装では、日報版と実用可能な終値の確認を集計と一緒に保存し、後日の照合にも利用する。
