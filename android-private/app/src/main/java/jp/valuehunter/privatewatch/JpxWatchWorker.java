@@ -417,7 +417,7 @@ public final class JpxWatchWorker extends Worker {
                         : List.<PriceOnlyScreen.RapidMove>of();
                 DiagnosticLog.record(context, DiagnosticLog.Area.ALERT, "東証の条件入り: 財務 "
                         + screen.entered().size() + "件・予算 " + priceOnly.entered().size() + "件・急変 "
-                        + rapid.size() + "件 · 通知待ち " + (added.size() + budgetAdded.size() + rapidAdded.size())
+                        + rapid.size() + "件 · 財務・予算・急変の比較通過 " + (added.size() + budgetAdded.size() + rapidAdded.size())
                         + "件" + (notifyEnabled ? "" : " · " + ScanWorker.alertBlockReason(context)));
                 DiagnosticLog.record(context, DiagnosticLog.Area.JPX, "東証財務判定の内訳: 判定済み "
                         + screen.assessed() + "件・現在候補 " + screen.candidates().size()
@@ -566,7 +566,7 @@ public final class JpxWatchWorker extends Worker {
                     "東証 · " + ValueAlertPreview.discoveryDiagnostics(state, date, "JPX", meter.rows(),
                             prior,
                             alerted, code -> code));
-            DiagnosticLog.record(context, DiagnosticLog.Area.ALERT, "東証の割安度で通知待ち " + entries.size() + "件");
+            DiagnosticLog.record(context, DiagnosticLog.Area.ALERT, "東証の割安度 · 送信キュー追加前の候補 " + entries.size() + "件");
             if (!entries.isEmpty()) {
                 var detail = new StringBuilder(date + "の東証終値（参考）");
                 detail.append("\n企業開示の補助評価を含む場合あり（見出しベース・財務評価とは別）");

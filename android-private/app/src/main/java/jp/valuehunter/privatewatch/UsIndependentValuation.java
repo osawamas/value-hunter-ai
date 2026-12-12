@@ -313,7 +313,8 @@ final class UsIndependentValuation {
                     && above(metrics, "price_sales", 5) && above(metrics, "operating_cash_flow", 35)
                     && !sales.optBoolean("preferred") && cash != null && !cash.optBoolean("preferred"))
                 decision = new Decision("sales_cash_premium", false, 62);
-            if (recentLoss && quality && directHigh.isEmpty() && cash != null && sales != null
+            if (recentLoss && (sic.isEmpty() || industry(sic)) && shareClasses.getOrDefault(cik, 0) == 1
+                    && !financialRisk && !shrinkingCash && directHigh.isEmpty() && cash != null && sales != null
                     && usable(cash, day, split) && usable(sales, day, split)
                     && !cash.optBoolean("preferred") && !sales.optBoolean("preferred")
                     && !cash.optString("accession").isEmpty()
@@ -325,7 +326,10 @@ final class UsIndependentValuation {
                     if (decision == null) decision = new Decision(recovery, true, 66);
                 }
             }
-            if (decision == null && pairedOperating && quality && recentLoss) {
+            // Same-filing operating ratios do not require a peer universe.
+            boolean comparableOperatingInputs = (sic.isEmpty() || industry(sic))
+                    && shareClasses.getOrDefault(cik, 0) == 1 && !financialRisk && !shrinkingCash;
+            if (decision == null && pairedOperating && comparableOperatingInputs && recentLoss) {
                 decision = pairedOperatingDecision(cash, sales, price, day, split, verifiedHistory,
                         directHigh.isEmpty(), directCheap.isEmpty());
             }
@@ -369,9 +373,13 @@ final class UsIndependentValuation {
                     && number(sales, "value").compareTo(number(sales, "prior")) < 0
                     && number(cash, "value").signum() < 0
                     && cash.has("fcf") && number(cash, "fcf").signum() < 0
-                    && above(metrics, "price_sales", 12) && above(metrics, "book_value", 5)) {
+                    && (above(metrics, "price_sales", 12) && above(metrics, "book_value", 5)
+                    || (sic.isEmpty() || industry(sic)) && above(metrics, "price_sales", 20)
+                        && number(sales, "value").compareTo(number(sales, "prior").multiply(new BigDecimal("0.85"))) <= 0)) {
+                String basis = above(metrics, "book_value", 5) ? "PSRとPBRが高水準"
+                        : "売上15%以上減少・PSR20倍以上";
                 decision = new Decision("loss_cash_burn_premium", false, 68, 0, 0,
-                        "売上減、営業CF・FCF赤字。PSRとPBRが高水準");
+                        "売上減、営業CF・FCF赤字。"+basis);
             }
             if (decision == null && build34 && !financialRisk && !shrinkingCash && !recentLoss
                     && directHigh.isEmpty() && (sic.isEmpty() || industry(sic))

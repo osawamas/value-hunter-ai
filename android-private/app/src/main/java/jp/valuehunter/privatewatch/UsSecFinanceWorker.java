@@ -338,10 +338,20 @@ public final class UsSecFinanceWorker extends Worker {
             var measured = ledger.getJSONObject("reference_screen").optJSONObject("diagnostics");
             if (rebuilt && measured != null && measured.optInt("assessment_count_version") == UsDeviceFinancials.ASSESSMENT_COUNT_VERSION) {
                 var scope = scan.optJSONArray("coverage_symbols");
+                String scopedCloses = "未確認";
+                if (scope != null && day.toString().equals(scan.optString("coverage_listing_date"))) {
+                    var matched = new java.util.HashSet<String>();
+                    for (int i = 0; i < scope.length(); i++) {
+                        String symbol = scope.optString(i);
+                        if (prices.containsKey(symbol)) matched.add(symbol);
+                    }
+                    scopedCloses = Integer.toString(matched.size());
+                }
                 DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                     "米国株判定可能数実測 · 取引日 " + day
                     + " · 上場対象 " + (scope == null ? "未確認" : scope.length())
-                    + " · 終値取得 " + prices.size()
+                    + " · 上場対象内の終値 " + scopedCloses
+                    + " · 取得元の全終値 " + prices.size()
                     + " · 厳格判定 " + measured.getInt("strict_assessed")
                     + " · 柔軟判定追加 " + measured.getInt("partial_assessed")
                     + " · 合計 " + measured.getInt("total_assessed")
