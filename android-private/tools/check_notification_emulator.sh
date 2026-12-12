@@ -37,6 +37,11 @@ reboot_emulator() {
 }
 
 grant_notifications
+if [[ ${RECOVERY_ONLY:-false} == true ]]; then
+  run_phase recovery market-recovery.txt
+  tr -d '\r' < "$RUNNER_TEMP/market-recovery.txt" | grep -x 'MARKET_WIFI_RECOVERY_OK'
+  exit 0
+fi
 if [[ ${COMPOSITE_ONLY:-false} == true ]]; then
   run_phase composite_tiers composite-tiers.txt
   tr -d '\r' < "$RUNNER_TEMP/composite-tiers.txt" | grep -x 'COMPOSITE_MONITORING=1 EVALUATED=1 FORMAL=1 ANDROID_DELIVERED=3 HISTORY=3'

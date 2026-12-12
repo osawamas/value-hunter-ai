@@ -3,6 +3,10 @@ name: Android silent notifications and history
 on:
   workflow_dispatch:
     inputs:
+      recovery_only:
+        description: Run the existing JPX and US network recovery assertions in isolation
+        type: boolean
+        default: false
       composite_only:
         description: Verify the monitoring to composite notification path only
         type: boolean
@@ -35,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON(inputs.composite_only && '[35]' || '[28,34,35]') }}
+        api: ${{ fromJSON(inputs.recovery_only && '[28,35]' || inputs.composite_only && '[35]' || '[28,34,35]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,6 +64,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           PROBE_API: ${{ matrix.api }}
+          RECOVERY_ONLY: ${{ inputs.recovery_only }}
           COMPOSITE_ONLY: ${{ inputs.composite_only }}
         with:
           api-level: ${{ matrix.api }}

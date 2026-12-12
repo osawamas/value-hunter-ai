@@ -176,7 +176,8 @@ public final class UsLiveCoverage {
         report.put("financial_targets", targets.length()).put("financial_processed", 0);
         var rows = new JSONArray();
         var checkpoint = new JSONObject().put("coverage_listing_date", day.toString())
-                .put("replay_condition_audit", true).put("host_replay_export", true)
+                .put("replay_condition_audit", true)
+                .put("host_replay_export", privateReplayExport())
                 .put("coverage_symbols", new JSONArray(scope)).put("results", rows);
         var deadline = Instant.now().plus(Duration.ofMinutes(useAlpaca ? 5 : 7));
         int processed = 0;
@@ -478,9 +479,8 @@ public final class UsLiveCoverage {
                 .getJSONObject("reference_screen");
         var recovered = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, originalRows, prices, rate, splits)
                 .getJSONObject("reference_screen");
-        return compareParallelOperating(day, "Alpaca SIP sample", hash, rows, prices,
+        var comparison = compareParallelOperating(day, "Alpaca SIP sample", hash, rows, prices,
                 new UsScreen.Fx(day, sample.getDouble("fx")), splits, new JSONObject())
-                .put("host_replay_before", export)
                 .put("minimum_evidence_comparison", minimum)
                 .put("sample_scope", targets.length()).put("fx_source", sample.optString("fx_source")).put("sample_targets", targets)
                 .put("fetch_holds", new JSONObject(fetchHolds)).put("sec_failures", sample.getJSONArray("failures"))
@@ -493,6 +493,23 @@ public final class UsLiveCoverage {
                 .put("original_cover_after", recovered.getJSONObject("diagnostics"))
                 .put("original_cover_meter_before", baseline.getJSONObject("meter_rows"))
                 .put("original_cover_meter_after", recovered.getJSONObject("meter_rows"));
+        if (privateReplayExport()) comparison.put("host_replay_before", export);
+        else {
+            var unresolved = new JSONObject();
+            var exported = export.getJSONArray("rows");
+            for (int i = 0; i < exported.length(); i++) {
+                var row = exported.getJSONObject(i);
+                if (!row.isNull("baseline_hold"))
+                    unresolved.put(row.getString("symbol"), row.getString("baseline_hold"));
+            }
+            comparison.put("baseline_holds_by_symbol", unresolved);
+        }
+        return comparison;
+    }
+
+    private static boolean privateReplayExport() {
+        return "true".equals(System.getenv("VH_PRIVATE_REPLAY_EXPORT"))
+                && !"true".equals(System.getenv("GITHUB_ACTIONS"));
     }
 
     private static JSONObject appendOriginalCover(JSONObject payload, UsFinancialFacts.Filing filing,
