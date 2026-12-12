@@ -1243,9 +1243,22 @@ final class UsReferenceDeliveryProbe {
     }
 
     private static void verifyResult(Context context, WorkerFactory factory, ListenableWorker.Result expected) {
-        var worker = TestWorkerBuilder.from(context, UsSecFinanceWorker.class, new SynchronousExecutor())
-                .setWorkerFactory(factory).build();
-        if (!expected.equals(worker.doWork())) throw new AssertionError("Unexpected SEC worker result");
+        // The worker now checks SEC identity before listing downloads. Its injected
+        // transport is offline, but the fixture must still meet that prerequisite.
+        var preferences = ScanWorker.prefs(context);
+        String savedContact = preferences.getString(SecAccess.CONTACT_KEY, null);
+        if (!preferences.edit().putString(SecAccess.CONTACT_KEY, "sec-probe@example.invalid").commit())
+            throw new AssertionError("Cannot configure offline SEC fixture");
+        try {
+            var worker = TestWorkerBuilder.from(context, UsSecFinanceWorker.class, new SynchronousExecutor())
+                    .setWorkerFactory(factory).build();
+            if (!expected.equals(worker.doWork())) throw new AssertionError("Unexpected SEC worker result");
+        } finally {
+            var restore = preferences.edit();
+            if (savedContact == null) restore.remove(SecAccess.CONTACT_KEY);
+            else restore.putString(SecAccess.CONTACT_KEY, savedContact);
+            restore.commit();
+        }
     }
 
     private static void writeClose(AtomicFile close, LocalDate day, int price, boolean extra) throws Exception {
