@@ -458,6 +458,7 @@ public final class UsLiveCoverage {
         long afterBaseline = System.nanoTime();
         var minimumAfter = UsDeviceFinancials.screen(day, "Alpaca SIP sample", hash, rows, prices, rate, splits, history)
                 .getJSONObject("reference_screen");
+        long afterCandidate = System.nanoTime();
         var scopeCodes = new JSONArray();
         for (int i = 0; i < targets.length(); i++) scopeCodes.put(targets.getJSONObject(i).getString("symbol"));
         var replay = new JSONObject().put("coverage_listing_date", day.toString()).put("coverage_symbols", scopeCodes)
@@ -473,7 +474,7 @@ public final class UsLiveCoverage {
                     value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         }
         var minimum = new JSONObject().put("before_ms", (afterBaseline - started) / 1_000_000)
-                .put("after_ms", (System.nanoTime() - afterBaseline) / 1_000_000)
+                .put("after_ms", (afterCandidate - afterBaseline) / 1_000_000)
                 .put("comparison_network_bytes", 0)
                 .put("price_history_rows", history.optJSONObject("one_year_price_ratio") == null ? 0
                         : history.getJSONObject("one_year_price_ratio").length())

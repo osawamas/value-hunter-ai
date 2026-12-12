@@ -286,6 +286,7 @@ jobs:
               "session": report["session"], "scope": report["sample_scope"],
               "closes": report["scoped_close_symbols"], "history": comparison["price_history_rows"],
               "fx_source": report["fx_source"],
+              "price_shock_candidates": [row["us_price_shock_candidates"] for row in (before, after)],
               "formal": [before["total_assessed"], after["total_assessed"]],
               "tiers": [[a+b for a,b in zip(row["strict_tiers"], row["flexible_tiers"])] for row in (before, after)],
               "changed": changed, "lost": sorted(first.keys() - last.keys()),

@@ -11,7 +11,7 @@ import time
 from urllib.request import Request, build_opener
 
 from us_alpaca_close_probe import collect, request_bars, split_audit
-from us_alpaca_history import pages
+from us_alpaca_history import pages, price_shock
 from us_finzdata_probe import NoRedirect
 from us_sec_original_cover import verify
 
@@ -101,22 +101,27 @@ def main(root, day, extended=False):
         raise ValueError("No SEC financial responses")
     sec_fetch_ms = round((time.monotonic() - started) * 1000)
     ratios = {}
+    shocks = {}
     cutoff = day - timedelta(days=365)
     try:
-        bars = pages(cutoff, day, scope,
+        bars = pages(cutoff, day, [*scope, "IWV"],
                      lambda start, end, symbols, token:
                      request_bars(start, end, symbols, "split", 7500, key, secret, token))
+        benchmark = {session: close for (code, session), close in bars.items() if code == "IWV"}
         for symbol in scope:
             sessions = sorted(session for code, session in bars if code == symbol)
             if len(sessions) >= 235 and sessions[0] <= cutoff + timedelta(days=7) and sessions[-1] == day:
                 close = bars[symbol, day]
                 ratios[symbol] = [str(close), format(close / bars[symbol, sessions[0]], ".8g")]
+            shock = price_shock([(session, bars[symbol, session]) for session in sessions], benchmark, day, benchmark)
+            if shock is not None:
+                shocks[symbol] = shock
     except (OSError, ValueError):
         pass  # The no-history comparison remains meaningful.
     root.write_text(json.dumps({"day": str(day), "targets": targets, "quotes": quotes, "splits": splits,
                                 "fx": fx, "fx_source": fx_source, "facts": facts, "failures": failures,
                                 "sec_fetch_ms": sec_fetch_ms,
-                                "history": {"date": str(day), "benchmark": "IWV", "one_year_price_ratio": ratios},
+                                "history": {"date": str(day), "benchmark": "IWV", "one_year_price_ratio": ratios, "price_shocks": shocks},
                                 "sec_and_fx_bytes": bytes_read}))
 
 
