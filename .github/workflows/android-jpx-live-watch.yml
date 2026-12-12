@@ -39,7 +39,8 @@ jobs:
     needs: initialize
     if: >-
       always() && !github.event.repository.private &&
-      ((github.event_name == 'pull_request' && needs.initialize.result == 'success') ||
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/chatgpt/fieldtest10-formal-coverage-20261210') ||
+       (github.event_name == 'pull_request' && needs.initialize.result == 'success') ||
        (github.event_name != 'pull_request' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 17
