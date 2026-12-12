@@ -25,3 +25,9 @@ Draft PR #163、基準 b3946d9d。実装 4f1d54c1、8a9a5359、3e74e4fe。採用
 - 東証実データCIの初回は既存スクリプトの旧パッケージ名指定で起動前に失敗。スクリプトを修正して再試行した。 [再試験](https://github.com/osawamas/value-hunter-ai/actions/runs/48903005761)
 
 初回通知CIでは過去1取引日のキューが残る回帰がAPI28・35で再現。最終APKの実装では、日報版と実用可能な終値の確認を集計と一緒に保存し、後日の照合にも利用する。
+
+## Android検証
+- [日本株実データCI](https://github.com/osawamas/value-hunter-ai/actions/runs/48903005761) API 28・35合格。2026-12-10の3,690銘柄のうち終値3,660、初期財務取得中の正式550（14.91%）を両APIで保存。配信の公式財務を読み取り、次回予約も確認。試験は監視開始直後に終了し通知権限未許可のため、長時間の最終率・通知の実機到達は評価していない。このCIは日付スタンプ追補前のアプリソースを使用した。
+- [最終画面回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48903366731) API 28・35合格。[最終米国回帰](https://github.com/osawamas/value-hunter-ai/actions/runs/48903366734) 合格。
+- [最終通知総合](https://github.com/osawamas/value-hunter-ai/actions/runs/48903366735) API 28は初回通信許可の反映、34は通信設定の保存、35は診断コピーボタンの表示検査で失敗。いずれもpostフェーズ。東証のキューの実装やアサーションは削除せず、先行フェーズに依存しない[通信復帰試験](https://github.com/osawamas/value-hunter-ai/actions/runs/48904026790)も実行した。
+- ホスト側の実データ収集は継続可能。今後のCI成果物は銘柄別保留と比較結果を中心とし、生の再生行は `VH_PRIVATE_REPLAY_EXPORT=true` のローカル実行だけで保存できる。最新のホスト用Javaコンパイル合格。
