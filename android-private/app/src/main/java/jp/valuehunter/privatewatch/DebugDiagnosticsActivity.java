@@ -123,7 +123,20 @@ public final class DebugDiagnosticsActivity extends Activity {
     }
 
     private void overview() {
-        List<JSONObject> all = DiagnosticLog.entries(this);
+        LinearLayout overviewBody = body;
+        var context = getApplicationContext();
+        new Thread(() -> {
+            List<JSONObject> entries = DiagnosticLog.entries(context);
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed() && body == overviewBody)
+                    renderDiagnosticSummary(overviewBody, entries);
+            });
+        }, "diagnostic-summary").start();
+        action(body, "エラー一覧を見る", () -> { filter = "ERROR"; showPage(1); }, true);
+        action(body, "共有レポート", () -> showPage(3), false);
+    }
+
+    private void renderDiagnosticSummary(LinearLayout summary, List<JSONObject> all) {
         int errors = 0, retry = 0, success = 0;
         for (JSONObject event : all) {
             switch (event.optString("level")) {
@@ -133,20 +146,20 @@ public final class DebugDiagnosticsActivity extends Activity {
             }
         }
         LinearLayout stats = row();
-        body.addView(stats);
+        summary.addView(stats, 0);
         stat(stats, "エラー", errors, RED);
         stat(stats, "再試行", retry, AMBER);
         stat(stats, "通常記録", success, GREEN);
-        heading(body, "最新の異常");
+        LinearLayout latest = column();
+        summary.addView(latest, 1);
+        heading(latest, "最新の異常");
         int shown = 0;
         for (JSONObject event : all) {
             if ("INFO".equals(event.optString("level"))) continue;
-            eventCard(body, event);
+            eventCard(latest, event);
             if (++shown == 5) break;
         }
-        if (shown == 0) body.addView(text("直近7日間のエラーは記録されていない", 15, INK, false));
-        action(body, "エラー一覧を見る", () -> { filter = "ERROR"; showPage(1); }, true);
-        action(body, "共有レポート", () -> showPage(3), false);
+        if (shown == 0) latest.addView(text("直近7日間のエラーは記録されていない", 15, INK, false));
     }
 
     private void listing() {
