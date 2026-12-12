@@ -48,6 +48,7 @@ public final class JpxWatchWorker extends Worker {
     private static final String TOKEN = "jpx_watch_token";
     private static final String BASELINE = "jpx_watch_baseline";
     private static final String LATEST = "jpx_watch_latest";
+    private static final String VERIFIED_CLOSE = "jpx_watch_verified_close";
     private static final String PROCESSED = "jpx_watch_processed";
     private static final String ALERTED = "jpx_watch_alerted";
     private static final String PENDING = "jpx_watch_pending";
@@ -128,7 +129,7 @@ public final class JpxWatchWorker extends Worker {
                 DiagnosticLog.requested(context, DiagnosticLog.Area.JPX, "日報・財務の定期更新");
                 scheduleFinance(work, 0);
             } else {
-                var reset = state.edit().remove(TOKEN).remove(BASELINE).remove(LATEST).remove(ALERTED).remove(PROCESSED)
+                var reset = state.edit().remove(TOKEN).remove(BASELINE).remove(LATEST).remove(VERIFIED_CLOSE).remove(ALERTED).remove(PROCESSED)
                         .remove(STATUS).remove(CHECKED_AT).remove(OUTCOME).remove(PENDING).remove(FINANCE_PENDING).remove(MarketUpdate.JPX.lastUpdate);
                 MarketFreshness.JPX.clear(reset);
                 MarketCoverage.JPX.clear(reset);
@@ -274,7 +275,8 @@ public final class JpxWatchWorker extends Worker {
             if (!financePass) {
                 synchronized (STATE_LOCK) {
                     if (!token.equals(state.getString(TOKEN, ""))) return Result.success();
-                    Result waiting = deliverPending(context, state, pendingAlerts(state), expected, null);
+                    Result waiting = deliverPending(context, state, pendingAlerts(state), expected,
+                            dateOrNull(state.getString(VERIFIED_CLOSE, "")));
                     if (waiting != null) return waiting;
                 }
             }
@@ -354,6 +356,8 @@ public final class JpxWatchWorker extends Worker {
                 var screen = comparison.screen(evidence.rights(), finance);
                 if (automaticFinance) stage("割安判定可能 " + screen.assessed() + "銘柄", started);
                 LocalDate date = comparison.latest().date();
+                LocalDate verifiedClose = !comparison.latest().edition().isEmpty()
+                        && JpxDailyCheck.hasUsableClose(comparison.latest().quotes(), comparison.latest().ambiguous()) ? date : null;
                 var baseline = dateOrNull(state.getString(BASELINE, ""));
                 var last = dateOrNull(state.getString(LATEST, ""));
                 var priorDay = expected == null ? null : JpxTradingDays.onOrBefore(date.minusDays(1));
@@ -363,6 +367,7 @@ public final class JpxWatchWorker extends Worker {
                     comparison.appendCoverage(partial, screen.assessed(), "\n", finance);
                     appendCandidates(partial, screen);
                     var preview = state.edit();
+                    if (verifiedClose != null) preview.putString(VERIFIED_CLOSE, verifiedClose.toString());
                     var meter = saveMeter(state, preview, comparison, screen, finance, evidence.rights(), JpxHistoryReference.load(getApplicationContext()));
                     recordAssessment(comparison, screen, meter, finance, null);
                     MarketCoverage.JPX.track(state, preview, coverage(comparison.latest(), screen,
@@ -370,7 +375,7 @@ public final class JpxWatchWorker extends Worker {
                             meter == null ? null : meter.rows()), true);
                     if (automaticFinance && state.getBoolean(ValueAlertPreview.LIVE, true)
                             && (last == null || !date.isBefore(last))
-                            && (expected == null || !date.isBefore(expected) || comparison.latest().universe() != null
+                            && (expected == null || !date.isBefore(expected) || verifiedClose != null
                                     && date.equals(JpxTradingDays.onOrBefore(expected.minusDays(1))))
                             && ScanWorker.alertsEnabled(context)) {
                         var pending = pendingAlerts(state);
@@ -385,7 +390,7 @@ public final class JpxWatchWorker extends Worker {
                             preview.putString(LATEST, date.toString()).putStringSet(ALERTED, alerted);
                         }
                         if (!preview.commit()) return Result.retry();
-                        var waiting = deliverPending(context, state, pending, expected, comparison.latest().universe() == null ? null : date);
+                        var waiting = deliverPending(context, state, pending, expected, verifiedClose);
                         if (waiting != null) return waiting;
                     } else {
                         preview.apply();
@@ -445,6 +450,7 @@ public final class JpxWatchWorker extends Worker {
                         .putString(BASELINE, savedBaseline.toString())
                         .putString(LATEST, date.toString()).putStringSet(ALERTED, alerted)
                         .putString(STATUS, summary.toString());
+                if (verifiedClose != null) update.putString(VERIFIED_CLOSE, verifiedClose.toString());
                 boolean financePending = screen.assessed() == 0 || screen.held() > 0
                         || finance.entries().size() < finance.budget();
                 update.putBoolean(FINANCE_PENDING, financePending);
@@ -486,7 +492,7 @@ public final class JpxWatchWorker extends Worker {
                     scheduleFinance(WorkManager.getInstance(context), nextFinance);
                     stage("財務の次回更新を予約", started);
                 }
-                Result waiting = deliverPending(context, state, pending, expected, comparison.latest().universe() == null ? null : date);
+                Result waiting = deliverPending(context, state, pending, expected, verifiedClose);
                 if (waiting != null) return waiting;
                 if (pending.length() == 0 && !state.edit().putString(PROCESSED, processed).commit()) {
                     return Result.retry();
