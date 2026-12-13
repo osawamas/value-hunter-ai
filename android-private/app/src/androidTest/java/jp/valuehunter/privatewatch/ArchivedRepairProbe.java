@@ -37,7 +37,7 @@ final class ArchivedRepairProbe {
     static String prepare(Context context) throws Exception {
         initialize(context);
         var state = ScanWorker.prefs(context);
-        var clear = state.edit();
+        var clear = state.edit().putString(SecAccess.CONTACT_KEY, "archive-probe@example.invalid");
         for (String key : state.getAll().keySet()) {
             if (key.startsWith("us_")) clear.remove(key);
         }
