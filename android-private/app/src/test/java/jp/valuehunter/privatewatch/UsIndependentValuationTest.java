@@ -295,6 +295,22 @@ public class UsIndependentValuationTest {
         assertNull(stage.evaluate(row, price, day, day.minusDays(1)).decision());
     }
 
+    @Test public void lossWithDeepBookDiscountAndGrowingCashDoesNotRequireFcf() throws Exception {
+        var row = issuer("ASSET", 123).put("profit", "-1");
+        var inputs = row.getJSONObject("independent_facts");
+        inputs.getJSONObject("book").put("sound_balance", true);
+        var cash = inputs.getJSONObject("cash_flow").put("sound_balance", true).put("prior", "80");
+        var day = LocalDate.parse("2026-12-10");
+        var price = new BigDecimal("3");
+        var stage = new UsIndependentValuation.Stage(new JSONArray().put(row), java.util.Map.of("ASSET", price),
+                day, java.util.Map.of());
+        assertEquals("loss_operating_asset_discount", stage.evaluate(row, price, day, null).decision().route());
+        cash.put("fcf", "-1");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+        cash.remove("fcf");
+        assertNull(stage.evaluate(row, price, day, day.minusDays(1)).decision());
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {

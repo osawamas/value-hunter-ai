@@ -113,6 +113,17 @@ final class CurrentCandidates {
             BigDecimal shares=positive(facts,"shares");
             BigDecimal cap=shares==null?null:close.multiply(shares);
             String per=multiple(cap,positive(facts,"profit"));
+            var evidence = state.getJSONObject("valuation_evidence");
+            var splits = evidence.optJSONObject("splits");
+            if (per.isEmpty() && points >= 0 && evidence.optInt("split_window_version") == 2 && splits != null) {
+                try {
+                    String split = splits.optString(code);
+                    per = UsIndependentValuation.reportedEpsMultiple(facts, close, LocalDate.parse(day),
+                            split.isEmpty() ? null : LocalDate.parse(split));
+                } catch (java.time.DateTimeException invalidSplit) {
+                    // Leave the multiple absent if the record cannot verify the share basis.
+                }
+            }
             String pbr=multiple(cap,positive(facts,"equity"));
             if(points<0 && (per.isEmpty() || pbr.isEmpty()))continue;
             if(rationale.isEmpty() && !per.isEmpty() && !pbr.isEmpty())

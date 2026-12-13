@@ -256,7 +256,7 @@ final class DiagnosticLog {
         if (snapshot == null) return "正式判定の詳細集計を保存待ち";
         String day;
         try {
-            day = java.time.LocalDate.parse(snapshot.optString("trading_date")).toString();
+            day = java.time.LocalDate.parse(snapshot.optString("trading_date", snapshot.optString("trading_date_et"))).toString();
         } catch (java.time.DateTimeException invalid) {
             return "正式判定の詳細集計の日付を確認できない";
         }
@@ -265,6 +265,18 @@ final class DiagnosticLog {
         int flexible = snapshot.optInt("formal_flexible_assessed", -1);
         int total = snapshot.optInt("total_assessed", -1);
         int closes = snapshot.optInt("closes", -1);
+        if (snapshot.optBoolean("progressive")) {
+            if (scope <= 0 || total < 0 || total > closes || closes > scope)
+                return day + " · 正式判定の詳細集計に不整合あり";
+            String dateStatus = day.equals(String.valueOf(coverageDay)) ? ""
+                    : "（現在の市場メーターとは取引日が未一致・未確認）";
+            return day + " · 保存済み正式判定の途中集計" + dateStatus
+                    + "\n監視対象 " + scope + " · 終値 " + closes
+                    + "\n正式判定合計 " + total + " / " + scope
+                    + String.format(Locale.ROOT, "（%.2f%%）", 100.0 * total / scope)
+                    + " · 未判定 " + (scope - total);
+        }
+
         if (scope <= 0 || strict < 0 || flexible < 0 || total < 0 || closes < 0
                 || (long) strict + flexible != total || total > closes || closes > scope
                 || snapshot.optInt("unassessed", -1) != scope - total) {

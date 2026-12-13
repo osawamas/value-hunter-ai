@@ -57,7 +57,7 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
                 startIfVisible();
             });
             opening.setOnInfoListener((active, what, extra) -> {
-                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) Log.i(TAG, "VH_WP100_VIDEO_FIRST_FRAME");
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) Log.i(TAG, "VH_WP100_VIDEO_FIRST_FRAME task=" + getTaskId());
                 if (what == MediaPlayer.MEDIA_INFO_VIDEO_TRACK_LAGGING)
                     Log.w(TAG, "VH_WP100_VIDEO_TRACK_LAGGING " + extra);
                 return false;
@@ -79,7 +79,9 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
         }
     }
 
-    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        Log.i(TAG, "VH_WP100_SURFACE task=" + getTaskId() + " buffer=" + width + "x" + height);
+    }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         rememberPosition();
@@ -90,13 +92,22 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
         if (!prepared || player == null || frame.getWidth() == 0 || frame.getHeight() == 0) return;
         int width = player.getVideoWidth(), height = player.getVideoHeight();
         if (width <= 0 || height <= 0) return;
-        double scale = Math.min((double)frame.getWidth() / width, (double)frame.getHeight() / height);
+        // The approved 1080x2460 export contains approximately 270px of dark padding
+        // at each end. Clip through the parent at playback time, preserving the source bytes.
+        int compositionHeight = width == 1080 && height == 2460 ? 1920 : height;
+        double scale = Math.min((double) frame.getWidth() / width, (double) frame.getHeight() / compositionHeight);
         var layout = (FrameLayout.LayoutParams) video.getLayoutParams();
         int fittedWidth = (int)Math.round(width * scale), fittedHeight = (int)Math.round(height * scale);
         if (layout.width == fittedWidth && layout.height == fittedHeight) return;
         layout.width = fittedWidth;
         layout.height = fittedHeight;
         video.setLayoutParams(layout);
+        video.post(() -> Log.i(TAG, "VH_WP100_GEOMETRY task=" + getTaskId()
+                + " window=" + getWindow().getDecorView().getWidth() + "x" + getWindow().getDecorView().getHeight()
+                + " parent=" + frame.getWidth() + "x" + frame.getHeight()
+                + " surface=" + video.getWidth() + "x" + video.getHeight()
+                + " position=" + video.getLeft() + "," + video.getTop()
+                + " scale=" + scale + " insets=" + video.getRootWindowInsets()));
     }
 
     private void startIfVisible() {

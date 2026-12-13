@@ -107,6 +107,11 @@ final class UsIndependentValuation {
         return results;
     }
 
+    static String reportedEpsMultiple(JSONObject row, BigDecimal price, LocalDate day, LocalDate split) {
+        return assess(row, price, day, split).stream().filter(result -> result.route().equals("reported_eps"))
+                .map(Result::multiple).findFirst().orElse("");
+    }
+
     private static void add(List<Result> results, String route, Signal signal, BigDecimal price, BigDecimal denominator) {
         if (denominator.signum() > 0) results.add(new Result(route, signal,
                 price.divide(denominator, 2, java.math.RoundingMode.HALF_UP).toPlainString()));
@@ -315,6 +320,10 @@ final class UsIndependentValuation {
             else if (quality && recentLoss && directHigh.isEmpty() && cash != null && cash.optBoolean("sound_balance")
                     && lossCashDiscount(metrics))
                 decision = new Decision("loss_with_cash_discount", true, 62);
+            else if (quality && recentLoss && directHigh.isEmpty()
+                    && supportsOperatingAssetDiscount(book, cash, metrics))
+                decision = new Decision("loss_operating_asset_discount", true, 62, 60, 1,
+                        "親会社純資産に対する株価の割引と、前年以上の営業CFを確認");
             else if (quality && !recentLoss && directHigh.isEmpty() && book != null && book.optBoolean("sound_balance")
                     && !book.optBoolean("preferred") && below(metrics, "book_value", .30)
                     && cash != null && cash.optBoolean("sound_balance") && below(metrics, "operating_cash_flow", 12.5))
@@ -577,6 +586,19 @@ final class UsIndependentValuation {
             var median = values.get(values.size() / 2);
             return median.signum() > 0 && median.multiply(BigDecimal.valueOf(6)).compareTo(price) >= 0
                     ? "normalized_earnings_recovery" : null;
+        }
+
+        private static boolean supportsOperatingAssetDiscount(JSONObject book, JSONObject cash,
+                JSONObject metrics) throws JSONException {
+            return book != null && cash != null
+                    && book.optBoolean("sound_balance") && cash.optBoolean("sound_balance")
+                    && !book.optBoolean("preferred") && !cash.optBoolean("preferred")
+                    && number(book, "shares").signum() > 0
+                    && number(book, "shares").compareTo(number(cash, "shares")) == 0
+                    && number(cash, "prior").signum() > 0
+                    && number(cash, "value").compareTo(number(cash, "prior")) >= 0
+                    && (!cash.has("fcf") || number(cash, "fcf").signum() > 0)
+                    && below(metrics, "book_value", 0.35) && below(metrics, "operating_cash_flow", 6);
         }
 
         static boolean lossCashDiscount(JSONObject metrics) throws JSONException {

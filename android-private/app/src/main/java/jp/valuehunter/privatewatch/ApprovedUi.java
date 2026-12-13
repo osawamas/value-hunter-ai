@@ -222,7 +222,8 @@ final class ApprovedUi {
                         .put("n", row.name() == null || row.name().isEmpty() ? row.code() : row.name())
                         .put("r", ValueAlertMeter.LABELS.indexOf(row.grade()) - 1)
                         .put("p", row.closeUsd()).put("yen", row.purchaseYen())
-                        .put("per", row.per()).put("pbr", row.pbr()).put("date", saved.date().toString()));
+                        .put("per", row.per()).put("pbr", row.pbr()).put("evidence", row.rationale())
+                        .put("date", saved.date().toString()));
             }
         } catch (IOException | JSONException unavailable) {
             // The existing loader keeps mismatched or incomplete sessions out of this display.
@@ -278,7 +279,8 @@ final class ApprovedUi {
                     if (stock != null) {
                         if (code.equals(stock.optString("n")) && !name.isEmpty()) stock.put("n", name);
                         if (saved.day().toString().equals(stock.optString("date"))) {
-                            stock.put("r", rank).put("evidence", row.score().evidence());
+                            stock.put("r", rank);
+                            if (!row.score().evidence().isBlank()) stock.put("evidence", row.score().evidence());
                         }
                     } else {
                         stocks.put(new JSONObject().put("code", code).put("n", name.isEmpty() ? code : name)

@@ -38,6 +38,17 @@ public final class DiagnosticLogTest {
         org.junit.Assert.assertTrue(DiagnosticLog.assessmentSummary(snapshot, day).contains("不整合"));
     }
 
+    @Test public void progressiveUsAssessmentDisplaysPublishedTotal() throws Exception {
+        var day = java.time.LocalDate.of(2026, 12, 11);
+        var snapshot = new org.json.JSONObject().put("trading_date_et", day.toString())
+                .put("progressive", true).put("scope", 5067).put("closes", 4944)
+                .put("total_assessed", 1191);
+        org.junit.Assert.assertTrue(DiagnosticLog.assessmentSummary(snapshot, day)
+                .contains("1191 / 5067（23.51%）"));
+        snapshot.put("total_assessed", 5000);
+        org.junit.Assert.assertTrue(DiagnosticLog.assessmentSummary(snapshot, day).contains("不整合"));
+    }
+
     @Test public void unknownReasonKeysAreNotExported() throws Exception {
         var snapshot = new org.json.JSONObject().put("trading_date", "2026-12-08")
                 .put("scope", 3).put("closes", 3)
