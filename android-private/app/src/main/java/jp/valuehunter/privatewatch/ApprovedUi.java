@@ -88,6 +88,40 @@ final class ApprovedUi {
                 new ByteArrayInputStream(new byte[0]));
     }
 
+    private void loadStoredChart(JSONObject input) {
+        String code = input.optString("code");
+        String date = input.optString("date");
+        if (!code.matches("[A-Z0-9.$+^=/_-]{1,24}") || !date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) return;
+        var directory = activity.getNoBackupFilesDir();
+        new Thread(() -> {
+            var data = new JSONArray();
+            try {
+                var day = java.time.LocalDate.parse(date);
+                var file = new android.util.AtomicFile(new java.io.File(directory, "us-sec-financials.json"));
+                var scan = new JSONObject(new String(file.readFully(), java.nio.charset.StandardCharsets.UTF_8));
+                var evidence = scan.optJSONObject("valuation_evidence");
+                if (date.equals(scan.optString("day")) && evidence != null && evidence.optInt("split_window_version") == 2) {
+                    var store = new UsDailyHistoryStore(new java.io.File(directory, UsDailyWorker.PRIVATE_HISTORY_DIR).toPath());
+                    var current = store.read(day);
+                    String identity = UsListingHistory.sessionSecurityIds(directory, day).get(code);
+                    if (current != null && identity != null) {
+                        String splitDate = evidence.getJSONObject("splits").optString(code);
+                        var sessions = UsSecFinanceWorker.historySessions(day);
+                        var bars = new java.util.TreeMap<>(store.bars(sessions, code, identity, current.source()));
+                        for (var item : bars.entrySet()) {
+                            if (!splitDate.isEmpty() && item.getKey().toString().compareTo(splitDate) < 0) continue;
+                            data.put(new JSONArray().put(item.getKey().toString()).put(item.getValue().close()));
+                        }
+                    }
+                }
+            } catch (java.io.IOException | JSONException | RuntimeException unavailable) {
+                // Missing or unmatched stored data leaves the existing empty state.
+            }
+            String script = "receiveStoredChart(" + JSONObject.quote(code) + "," + JSONObject.quote(date) + "," + data + ")";
+            activity.runOnUiThread(() -> { if (!closed) view.evaluateJavascript(script, null); });
+        }, "approved-ui-chart").start();
+    }
+
     final class Commands {
         @JavascriptInterface public void request(String name, String json) {
             if (name == null || name.length() > 40 || json == null || json.length() > 2048) return;
@@ -101,7 +135,9 @@ final class ApprovedUi {
                     return;
                 }
                 try {
-                    activity.approvedAction(name, new JSONObject(json));
+                    var input = new JSONObject(json);
+                    if ("chart".equals(name)) loadStoredChart(input);
+                    else activity.approvedAction(name, input);
                 } catch (JSONException invalid) {
                     // Invalid bridge data cannot mutate device settings.
                 }
@@ -227,6 +263,8 @@ final class ApprovedUi {
                 var saved = ValueAlertPreview.history(state, market).latest();
                 if (saved == null) continue;
                 hasSession = true;
+                var savedPrices = market == ValueAlertPreview.Market.JPX
+                        ? DebugDiagnosticsActivity.savedPrices(activity, market, saved.day()) : java.util.Map.<String, String>of();
                 for (var member : saved.rows().entrySet()) {
                     var row = member.getValue();
                     int rank = row.score().level(thresholds) - 1;
@@ -246,6 +284,12 @@ final class ApprovedUi {
                         stocks.put(new JSONObject().put("code", code).put("n", name.isEmpty() ? code : name)
                                 .put("m", market.name()).put("r", rank).put("date", saved.day().toString())
                                 .put("evidence", row.score().evidence()));
+                        var latest = stocks.getJSONObject(stocks.length() - 1);
+                        String close = savedPrices.get(code);
+                        if (close != null && close.startsWith("JPY ")) {
+                            var price = new java.math.BigDecimal(close.substring(4));
+                            latest.put("p", price).put("yen", price.multiply(java.math.BigDecimal.valueOf(row.shares())));
+                        }
                     }
                 }
             }

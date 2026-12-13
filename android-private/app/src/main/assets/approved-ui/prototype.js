@@ -13,7 +13,27 @@ const title=(t,back='')=>`<div class="sectionTitle">${back?`<button data-go="${b
 const fmt=(v,u='')=>v==null?'未取得':esc(v)+u;
 const stockRow=(s,i,history=false)=>`<button class="stock" data-stock="${i}" style="--c:${rc[s.r]}"><strong>${history?s.t+'　':''}${esc(s.n)}</strong><span class="ranktext" style="color:${rc[s.r]}">${labels[s.r]}</span><small>${esc(s.m)} / ${esc(s.code)}　${s.p==null?'未取得':esc(s.p)} ${s.m==='JPX'?'円':'USD'}</small><span class="bad">${esc(s.loss)}</span>${s.evidence?'<small class="monitor-text">'+esc(s.evidence)+'</small>':''}</button>`;
 function listRows(){return stocks.map((s,i)=>({s,i})).filter(({s})=>(rankFilter==='all'||s.r===Number(rankFilter))&&(marketFilter==='all'||s.m===marketFilter)&&(!query||`${esc(s.n)} ${s.code}`.toLowerCase().includes(query.toLowerCase()))).map(({s,i})=>stockRow(s,i)).join('')||'<p>該当する銘柄はありません。</p>'}
+const storedCharts = new Map();
+function receiveStoredChart(code,date,points){
+  storedCharts.set(code+'@'+date,points);
+  const stock=stocks[selected];
+  if(route==='detail'&&stock&&stock.code===code&&stock.date===date)drawPage();
+}
 function chart(){
+  const stock=stocks[selected];
+  if(stock&&stock.m==='US'){
+    const key=stock.code+'@'+stock.date;
+    if(!storedCharts.has(key)){
+      storedCharts.set(key,[]);
+      native('chart',{code:stock.code,date:stock.date});
+    }
+    const data=storedCharts.get(key).filter(p=>Number.isFinite(Number(p[1]))&&Number(p[1])>0);
+    if(data.length>=2){
+      const prices=data.map(p=>Number(p[1])), low=Math.min(...prices), high=Math.max(...prices);
+      const path=prices.map((p,i)=>(8+304*i/(prices.length-1))+','+(92-80*(high===low?.5:(p-low)/(high-low)))).join(' ');
+      return '<svg role="img" aria-label="保存済み米国株価履歴" viewBox="0 0 320 100" width="100%"><polyline fill="none" stroke="#e9c56b" stroke-width="2" points="'+path+'"/></svg><p>保存済み '+esc(data[0][0])+' ～ '+esc(data[data.length-1][0])+'（'+data.length+'営業日、USD）</p>';
+    }
+  }
   return '<p>この期間の照合済み価格系列を表示できません。</p>';
 }
 function secContact(){
@@ -25,9 +45,10 @@ function secStatus(){
 function setting(k,l,d){return `<div class="setting"><label for="pref-${k}"><b>${l}</b><p>${d}</p></label><input id="pref-${k}" type="checkbox" data-pref="${k}" ${prefs[k]?'checked':''}></div>`}
 function drawPage(){if(route==='home')return;let h='';if(route==='analysis'||route==='found'){h=title(route==='analysis'?'銘柄分析':'発見銘柄')+panel('銘柄検索・絞り込み',`<div class="row3"><input class="search" id="stocksearch" placeholder="銘柄名・コード" aria-label="銘柄検索"><select id="marketfilter" aria-label="市場"><option value="all">全市場</option><option value="JPX">日本株</option><option value="US">米国株</option></select><select id="rankfilter" aria-label="割安度"><option value="all">全段階</option>${labels.map((l,i)=>`<option value="${i}">${l}</option>`).join('')}</select></div><p class="footnote">端末に保存された評価結果</p><div id="stockrows">${listRows()}</div>`)}else if(route==='detail'){const s=stocks[selected];if(!s){go(detailFrom);return}h=title('銘柄詳細分析',detailFrom)+panel(`${esc(s.m)} / ${esc(s.code)}`,`<h2 style="color:#fff;margin-top:8px">${esc(s.n)}</h2><div class="row3" style="justify-content:space-between"><b style="font-size:28px">${s.p==null?'未取得':esc(s.p)} ${s.m==='JPX'?'円':'USD'}</b><b class="bad">${esc(s.loss)}</b><b style="color:${rc[s.r]}">${labels[s.r]}</b></div><p>購入目安：${fmt(s.yen,'円')}</p>`)+`<div class="row3">${['概要','判定根拠','リスク・取得状況'].map(t=>`<button data-tab="${t}" class="${t===detailTab?'selected':''}">${t}</button>`).join('')}</div>`;if(detailTab==='概要')h+=panel('株価推移',`<div class="row3">${['1ヶ月','3ヶ月','1年','5年'].map(t=>`<button data-period="${t}" class="${t===period?'selected':''}">${t}</button>`).join('')}</div>${chart()}`)+panel('主要財務指標',`<div class="cards">${[['PER',fmt(s.per,'倍')],['PBR',fmt(s.pbr,'倍')],['ROE',fmt(s.roe,'%')],['自己資本比率','未取得']].map(a=>`<div class="metric">${a[0]}<b>${a[1]}</b></div>`).join('')}</div>`);else if(detailTab==='判定根拠')h+=panel('判定根拠',s.evidence ? '<p>'+esc(s.evidence)+'</p>' : '<p>この判定経路の根拠は保存されていません。</p>');else h+=panel('注意すべきリスク','<p class="bad">リスクの個別資料がない項目は未取得と表示します。</p>')+panel('データ取得状況',`<p>株価：${s.p==null?'未取得':'保存済み'}</p><p>財務：${s.per==null?'未取得':'保存済み'}</p><p>保存日：${esc(s.date||"未取得")}</p>`)}else if(route==='history'){h=title('通知履歴')+panel('当日＋過去3日間',[0,1,2,3].map(d=>`<div class="historyday">${d===0?'今日':d+'日前'}</div><div class="timeline">${eventRows(d)}</div>`).join(''))+panel('過去の通知','<button data-native="history">保存した7日間の履歴</button>')}else if(route==='report'||route==='diagnostics'){
 h=title(route==='report'?'監視レポート':'診断')+
+(route==='diagnostics'?'<button style="display:block;width:100%" data-native="diagnostics">端末の詳細診断</button>':'')+
 panel('現在の処理', '<p class="green">'+esc(snapshot.phase)+'</p>')+
 panel('市場別稼働状況', '<div class="monitor-text">'+esc(snapshot.markets.map(m=>m.summary).join('\n\n'))+'</div>')+
-panel('詳細稼働ログ', '<div class="monitor-text">'+esc(snapshot.log)+'</div><button data-native="diagnostics">端末の詳細診断</button><button data-native="jpxIssuerReferences">日本株の参考候補</button>');
+panel('詳細稼働ログ', '<div class="monitor-text">'+esc(snapshot.log)+'</div>'+(route==='report'?'<button data-native="diagnostics">端末の詳細診断</button>':'')+'<button data-native="jpxIssuerReferences">日本株の参考候補</button>');
 }else if(route==='settings'){h=title('システム設定')+panel('MARKET　監視・投資条件',setting('jp','日本株','JPXを監視対象とする')+'<p>米国監視は相場通信の設定に従います。</p>'+`<div class="setting"><label for="budget">投資予算上限（円）<p>100株優先・単元未満株対応</p></label><output>100,000 円（固定）</output></div>`)+panel('NETWORK　通信制御',setting('wifi','Wi-Fi接続時のみ更新','従量制回線の通信を抑制')+setting('stop','相場監視の全通信を停止','相場通信と定期取得を停止する'))+panel('SEC　米国株財務',secContact())+panel('ALERT　通知設定',setting('notify','割安銘柄の無音通知','既存の三段階通知')+setting('wake','通知時に画面を点灯','端末の対応状況に従います')+ '<button data-native="settings">詳細設定・通知テスト</button>' )+panel('DISPLAY　画面表示',setting('motion','軽量アニメーション','レーダー等の動きを切り替える')+setting('keep','サイネージのスリープ防止','全画面表示中に適用')+`<div class="row3"><button data-go="signage">サイネージ表示</button><button data-go="report">稼働ログ</button></div>`)+panel('保存状態','<p>既存の端末設定を利用します。</p>')}sub.innerHTML=`<div class="page">${h}</div>`;if($('stocksearch')){$('stocksearch').value=query;$('marketfilter').value=marketFilter;$('rankfilter').value=rankFilter;$('stocksearch').oninput=e=>{query=e.target.value;$('stockrows').innerHTML=listRows()};$('marketfilter').onchange=e=>{marketFilter=e.target.value;$('stockrows').innerHTML=listRows()};$('rankfilter').onchange=e=>{rankFilter=e.target.value;$('stockrows').innerHTML=listRows()}}}
 let detailFrom='found';function go(r){if(r==='signage'){go('home');if(!sign)originalSign();return}if(sign)originalSign();route=r;home.hidden=r!=='home';sub.hidden=r==='home';document.querySelectorAll('.nav button').forEach((b,i)=>b.classList.toggle('on',navRoutes[i]===(r==='detail'?detailFrom:r)));drawPage();(r==='home'?home:sub).scrollTop=0;}
 const navRoutes=['home','analysis','found','history','settings','signage','report'];const originalSign=toggleSign;function signGo(){if(route!=='home')go('home');originalSign()}

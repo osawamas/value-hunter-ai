@@ -46,6 +46,16 @@ public final class SplashActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (Intent.ACTION_MAIN.equals(getIntent().getAction())
+                && getIntent().hasCategory(Intent.CATEGORY_LAUNCHER) && !isTaskRoot()) {
+            finish();
+            return;
+        }
+        if (state != null) {
+            startActivity(new Intent(this, MainActivity.class));
+            finish();
+            return;
+        }
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
         if (android.os.Build.MANUFACTURER.equalsIgnoreCase("OUKITEL")

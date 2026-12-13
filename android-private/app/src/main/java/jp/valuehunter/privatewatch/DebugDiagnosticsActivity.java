@@ -374,7 +374,7 @@ public final class DebugDiagnosticsActivity extends Activity {
         }, "saved-report").start();
     }
 
-    private static java.util.Map<String, String> savedPrices(android.content.Context context,
+    static java.util.Map<String, String> savedPrices(android.content.Context context,
             ValueAlertPreview.Market market, java.time.LocalDate day) {
         var prices = new java.util.HashMap<String, String>();
         try {
