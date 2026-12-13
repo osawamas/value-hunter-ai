@@ -3,6 +3,7 @@ from csv import DictReader
 from datetime import date, timedelta
 from decimal import Decimal
 import hashlib
+from http.client import IncompleteRead
 import json
 import os
 import re
@@ -56,8 +57,16 @@ def main(root, day, extended=False, broaden=False):
 
     def read(url):
         nonlocal bytes_read
-        with build_opener(NoRedirect()).open(Request(url, headers={"User-Agent": agent}), timeout=12) as res:
-            content = res.read(16_000_001)
+        for attempt in range(2):
+            try:
+                with build_opener(NoRedirect()).open(Request(url, headers={"User-Agent": agent}), timeout=12) as res:
+                    content = res.read(16_000_001)
+                break
+            except IncompleteRead as truncated:
+                bytes_read += len(truncated.partial)
+                if attempt:
+                    raise OSError("SEC response truncated twice") from truncated
+                time.sleep(1)
         bytes_read += len(content)
         if len(content) > 16_000_000:
             raise ValueError("Response exceeds limit")
