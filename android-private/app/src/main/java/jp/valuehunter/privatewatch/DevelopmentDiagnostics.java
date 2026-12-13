@@ -191,14 +191,24 @@ final class DevelopmentDiagnostics {
         var estimated = ledger == null ? null : ledger.optJSONObject("estimated_value");
         var provisional = index(estimated == null ? null : estimated.optJSONArray("candidates"));
         var shocks = diagnostics == null ? null : diagnostics.optJSONObject("us_price_first_discovery_by_symbol");
-        var observations = index(screen == null ? null : screen.optJSONArray("observations"));
+        var formallyScreened = new java.util.HashSet<String>();
+        if (dated && ledger != null && UsReferenceAlerts.hasTradeDateFx(ledger,
+                java.time.LocalDate.parse(scan.getString("day")))) {
+            for (var entry : UsReferenceAlerts.read(ledger).rows().entrySet()) {
+                String code = entry.getKey();
+                if (scope.contains(code) && closes.containsKey(code)
+                        && UsSecFinanceWorker.formallyScreened(byResult.get(code), entry.getValue())) {
+                    formallyScreened.add(code);
+                }
+            }
+        }
         var splitSource = scan.optJSONObject("valuation_evidence");
         var splits = splitSource == null ? null : splitSource.optJSONObject("splits");
         put(zip, "us-run.json", select(scan, Set.of("trading_date_et", "day", "coverage_listing_date",
                 "cursor", "reused", "meter_evidence_version", "history_summary", "hash"))
                 .put("scope_same_session", dated).put("scope_rows", scope.size()).toString());
         if (ledger != null && ledger.optBoolean("progressive")) {
-            long formal = observations.keySet().stream().filter(scope::contains).filter(closes::containsKey).count();
+            int formal = formallyScreened.size();
             put(zip, "us-summary.json", new JSONObject().put("progressive", true)
                     .put("scope", scope.size()).put("total_assessed", formal).toString());
         } else if (diagnostics != null)
@@ -235,8 +245,7 @@ final class DevelopmentDiagnostics {
                     row.put("score", new JSONArray().put(score.optInt(0)).put(score.optInt(1)).put(score.optInt(2)).put(score.optInt(3)));
             }
             var score = row.optJSONArray("score");
-            var observation = observations.get(code);
-            boolean formal = observation != null && closes.containsKey(code);
+            boolean formal = formallyScreened.contains(code);
             row.put("status", formal ? "formal" : provisional.containsKey(code) ? "provisional"
                     : shocks != null && shocks.has(code) ? "exploration" : "unassessed");
             if (score != null && formal) row.put("default_tier", new ValueAlertMeter.Score(

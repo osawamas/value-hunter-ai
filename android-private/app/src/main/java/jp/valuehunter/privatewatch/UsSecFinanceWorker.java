@@ -692,6 +692,11 @@ public final class UsSecFinanceWorker extends Worker {
         }
     }
 
+    static boolean formallyScreened(JSONObject financial, UsReferenceAlerts.Observation observation) {
+        return observation != null && (financial == null || !financial.optBoolean("partial_value")
+                || "partial_assessed".equals(observation.status()));
+    }
+
     static MarketCoverage.Snapshot coverage(JSONObject scan, Set<String> closes) throws JSONException {
         return coverage(scan, closes, null);
     }
@@ -725,7 +730,7 @@ public final class UsSecFinanceWorker extends Worker {
                 var row = results.getJSONObject(index);
                 var observation = observations.get(row.getString("symbol"));
                 if (row.optBoolean("partial_value")
-                        && (observation == null || !"partial_assessed".equals(observation.status()))) {
+                        && !formallyScreened(row, observation)) {
                     screened.remove(row.getString("symbol"));
                     reasons.put(row.getString("symbol"), MarketCoverage.Reason.FINANCIALS);
                 } else if (UsDeviceFinancials.nonPositiveFinancials(row)) {
