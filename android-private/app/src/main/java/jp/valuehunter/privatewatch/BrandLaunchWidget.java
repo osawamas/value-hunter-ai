@@ -22,8 +22,9 @@ public final class BrandLaunchWidget extends AppWidgetProvider {
     private static void update(Context context,AppWidgetManager manager,int id) {
         RemoteViews remote=new RemoteViews(context.getPackageName(),R.layout.brand_widget);
         remote.setImageViewBitmap(R.id.brand_widget_image,draw(context));
-        Intent open=new Intent(context,SplashActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent open=context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+        if (open == null) return;
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         int flags=PendingIntent.FLAG_UPDATE_CURRENT;
         if(Build.VERSION.SDK_INT>=23)flags|=PendingIntent.FLAG_IMMUTABLE;
         remote.setOnClickPendingIntent(R.id.brand_widget_image,

@@ -491,7 +491,7 @@ final class NotificationDeliveryProbe {
     private static String exerciseSplashRendererFailure(Instrumentation instrumentation) throws Exception {
         if (android.os.Build.VERSION.SDK_INT < 29) return "VH_RENDERER_TERMINATION_UNAVAILABLE";
         var context = instrumentation.getTargetContext();
-        var splashMonitor = instrumentation.addMonitor(SplashActivity.class.getName(), null, false);
+        var splashMonitor = instrumentation.addMonitor(LegacySplashActivity.class.getName(), null, false);
         var mainMonitor = instrumentation.addMonitor(MainActivity.class.getName(), null, false);
         try {
             shell(instrumentation, "am start -W -f 0x10008000 -n "

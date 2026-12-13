@@ -57,7 +57,13 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
                 startIfVisible();
             });
             opening.setOnInfoListener((active, what, extra) -> {
-                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) Log.i(TAG, "VH_WP100_VIDEO_FIRST_FRAME task=" + getTaskId());
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    String event = "VH_WP100_VIDEO_FIRST_FRAME task=" + getTaskId();
+                    Log.i(TAG, event);
+                    var context = getApplicationContext();
+                    new Thread(() -> DiagnosticLog.record(context, DiagnosticLog.Area.STARTUP, event),
+                            "wp100-first-frame").start();
+                }
                 if (what == MediaPlayer.MEDIA_INFO_VIDEO_TRACK_LAGGING)
                     Log.w(TAG, "VH_WP100_VIDEO_TRACK_LAGGING " + extra);
                 return false;
@@ -139,7 +145,7 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
         if (finished || isFinishing() || isDestroyed()) return;
         finished = true;
         frame.removeCallbacks(timeout);
-        startActivity(new Intent(this, MainActivity.class));
+        if (isTaskRoot()) startActivity(new Intent(this, MainActivity.class));
         overridePendingTransition(0, 0);
         finish();
     }

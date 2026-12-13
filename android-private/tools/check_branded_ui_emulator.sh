@@ -83,6 +83,32 @@ capture_opening() {
 capture_opening portrait 0
 capture_opening landscape 1
 set_rotation 0
+if (( PROBE_API >= 35 )); then
+    adb shell input keyevent KEYCODE_HOME
+    sleep 1
+    size=$(adb shell wm size | tail -1 | awk '{print $NF}' | tr -d '\r')
+    width=${size%x*}
+    height=${size#*x}
+    adb shell input swipe "$(( width / 2 ))" "$(( height * 9 / 10 ))" "$(( width / 2 ))" "$(( height / 5 ))" 350
+    adb shell uiautomator dump /sdcard/vh-launcher.xml >/dev/null
+    read -r icon_x icon_y < <(adb exec-out cat /sdcard/vh-launcher.xml | python3 -c '
+import re, sys, xml.etree.ElementTree as ET
+for n in ET.parse(sys.stdin).iter("node"):
+    if n.get("text") == "他力本願寺VH" or n.get("content-desc") == "他力本願寺VH":
+        x1,y1,x2,y2=map(int,re.findall(r"\d+", n.attrib["bounds"]))
+        print((x1+x2)//2, (y1+y2)//2)
+        break
+else:
+    sys.exit("Launcher icon missing from app drawer")
+')
+    before=$(adb logcat -d -s 'VhCinematic:I' | grep -c 'MainActivity task=.* open ')
+    adb shell input tap "$icon_x" "$icon_y"
+    sleep 7
+    adb shell dumpsys activity activities | grep -E '(topResumedActivity|mResumedActivity).*jp.valuehunter.privatewatch.*MainActivity'
+    after=$(adb logcat -d -s 'VhCinematic:I' | grep -c 'MainActivity task=.* open ')
+    test "$after" = "$before"
+    echo "Launcher tap restored home with zero additional opening transitions"
+fi
 # Wait for the actual home screen, including the first-run communication choice.
 home_ready=false
 # UIAutomator can return a null root while WebView or rotation is settling.

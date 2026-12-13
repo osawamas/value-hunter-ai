@@ -115,8 +115,31 @@ public final class MainActivity extends Activity {
         render();
     };
 
+    private boolean opening;
+
+    private boolean launcherEntry(Intent intent) {
+        var component = intent.getComponent();
+        return component != null && component.getClassName().equals("jp.valuehunter.privatewatch.SplashActivity");
+    }
+
+    private void recordLaunch(String event) {
+        var context = getApplicationContext();
+        String entry = "MainActivity task=" + getTaskId() + " " + event;
+        android.util.Log.i("VhCinematic", entry);
+        MARKET_SETTINGS.execute(() -> DiagnosticLog.record(context, DiagnosticLog.Area.STARTUP, entry));
+    }
+
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        boolean launcher = launcherEntry(getIntent());
+        opening = launcher && saved == null && isTaskRoot()
+                && getIntent().getStringExtra("focus") == null;
+        recordLaunch("create launcher=" + launcher + " root=" + isTaskRoot()
+                + " restored=" + (saved != null) + " opening=" + opening);
+        if (launcher && saved == null && !isTaskRoot()) {
+            finish();
+            return;
+        }
         getWindow().setStatusBarColor(FOREST);
         getWindow().setNavigationBarColor(PAGE);
         getWindow().getDecorView().setSystemUiVisibility(0);
@@ -352,6 +375,18 @@ public final class MainActivity extends Activity {
         }
     }
 
+    @Override protected void onPostResume() {
+        super.onPostResume();
+        if (!opening || isFinishing()) return;
+        opening = false;
+        boolean wp100 = android.os.Build.MANUFACTURER.equalsIgnoreCase("OUKITEL")
+                && android.os.Build.MODEL.replaceAll("[^A-Za-z0-9]", "").toUpperCase(java.util.Locale.ROOT)
+                        .startsWith("WP100TITAN");
+        recordLaunch("open " + (wp100 ? "Wp100VideoSplashActivity" : "LegacySplashActivity"));
+        startActivity(new Intent(this, wp100 ? Wp100VideoSplashActivity.class : LegacySplashActivity.class));
+        overridePendingTransition(0, 0);
+    }
+
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         if (valueMeterDialog != null && valueMeterDialog.isShowing() && valueMeterDraft != null) {
@@ -362,6 +397,7 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        recordLaunch("reuse launcher=" + launcherEntry(intent) + " opening=false");
         scrollToFocus(intent.getStringExtra("focus"));
     }
     private void scrollToFocus(String focus) {
@@ -381,6 +417,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        if (isFinishing()) return;
         renderActive = true;
         render();
         state.registerOnSharedPreferenceChangeListener(onChange);
@@ -574,6 +611,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (isFinishing()) return;
         resumePendingAlerts();
         if (approvedSignage) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         render();
@@ -583,7 +621,7 @@ public final class MainActivity extends Activity {
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         renderActive = false;
         renderHandler.removeCallbacks(pendingRender);
-        state.unregisterOnSharedPreferenceChangeListener(onChange);
+        if (state != null) state.unregisterOnSharedPreferenceChangeListener(onChange);
         MarketNetwork.removeListener(onRouteChange);
         MarketUpdate.removeListener(onRouteChange);
         super.onStop();

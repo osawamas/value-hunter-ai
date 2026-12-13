@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 src=android-private/app/src/main/java/jp/valuehunter/privatewatch
 manifest=android-private/app/src/main/AndroidManifest.xml
-required=(BrandEmblem BrandHeader BrandNav BrandLaunchWidget SplashActivity
+required=(BrandEmblem BrandHeader BrandNav BrandLaunchWidget LegacySplashActivity
   MainActivity CurrentCandidatesActivity RecentAlertsActivity DebugDiagnosticsActivity
   MarketNetwork ScanWorker JpxWatchWorker UsDailyWorker UsSecFinanceWorker
   NotificationScreenWake NotificationHistory ValueAlertMeter ValueAlertPreview
@@ -15,7 +15,7 @@ grep -Fq 'BrandHeader.create(this)' "$src/MainActivity.java"
 grep -Fq 'BrandNav.create(this' "$src/MainActivity.java"
 grep -Fq 'getStringExtra("focus")' "$src/MainActivity.java"
 grep -Fq 'BrandEmblem.create' "$src/BrandHeader.java"
-grep -Fq 'brand_splash.webp' "$src/SplashActivity.java"
+grep -Fq 'brand_splash.webp' "$src/LegacySplashActivity.java"
 grep -Fq 'brand_widget_approved_01.webp' "$src/BrandLaunchWidget.java"
 grep -Fq 'setOnClickPendingIntent' "$src/BrandLaunchWidget.java"
 grep -Fq 'android:targetCellWidth="2" android:targetCellHeight="1"' android-private/app/src/main/res/xml/brand_widget_info.xml
