@@ -425,7 +425,7 @@ final class JpxDailyCheck {
                     score = history.corroborateEarnings(code, day, close, eps, rights);
                     var peer = peerEarningsScore(code, annual, report, finance, rights, history, close, eps);
                     if (peer != null && score == null) score = peer;
-                    else if (peer != null) score = new ValueAlertMeter.Score(78, 2, 3);
+                    else if (peer != null) score = new ValueAlertMeter.Score(78, 2, 3, "実績利益に対する株価の割引を過去の価格推移と同業比較で確認");
                 }
                 if (history.operatingPeersEnabled() && (score == null || score.ceiling() == 0)
                         && operatingShareCountVerified(code, entry.checkedThrough(), day, finance.updates())) {
@@ -459,7 +459,7 @@ final class JpxDailyCheck {
                     || facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.60"))) < 0) return null;
             // Margins and operating trends use issuer totals. The history independently
             // verifies its own share basis, and no financial multiple uses a share count.
-            return new ValueAlertMeter.Score(65, 1, 4);
+            return new ValueAlertMeter.Score(65, 1, 4, "営業CF・営業利益が前年以上、営業CFは売上の15%以上、純資産は総資産の60%以上。株式基準を照合できた株価推移を使用");
         }
 
         // Diagnostic-only corroboration: issuer totals are not a price anchor.
@@ -552,16 +552,20 @@ final class JpxDailyCheck {
 
         static ValueAlertMeter.Score operatingPeerGrade(JpxAnnualSummary.OperatingFacts facts,
                 BigDecimal cashYield, boolean historyConfirmed) {
-            if (!historyConfirmed) return new ValueAlertMeter.Score(65, 1, 3);
+            String evidence = "同業比で低い売上倍率、営業CF利回り "
+                    + cashYield.movePointRight(2).setScale(1, RoundingMode.HALF_UP).toPlainString()
+                    + "%、黒字の営業利益";
+            if (!historyConfirmed) return new ValueAlertMeter.Score(65, 1, 3, evidence);
+            evidence += "、照合済みの株価回復履歴";
             boolean expandingProfit = facts.priorProfit() != null && facts.priorProfit().signum() > 0
                     && facts.operatingProfit().compareTo(facts.priorProfit()) > 0;
             boolean expandingCash = facts.priorCashFlow() != null && facts.priorCashFlow().signum() > 0
                     && facts.cashFlow().compareTo(facts.priorCashFlow()) >= 0;
             if (expandingProfit && expandingCash && cashYield.compareTo(new BigDecimal("0.25")) >= 0
                     && facts.netAssets().compareTo(facts.assets().multiply(new BigDecimal("0.60"))) >= 0) {
-                return new ValueAlertMeter.Score(88, 3, 5);
+                return new ValueAlertMeter.Score(88, 3, 5, evidence + "、営業利益増加・営業CF維持");
             }
-            return new ValueAlertMeter.Score(78, 2, 4);
+            return new ValueAlertMeter.Score(78, 2, 4, evidence);
         }
 
         private static BigDecimal peerMedian(java.util.ArrayList<BigDecimal> values) {
