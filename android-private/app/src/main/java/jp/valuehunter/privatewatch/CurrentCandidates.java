@@ -38,6 +38,7 @@ final class CurrentCandidates {
         var state=new JSONObject(new String(new AtomicFile(new File(dir,
                 "us-sec-financials.json")).readFully(),StandardCharsets.UTF_8));
         var ledger=state.optJSONObject("ledger");
+        if(ledger==null)ledger=state.optJSONObject("progressive_ledger");
         if(ledger==null)throw new IOException("SEC財務の最終判定待ち（取得済み情報は保持中）");
         String closeHash=UsReferenceAlerts.sha256(raw);
         String day=quote.getString("trading_date_et");
@@ -57,7 +58,8 @@ final class CurrentCandidates {
 
     static Snapshot parse(JSONObject quote,JSONObject state,Map<String,String> names,
                           ValueAlertMeter.Thresholds thresholds) throws JSONException {
-        JSONObject ledger=state.getJSONObject("ledger");
+        JSONObject ledger=state.optJSONObject("ledger");
+        if(ledger==null)ledger=state.getJSONObject("progressive_ledger");
         JSONObject screen=ledger.getJSONObject("reference_screen");
         String day=quote.getString("trading_date_et");
         if(!day.equals(ledger.getString("trading_date_et"))

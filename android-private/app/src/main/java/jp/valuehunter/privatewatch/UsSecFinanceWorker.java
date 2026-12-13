@@ -286,6 +286,14 @@ public final class UsSecFinanceWorker extends Worker {
                 }
                 if (networkStopped()) return paused();
                 if (position < targets.length()) {
+                    try {
+                        publishProgressive(context, preferences, checkpoint, closeFile, scan, results,
+                                day, provider, hash, prices, priceHistory);
+                    } catch (IOException | JSONException unavailable) {
+                        DiagnosticLog.recordError(context, DiagnosticLog.Area.US_FINANCE,
+                                "SEC途中判定", unavailable);
+                    }
+                    if (networkStopped()) return paused();
                     enqueue(context, ExistingWorkPolicy.APPEND_OR_REPLACE);
                     return Result.success();
                 }
@@ -324,6 +332,8 @@ public final class UsSecFinanceWorker extends Worker {
                         "米国株価履歴 · " + priceHistory.source() + " · 取引日 " + day
                                 + " · " + scan.optString("history_summary", "蓄積・照合待ち"));
                 scan.put("ledger", ledger).remove("retained_ledger");
+                scan.remove("progressive_ledger");
+                scan.remove("progressive_evaluated");
                 if (day.toString().equals(scan.optString("coverage_listing_date"))) {
                     try {
                         var summary = UsDeviceFinancials.scopedAssessment(day, provider, hash, scan, prices, fx, splits, priceHistory.data());
@@ -457,6 +467,83 @@ public final class UsSecFinanceWorker extends Worker {
             // An explicit contact-settings save schedules a fresh attempt instead.
             return secAccessDenied ? Result.success() : Result.retry();
         }
+    }
+
+    private void publishProgressive(Context context, SharedPreferences prefs, AtomicFile checkpoint,
+                                    AtomicFile quoteFile, JSONObject scan, JSONArray results,
+                                    LocalDate day, String provider, String hash, Map<String, BigDecimal> prices,
+                                    PriceHistory history) throws IOException, JSONException {
+        if (scan.has("ledger") || scan.has("retained_ledger") || results.length() == 0) return;
+        int evaluated = scan.optInt("progressive_evaluated");
+        var ledger = scan.optJSONObject("progressive_ledger");
+        // First usable batch immediately. Later batches amortize screen and preference writes.
+        if (ledger == null || results.length() - evaluated >= 100) {
+            long started = android.os.SystemClock.elapsedRealtime();
+            var evidence = scan.optJSONObject("valuation_evidence");
+            if (evidence == null || evidence.optInt("split_window_version") != 2) {
+                var fx = tradeDateFx(new JSONArray(download.get(
+                        FX + "&from=" + day.minusDays(UsScreen.FX_LOOKBACK_DAYS) + "&to=" + day)), day);
+                evidence = new JSONObject().put("fx_rate", fx.yenPerDollar())
+                        .put("splits", splitEvidence(scan, day)).put("split_window_version", 2);
+                scan.put("valuation_evidence", evidence);
+            }
+            if (networkStopped()) return;
+            var delta = new JSONArray();
+            var deltaPrices = new java.util.HashMap<String, BigDecimal>();
+            for (int index = evaluated; index < results.length(); index++) {
+                var row = results.getJSONObject(index);
+                String symbol = row.getString("symbol");
+                if (!prices.containsKey(symbol)) continue;
+                delta.put(row);
+                deltaPrices.put(symbol, prices.get(symbol));
+            }
+            var splits = new java.util.HashMap<String, LocalDate>();
+            var dates = evidence.getJSONObject("splits");
+            for (String symbol : deltaPrices.keySet())
+                if (dates.has(symbol)) splits.put(symbol, LocalDate.parse(dates.getString(symbol)));
+            var change = UsDeviceFinancials.screen(day, provider, hash, delta, deltaPrices,
+                    new UsScreen.Fx(day, evidence.getDouble("fx_rate")), splits, history.data());
+            ledger = mergeProgressive(ledger, change);
+            scan.put("progressive_ledger", ledger).put("progressive_evaluated", results.length());
+            UsDailyWorker.writeSnapshot(checkpoint, scan);
+            DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+                    "SEC途中判定 · 対象 " + delta.length() + "件 · 累計評価 " + results.length()
+                            + "件 · " + (android.os.SystemClock.elapsedRealtime() - started) + "ms");
+        }
+        synchronized (UsDailyWorker.QUOTE_LOCK) {
+            if (networkStopped() || !hash.equals(UsReferenceAlerts.sha256(quoteFile.readFully()))) return;
+            var screen = ledger.getJSONObject("reference_screen");
+            if (screen.getJSONArray("observations").length() == 0) return;
+            DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+                    "米国株段階公開 · " + day + " · 正式 " + screen.getJSONArray("observations").length() + "件");
+            UsDailyWorker.applyFinancialScreen(context, prefs, ledger, day, provider, hash, this::networkStopped);
+        }
+    }
+
+    static JSONObject mergeProgressive(JSONObject previous, JSONObject change) throws JSONException {
+        if (previous != null && (!previous.getString("trading_date_et").equals(change.getString("trading_date_et"))
+                || !previous.getString("close_provider").equals(change.getString("close_provider"))
+                || !previous.getString("close_sha256").equals(change.getString("close_sha256"))))
+            throw new JSONException("Cannot merge different US market snapshots");
+        var reference = change.getJSONObject("reference_screen");
+        var observations = new java.util.LinkedHashMap<String, JSONObject>();
+        var combined = new JSONObject();
+        for (JSONObject source : previous == null ? java.util.List.of(change) : java.util.List.of(previous, change)) {
+            var screen = source.getJSONObject("reference_screen");
+            var rows = screen.getJSONArray("observations");
+            for (int i = 0; i < rows.length(); i++) {
+                var row = rows.getJSONObject(i);
+                observations.put(row.getString("symbol"), row);
+            }
+            var meters = screen.getJSONObject("meter_rows");
+            for (var keys = meters.keys(); keys.hasNext();) {
+                String key = keys.next();
+                combined.put(key, meters.get(key));
+            }
+        }
+        reference.put("observations", new JSONArray(observations.values())).put("meter_rows", combined)
+                .put("progressive", true).remove("diagnostics");
+        return change.put("progressive", true);
     }
 
     static JSONArray repairTargets(JSONObject scan) throws JSONException {

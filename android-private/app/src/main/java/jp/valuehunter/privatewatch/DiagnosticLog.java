@@ -66,8 +66,18 @@ final class DiagnosticLog {
         }
     }
 
+    static String diagnosticErrorKind(Throwable failure) {
+        for (Throwable cause = failure; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
+            if (cause instanceof java.net.UnknownHostException) return "DNS_NAME_RESOLUTION";
+            if (cause instanceof javax.net.ssl.SSLException) return "TLS_FAILURE";
+            if (cause instanceof java.net.SocketTimeoutException) return "SOCKET_TIMEOUT";
+            if (cause instanceof java.net.ConnectException) return "CONNECTION_FAILURE";
+        }
+        return failure == null ? "Unknown" : failure.getClass().getSimpleName();
+    }
+
     static synchronized void recordError(Context context, Area area, String operation, Throwable error) {
-        String kind = error == null ? "Unknown" : error.getClass().getSimpleName();
+        String kind = diagnosticErrorKind(error);
         var row = CLOCK.format(Instant.now()) + "  " + area.label + "  "
                 + redact(operation) + " · " + kind + " · 失敗";
         Log.e("ValueHunterDiag", row);

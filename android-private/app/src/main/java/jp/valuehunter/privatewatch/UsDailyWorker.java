@@ -559,13 +559,14 @@ public final class UsDailyWorker extends Worker {
             if (previous != null && day.equals(previous.day())
                     && !hasPendingFinancialAlert(state)
                     && screenReceipt.equals(state.getString(PRIVATE_SCREEN_RECEIPT, ""))) {
-                if (day.equals(MarketFreshness.US_FINANCE.day(state))
+                if (!ledger.optBoolean("progressive") && day.equals(MarketFreshness.US_FINANCE.day(state))
                         && MarketFreshness.US_FINANCE.phase(state) == MarketFreshness.Phase.FINANCE) {
                     return MarketFreshness.US_FINANCE.waiting(state.edit(), null, day).commit();
                 }
                 return true;
             }
-            status += " · 参考判定 " + screen.rows().size() + "銘柄";
+            status += (ledger.optBoolean("progressive") ? " · 取得途中の正式判定 " : " · 参考判定 ")
+                    + screen.rows().size() + "銘柄";
             long count = 0;
             for (var observation : screen.rows().values()) if (observation.candidate()) count++;
             status += " · 条件該当 " + count + "銘柄";
@@ -675,8 +676,10 @@ public final class UsDailyWorker extends Worker {
                 }
             }
             MarketFreshness.US_FINANCE.verified(update, day, screen.rows().size(), (int) count, "");
-            MarketFreshness.US_FINANCE.waiting(update, null, day);
-            if (stopped.getAsBoolean() || !MarketUpdate.US_FINANCE.completed(update).commit()) return false;
+            boolean progressive = ledger.optBoolean("progressive");
+            MarketFreshness.US_FINANCE.waiting(update, progressive ? MarketFreshness.Phase.FINANCE : null, day);
+            if (!progressive) MarketUpdate.US_FINANCE.completed(update);
+            if (stopped.getAsBoolean() || !update.commit()) return false;
             if (pending.isEmpty()) return true;
             if (!ScanWorker.systemAllowsAlerts(context)) {
                 state.edit().putString(PRIVATE_STATUS, status + "\n無音通知は端末の通知許可待ち").apply();

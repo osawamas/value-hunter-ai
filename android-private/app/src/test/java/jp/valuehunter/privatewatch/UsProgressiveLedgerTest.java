@@ -1,0 +1,35 @@
+package jp.valuehunter.privatewatch;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.junit.Test;
+
+import static org.junit.Assert.*;
+
+public class UsProgressiveLedgerTest {
+    private JSONObject ledger(String symbol, String hash, int points) throws JSONException {
+        var row = new JSONObject().put("symbol", symbol);
+        var screen = new JSONObject().put("observations", new JSONArray().put(row))
+                .put("meter_rows", new JSONObject().put(symbol, new JSONArray().put(points)));
+        return new JSONObject().put("trading_date_et", "2026-12-10").put("close_provider", "test")
+                .put("close_sha256", hash).put("reference_screen", screen);
+    }
+
+    @Test public void retainsPriorRowsAndUpdatesOnlyTheMatchingSymbol() throws Exception {
+        var first = UsSecFinanceWorker.mergeProgressive(null, ledger("AAA", "same", 60));
+        var second = UsSecFinanceWorker.mergeProgressive(first, ledger("BBB", "same", 72));
+        var third = UsSecFinanceWorker.mergeProgressive(second, ledger("AAA", "same", 50));
+        var screen = third.getJSONObject("reference_screen");
+        assertTrue(third.getBoolean("progressive"));
+        assertEquals(2, screen.getJSONArray("observations").length());
+        assertEquals(50, screen.getJSONObject("meter_rows").getJSONArray("AAA").getInt(0));
+        assertEquals(72, screen.getJSONObject("meter_rows").getJSONArray("BBB").getInt(0));
+        assertFalse(screen.getJSONObject("meter_rows").has("UNPROCESSED"));
+    }
+
+    @Test public void refusesToMergeDifferentQuoteRevisions() throws Exception {
+        assertThrows(JSONException.class, () -> UsSecFinanceWorker.mergeProgressive(
+                ledger("AAA", "old", 60), ledger("BBB", "new", 72)));
+    }
+}
