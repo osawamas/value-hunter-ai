@@ -95,7 +95,15 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
         // The approved 1080x2460 export contains approximately 270px of dark padding
         // at each end. Clip through the parent at playback time, preserving the source bytes.
         int compositionHeight = width == 1080 && height == 2460 ? 1920 : height;
-        double scale = Math.min((double) frame.getWidth() / width, (double) frame.getHeight() / compositionHeight);
+        double widthScale = (double) frame.getWidth() / width;
+        double heightScale = (double) frame.getHeight() / height;
+        double scale = Math.min(widthScale, heightScale);
+        if (compositionHeight != height) {
+            // A maximum 5% clip on each side protects the composition on very narrow screens.
+            double compositionScale = Math.min((double) frame.getHeight() / compositionHeight, widthScale / 0.90);
+            scale = Math.max(scale, compositionScale);
+        }
+        final double appliedScale = scale;
         var layout = (FrameLayout.LayoutParams) video.getLayoutParams();
         int fittedWidth = (int)Math.round(width * scale), fittedHeight = (int)Math.round(height * scale);
         if (layout.width == fittedWidth && layout.height == fittedHeight) return;
@@ -107,7 +115,7 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
                 + " parent=" + frame.getWidth() + "x" + frame.getHeight()
                 + " surface=" + video.getWidth() + "x" + video.getHeight()
                 + " position=" + video.getLeft() + "," + video.getTop()
-                + " scale=" + scale + " insets=" + video.getRootWindowInsets()));
+                + " scale=" + appliedScale + " insets=" + video.getRootWindowInsets()));
     }
 
     private void startIfVisible() {

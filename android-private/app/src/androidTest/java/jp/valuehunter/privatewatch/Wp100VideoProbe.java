@@ -37,6 +37,17 @@ final class Wp100VideoProbe {
                     == count(before, "VH_WP100_VIDEO_FIRST_FRAME") && SystemClock.uptimeMillis() < deadline) {
                 SystemClock.sleep(75);
             }
+            test.runOnMainSync(() -> {
+                var content = (android.widget.FrameLayout) opening.findViewById(android.R.id.content);
+                var frame = (android.widget.FrameLayout) content.getChildAt(0);
+                var surface = frame.getChildAt(0);
+                double baseline = Math.min(frame.getWidth() / 1080.0, frame.getHeight() / 2460.0);
+                double scale = surface.getWidth() / 1080.0;
+                if (scale <= baseline || Math.abs(surface.getHeight() / 2460.0 - scale) > .002
+                        || surface.getWidth() * .90 > frame.getWidth() + 2)
+                    throw new AssertionError("Unexpected surface geometry: " + surface.getWidth()
+                            + "x" + surface.getHeight() + " in " + frame.getWidth() + "x" + frame.getHeight());
+            });
             automation.setRotation(duringPlayback);
             test.waitForIdleSync();
             requirePortrait(opening);
