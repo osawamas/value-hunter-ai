@@ -243,7 +243,7 @@ final class DiagnosticLog {
     }
 
     // Read existing atomic snapshots only. Never initiate network or valuation work from sharing.
-    private static JSONObject savedAssessment(Context context, String name) {
+    static JSONObject savedAssessment(Context context, String name) {
         try {
             var file = new android.util.AtomicFile(new java.io.File(context.getNoBackupFilesDir(), name));
             return new JSONObject(new String(UsDailyWorker.readQuote(file), java.nio.charset.StandardCharsets.UTF_8));

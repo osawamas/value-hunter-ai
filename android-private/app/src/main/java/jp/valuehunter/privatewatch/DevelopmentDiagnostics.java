@@ -94,7 +94,8 @@ final class DevelopmentDiagnostics {
             var jp = optional(directory, "jpx-assessment.json", 4 * 1024 * 1024, issues);
             if (jp != null) put(zip, "jpx-assessment.json", select(jp, Set.of("trading_date", "scope", "closes",
                     "total_assessed", "strict_financial_assessed", "formal_flexible_assessed",
-                    "financial_hold_counts", "financial_reason_by_issuer", "unassessed_reasons")).toString());
+                    "financial_hold_counts", "financial_reason_by_issuer", "unassessed_reasons",
+                    "close_source", "report_edition", "quote_snapshot_sha256", "security_details")).toString());
             var runtime = Runtime.getRuntime();
             put(zip, "manifest.json", new JSONObject().put("schema", "vh-development-diagnostics-v1")
                     .put("captured_at", Instant.now().toString()).put("build_revision", context.getString(R.string.build_revision))

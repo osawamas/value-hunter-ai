@@ -273,6 +273,10 @@ final class ApprovedUi {
                 hasSession = true;
                 var savedPrices = market == ValueAlertPreview.Market.JPX
                         ? DebugDiagnosticsActivity.savedPrices(activity, market, saved.day()) : java.util.Map.<String, String>of();
+                var assessment = market == ValueAlertPreview.Market.JPX
+                        ? DiagnosticLog.savedAssessment(activity, "jpx-assessment.json") : null;
+                var jpxDetails = assessment != null && saved.day().toString().equals(assessment.optString("trading_date"))
+                        ? assessment.optJSONObject("security_details") : null;
                 for (var member : saved.rows().entrySet()) {
                     var row = member.getValue();
                     int rank = row.score().level(thresholds) - 1;
@@ -294,10 +298,15 @@ final class ApprovedUi {
                                 .put("m", market.name()).put("r", rank).put("date", saved.day().toString())
                                 .put("evidence", row.score().evidence()));
                         var latest = stocks.getJSONObject(stocks.length() - 1);
-                        String close = savedPrices.get(code);
-                        if (close != null && close.startsWith("JPY ")) {
+                        var detail = jpxDetails == null ? null : jpxDetails.optJSONObject(code);
+                        String close = detail == null ? savedPrices.get(code) : "JPY " + detail.optString("close_jpy");
+                        if (close != null && close.startsWith("JPY ") && close.length() > 4) {
                             var price = new java.math.BigDecimal(close.substring(4));
                             latest.put("p", price).put("yen", price.multiply(java.math.BigDecimal.valueOf(row.shares())));
+                        }
+                        if (detail != null) {
+                            latest.put("per", detail.opt("per")).put("pbr", detail.opt("pbr"));
+                            if (row.score().evidence().isBlank()) latest.put("evidence", detail.optString("route"));
                         }
                     }
                 }

@@ -207,7 +207,7 @@ jobs:
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build44-update-wp100trial4' || 'tarikihonganji-build44-DEBUG-clean-install-only' }}
+          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build45-update-wp100trial4' || 'tarikihonganji-build45-DEBUG-clean-install-only' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt

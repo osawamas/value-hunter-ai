@@ -29,7 +29,16 @@ function chart(){
     }
     const points=storedCharts.get(key);
     if(points===null)return '<p>端末の保存済み履歴を確認中</p>';
-    const data=points.filter(p=>Number.isFinite(Number(p[1]))&&Number(p[1])>0);
+    const months={'1ヶ月':1,'3ヶ月':3,'1年':12,'5年':60}[period]||60;
+    const from=new Date(stock.date+'T00:00:00Z');
+    const day=from.getUTCDate();
+    from.setUTCDate(1);
+    from.setUTCMonth(from.getUTCMonth()-months);
+    const monthEnd=new Date(from.getTime());
+    monthEnd.setUTCMonth(monthEnd.getUTCMonth()+1,0);
+    from.setUTCDate(Math.min(day,monthEnd.getUTCDate()));
+    const cutoff=from.toISOString().slice(0,10);
+    const data=points.filter(p=>p[0]>=cutoff&&p[0]<=stock.date&&Number.isFinite(Number(p[1]))&&Number(p[1])>0);
     if(data.length===1)return '<p>'+esc(data[0][0])+' · '+fmt(data[0][1],' USD')+'</p>';
     if(data.length>=2){
       const prices=data.map(p=>Number(p[1])), low=Math.min(...prices), high=Math.max(...prices);

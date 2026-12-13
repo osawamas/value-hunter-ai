@@ -557,6 +557,23 @@ public final class JpxWatchWorker extends Worker {
                     .put("financial_hold_counts", new JSONObject(reasonCounts))
                     .put("financial_records", finance.entries().values().stream()
                             .filter(entry -> entry.annualFor(report.date()) != null).count());
+            var details = new JSONObject();
+            for (var codes = meter.rows().keys(); codes.hasNext();) {
+                String code = codes.next();
+                var close = report.close(code);
+                if (close == null || close.signum() <= 0) continue;
+                var detail = new JSONObject().put("close_jpy", close.toPlainString())
+                        .put("route", financeReasons.optString(code));
+                var entry = finance.entries().get(code);
+                var annual = entry == null ? null : entry.annualFor(report.date());
+                if (annual != null && screen.assessedCodes().contains(code)) {
+                    var adjusted = annual.onShareBasis(report.date(), close, true);
+                    putMultiple(detail, "per", adjusted, annual.onShareBasis(report.date(), annual.eps(), false));
+                    putMultiple(detail, "pbr", adjusted, annual.onShareBasis(report.date(), annual.bps(), false));
+                }
+                details.put(code, detail);
+            }
+            assessment.put("security_details", details);
             var file = new android.util.AtomicFile(new java.io.File(getApplicationContext().getNoBackupFilesDir(),
                     "jpx-assessment.json"));
             DiagnosticLog.record(getApplicationContext(), DiagnosticLog.Area.JPX,
@@ -567,6 +584,12 @@ public final class JpxWatchWorker extends Worker {
         } catch (IOException | JSONException invalid) {
             DiagnosticLog.record(getApplicationContext(), DiagnosticLog.Area.JPX, "東証判定可能数の集計を保留");
         }
+    }
+
+    private static void putMultiple(JSONObject detail, String key, java.math.BigDecimal price,
+                                    java.math.BigDecimal fundamental) throws JSONException {
+        if (price != null && price.signum() > 0 && fundamental != null && fundamental.signum() > 0)
+            detail.put(key, price.divide(fundamental, 2, java.math.RoundingMode.HALF_UP).toPlainString());
     }
 
     private void queueMeterAlerts(SharedPreferences state, JSONArray pending, LocalDate date, MeterPair meter,
