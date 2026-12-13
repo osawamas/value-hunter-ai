@@ -227,7 +227,7 @@ final class ApprovedUi {
                         .put("r", ValueAlertMeter.LABELS.indexOf(row.grade()) - 1)
                         .put("p", row.closeUsd()).put("yen", row.purchaseYen())
                         .put("per", row.per()).put("pbr", row.pbr()).put("evidence", row.rationale())
-                        .put("operatingCashUsd", row.operatingCashUsd()).put("filed", row.filed())
+                        .put("quantity", row.quantity()).put("operatingCashUsd", row.operatingCashUsd()).put("filed", row.filed())
                         .put("date", saved.date().toString()));
             }
         } catch (IOException | JSONException unavailable) {
@@ -295,7 +295,7 @@ final class ApprovedUi {
                         }
                     } else {
                         stocks.put(new JSONObject().put("code", code).put("n", name.isEmpty() ? code : name)
-                                .put("m", market.name()).put("r", rank).put("date", saved.day().toString())
+                                .put("m", market.name()).put("quantity", row.shares()).put("r", rank).put("date", saved.day().toString())
                                 .put("evidence", row.score().evidence()));
                         var latest = stocks.getJSONObject(stocks.length() - 1);
                         var detail = jpxDetails == null ? null : jpxDetails.optJSONObject(code);
@@ -306,6 +306,13 @@ final class ApprovedUi {
                         }
                         if (detail != null) {
                             latest.put("per", detail.opt("per")).put("pbr", detail.opt("pbr"));
+                            if (detail.has("previous_day") && detail.has("previous_close_jpy")) {
+                                latest.put("history", new JSONArray()
+                                        .put(new JSONArray().put(detail.getString("previous_day"))
+                                                .put(detail.getString("previous_close_jpy")))
+                                        .put(new JSONArray().put(saved.day().toString())
+                                                .put(detail.getString("close_jpy"))));
+                            }
                             if (row.score().evidence().isBlank()) latest.put("evidence", detail.optString("route"));
                         }
                     }

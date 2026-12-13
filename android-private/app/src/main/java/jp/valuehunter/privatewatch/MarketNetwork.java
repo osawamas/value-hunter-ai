@@ -255,6 +255,11 @@ final class MarketNetwork {
 
     static synchronized HttpsURLConnection open(URL address) throws IOException {
         if (wifiOnly) refreshRoute(true);
+        var app = application;
+        var connectivity = app == null ? null : app.getSystemService(ConnectivityManager.class);
+        if (requested && connectivity != null && connectivity.getActiveNetwork() == null) {
+            throw new java.net.NoRouteToHostException("No active Android network");
+        }
         return GATE.open(address);
     }
 

@@ -547,8 +547,9 @@ public final class JpxWatchWorker extends Worker {
                 financeReasons.put(code, reason);
                 reasonCounts.merge(reason, 1, Integer::sum);
             }
+            var comparablePrices = verifiedPriceMonitoring(comparison, exclusions);
             var assessment = assessmentCounts(report, screen, meter.rows(),
-                    verifiedPriceMonitoring(comparison, exclusions), exclusions != null && comparison.previous() != null)
+                    comparablePrices, exclusions != null && comparison.previous() != null)
                     .put("trading_date", report.date().toString()).put("close_source", report.source())
                     .put("report_edition", report.edition())
                     .put("quote_snapshot_sha256", report.universe() == null ? JSONObject.NULL
@@ -570,6 +571,11 @@ public final class JpxWatchWorker extends Worker {
                     var adjusted = annual.onShareBasis(report.date(), close, true);
                     putMultiple(detail, "per", adjusted, annual.onShareBasis(report.date(), annual.eps(), false));
                     putMultiple(detail, "pbr", adjusted, annual.onShareBasis(report.date(), annual.bps(), false));
+                }
+                if (comparablePrices.contains(code) && hasAfternoonClose(report, code)) {
+                    var previous = comparison.previous();
+                    detail.put("previous_day", previous.date().toString())
+                            .put("previous_close_jpy", previous.quotes().get(code).afternoon().toPlainString());
                 }
                 details.put(code, detail);
             }

@@ -66,6 +66,10 @@ public final class SplashActivity extends Activity {
         if (android.os.Build.MANUFACTURER.equalsIgnoreCase("OUKITEL")
                 && android.os.Build.MODEL.replaceAll("[^A-Za-z0-9]", "").toUpperCase(java.util.Locale.ROOT)
                         .startsWith("WP100TITAN")) {
+            if (resumeExistingWp100Task()) {
+                finish();
+                return;
+            }
             // Keep the MAIN/LAUNCHER component as the task root for OEM launchers.
             wp100LaunchDispatched = true;
             Log.i(TAG, "VH_LAUNCH_VIDEO new_task=" + getTaskId());
@@ -159,6 +163,30 @@ public final class SplashActivity extends Activity {
         web = null;
         if (old.getParent() instanceof ViewGroup) ((ViewGroup) old.getParent()).removeView(old);
         old.destroy();
+    }
+
+    private boolean resumeExistingWp100Task() {
+        var manager = getSystemService(android.app.ActivityManager.class);
+        if (manager == null) return false;
+        String main = MainActivity.class.getName();
+        String videoActivity = Wp100VideoSplashActivity.class.getName();
+        for (var task : manager.getAppTasks()) {
+            try {
+                var info = task.getTaskInfo();
+                if (info.taskId == getTaskId() || info.topActivity == null) continue;
+                String top = info.topActivity.getClassName();
+                var base = info.baseActivity;
+                if (!main.equals(top) && !videoActivity.equals(top)
+                        && (base == null || !main.equals(base.getClassName())
+                                && !SplashActivity.class.getName().equals(base.getClassName()))) continue;
+                task.moveToFront();
+                Log.i(TAG, "VH_LAUNCH_RESUME incoming=" + getTaskId() + " existing=" + info.taskId);
+                return true;
+            } catch (IllegalArgumentException | IllegalStateException | SecurityException vanished) {
+                Log.w(TAG, "VH_LAUNCH_RECENT_UNAVAILABLE " + vanished.getClass().getSimpleName());
+            }
+        }
+        return false;
     }
 
     @Override protected void onResume() {
