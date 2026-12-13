@@ -84,6 +84,13 @@ capture_opening portrait 0
 capture_opening landscape 1
 set_rotation 0
 if (( PROBE_API >= 35 )); then
+    current_task() {
+        adb shell dumpsys activity activities | awk '/topResumedActivity|mResumedActivity|ResumedActivity:/ && /jp[.]valuehunter[.]privatewatch/ {
+            for (i=1; i<=NF; i++) if ($i ~ /^t[0-9]+[}]?$/) { sub(/[}]/,"",$i); print $i; exit }
+        }'
+    }
+    original_task=$(current_task)
+    test -n "$original_task" || { adb shell dumpsys activity activities; exit 1; }
     adb shell input keyevent KEYCODE_HOME
     sleep 1
     size=$(adb shell wm size | tail -1 | awk '{print $NF}' | tr -d '\r')
@@ -104,7 +111,13 @@ else:
     before=$(adb logcat -d -s 'VhCinematic:I' | grep -c 'MainActivity task=.* open ')
     adb shell input tap "$icon_x" "$icon_y"
     sleep 7
-    adb shell dumpsys activity activities | grep -E '(topResumedActivity|mResumedActivity).*jp.valuehunter.privatewatch.*MainActivity'
+    restored_task=$(current_task)
+    if [[ "$restored_task" != "$original_task" ]]; then
+        echo "Launcher did not restore original task: expected=$original_task actual=$restored_task"
+        adb shell dumpsys activity activities > brand-ui-artifacts/launcher-activities.txt
+        adb logcat -d -s 'VhCinematic:I' > brand-ui-artifacts/launcher-events.txt
+        exit 1
+    fi
     after=$(adb logcat -d -s 'VhCinematic:I' | grep -c 'MainActivity task=.* open ')
     test "$after" = "$before"
     echo "Launcher tap restored home with zero additional opening transitions"
