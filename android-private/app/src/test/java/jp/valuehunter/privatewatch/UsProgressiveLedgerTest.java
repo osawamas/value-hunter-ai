@@ -28,6 +28,23 @@ public class UsProgressiveLedgerTest {
         assertFalse(screen.getJSONObject("meter_rows").has("UNPROCESSED"));
     }
 
+    @Test public void homeCoverageIncludesOnlyMatchedProgressiveObservations() throws Exception {
+        String hash = "a".repeat(64);
+        var active = ledger("AAA", hash, 60);
+        var row = active.getJSONObject("reference_screen").getJSONArray("observations").getJSONObject(0);
+        row.put("exchange", "NYSE").put("cik", 1).put("quantity", 1).put("status", "outside_valuation");
+        active.getJSONObject("reference_screen").put("provider", UsDoltCloses.SOURCE).put("close_sha256", hash)
+                .put("fx_date", "2026-12-10");
+        var scan = new JSONObject().put("day", "2026-12-10").put("coverage_listing_date", "2026-12-10")
+                .put("hash", hash).put("coverage_symbols", new JSONArray().put("AAA").put("BBB"))
+                .put("results", new JSONArray()).put("targets", new JSONArray())
+                .put("progressive_ledger", active);
+        var scope = java.util.Set.of("AAA", "BBB");
+        assertEquals(1, UsSecFinanceWorker.coverage(scan, scope).assessed());
+        scan.put("hash", "revised");
+        assertEquals(0, UsSecFinanceWorker.coverage(scan, scope).assessed());
+    }
+
     @Test public void refusesToMergeDifferentQuoteRevisions() throws Exception {
         assertThrows(JSONException.class, () -> UsSecFinanceWorker.mergeProgressive(
                 ledger("AAA", "old", 60), ledger("BBB", "new", 72)));
