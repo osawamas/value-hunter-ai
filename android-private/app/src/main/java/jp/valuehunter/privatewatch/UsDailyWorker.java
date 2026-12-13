@@ -69,7 +69,7 @@ public final class UsDailyWorker extends Worker {
     private static final String QUOTE_REPAIR_AFTER = "us_quote_repair_after";
     private static final String PRIVATE_PENDING = "us_private_sec_pending";
     private static final String PRIVATE_PENDING_SIGNALS = "us_private_sec_pending_signals";
-    private static final String PRIVATE_SCREEN_RECEIPT = "us_private_sec_screen_receipt_v2";
+    static final String PRIVATE_SCREEN_RECEIPT = "us_private_sec_screen_receipt_v2";
     private static final int US_NOTIFICATION_ID = 6;
     static final String PREVIOUS_QUOTE_FILE = "us-previous-daily-closes.json";
     static final String PRICE_ONLY_STATUS = "us_price_only_status";

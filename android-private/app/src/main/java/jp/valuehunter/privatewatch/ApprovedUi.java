@@ -173,6 +173,8 @@ final class ApprovedUi {
         view.postDelayed(pendingRefresh, 180);
     }
 
+    private MarketCoverage.Snapshot progressiveCoverage;
+
     private void refreshNow() {
         if (closed) return;
         if (loading) {
@@ -182,6 +184,7 @@ final class ApprovedUi {
         var state = ScanWorker.prefs(activity);
         String revision = state.getLong(MarketUpdate.US_CLOSE.lastUpdate, 0) + ":"
                 + state.getLong(MarketUpdate.US_FINANCE.lastUpdate, 0) + ":"
+                + state.getString(UsDailyWorker.PRIVATE_SCREEN_RECEIPT, "") + ":"
                 + state.getString(ValueAlertPreview.SETTINGS, "");
         String status = activity.approvedStatus();
         final JSONObject preferences;
@@ -195,6 +198,7 @@ final class ApprovedUi {
         var previous = candidates;
         new Thread(() -> {
             JSONArray results = load ? loadCandidates() : previous;
+            if (load) progressiveCoverage = UsSecFinanceWorker.savedProgressiveCoverage(activity);
             String json = buildSnapshot(state, results, status, preferences);
             activity.runOnUiThread(() -> {
                 if (closed) return;
@@ -223,6 +227,7 @@ final class ApprovedUi {
                         .put("r", ValueAlertMeter.LABELS.indexOf(row.grade()) - 1)
                         .put("p", row.closeUsd()).put("yen", row.purchaseYen())
                         .put("per", row.per()).put("pbr", row.pbr()).put("evidence", row.rationale())
+                        .put("operatingCashUsd", row.operatingCashUsd()).put("filed", row.filed())
                         .put("date", saved.date().toString()));
             }
         } catch (IOException | JSONException unavailable) {
@@ -245,9 +250,11 @@ final class ApprovedUi {
                     : error ? "データ取得状況を確認" : MarketNetwork.allowed() ? "次回監視まで待機中" : "相場通信停止中";
             var markets = new JSONArray();
             for (var market : MarketCoverage.values()) {
-                var date = market.day(state);
+                var progressive = market == MarketCoverage.US ? progressiveCoverage : null;
+                var date = progressive == null ? market.day(state) : progressive.day();
                 markets.put(new JSONObject().put("name", market == MarketCoverage.JPX ? "日本株" : "米国株")
-                        .put("summary", market.summary(state)).put("date", date == null ? "" : date.toString()));
+                        .put("summary", progressive == null ? market.summary(state) : progressive.summary())
+                        .put("date", date == null ? "" : date.toString()));
             }
             var stocks = new JSONArray();
             var seenUs = new java.util.HashMap<String, JSONObject>();

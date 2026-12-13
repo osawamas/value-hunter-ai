@@ -112,6 +112,13 @@ final class UsIndependentValuation {
                 .map(Result::multiple).findFirst().orElse("");
     }
 
+    static String reportedOperatingCashFlow(JSONObject row, LocalDate day) {
+        var evidence = row.optJSONObject("independent_facts");
+        var cash = evidence == null ? null : evidence.optJSONObject("cash_flow");
+        if (cash == null || !usable(cash, day, null)) return "";
+        return cash.optString("value");
+    }
+
     private static void add(List<Result> results, String route, Signal signal, BigDecimal price, BigDecimal denominator) {
         if (denominator.signum() > 0) results.add(new Result(route, signal,
                 price.divide(denominator, 2, java.math.RoundingMode.HALF_UP).toPlainString()));

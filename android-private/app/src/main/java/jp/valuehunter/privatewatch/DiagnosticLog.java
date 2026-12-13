@@ -266,15 +266,7 @@ final class DiagnosticLog {
         int total = snapshot.optInt("total_assessed", -1);
         int closes = snapshot.optInt("closes", -1);
         if (snapshot.optBoolean("progressive")) {
-            if (scope <= 0 || total < 0 || total > closes || closes > scope)
-                return day + " · 正式判定の詳細集計に不整合あり";
-            String dateStatus = day.equals(String.valueOf(coverageDay)) ? ""
-                    : "（現在の市場メーターとは取引日が未一致・未確認）";
-            return day + " · 保存済み正式判定の途中集計" + dateStatus
-                    + "\n監視対象 " + scope + " · 終値 " + closes
-                    + "\n正式判定合計 " + total + " / " + scope
-                    + String.format(Locale.ROOT, "（%.2f%%）", 100.0 * total / scope)
-                    + " · 未判定 " + (scope - total);
+            return progressiveSummary(day, scope, closes, total, coverageDay);
         }
 
         if (scope <= 0 || strict < 0 || flexible < 0 || total < 0 || closes < 0
@@ -339,6 +331,19 @@ final class DiagnosticLog {
         return result.toString();
     }
 
+    private static String progressiveSummary(String day, int scope, int closes, int total,
+                                             java.time.LocalDate coverageDay) {
+        if (scope <= 0 || total < 0 || total > closes || closes > scope)
+            return day + " · 正式判定の詳細集計に不整合あり";
+        String dateStatus = day.equals(String.valueOf(coverageDay)) ? ""
+                : "（現在の市場メーターとは取引日が未一致・未確認）";
+        return day + " · 保存済み正式判定の途中集計" + dateStatus
+                + "\n監視対象 " + scope + " · 終値 " + closes
+                + "\n正式判定合計 " + total + " / " + scope
+                + String.format(Locale.ROOT, "（%.2f%%）", 100.0 * total / scope)
+                + " · 未判定 " + (scope - total);
+    }
+
     private static void appendCount(StringBuilder out, JSONObject source, String key, String label) {
         int count = source.optInt(key, -1);
         if (count >= 0) out.append("\n").append(label).append(" ").append(count);
@@ -350,10 +355,16 @@ final class DiagnosticLog {
             var out = new StringBuilder("--- 保存済み市場集計（共有時点・通信なし） ---");
             for (var market : MarketCoverage.values()) {
                 boolean us = market == MarketCoverage.US;
+                var progressive = us ? UsSecFinanceWorker.savedProgressiveCoverage(context) : null;
                 out.append("\n").append(us ? "米国株" : "日本株").append("\n")
-                        .append(market.summary(state)).append("\n")
-                        .append(assessmentSummary(savedAssessment(context,
-                                us ? "us-assessment.json" : "jpx-assessment.json"), market.day(state)));
+                        .append(progressive == null ? market.summary(state) : progressive.summary()).append("\n");
+                if (progressive != null) {
+                    out.append(progressiveSummary(progressive.day().toString(), progressive.target(),
+                            progressive.closed(), progressive.assessed(), progressive.day()));
+                } else {
+                    out.append(assessmentSummary(savedAssessment(context,
+                            us ? "us-assessment.json" : "jpx-assessment.json"), market.day(state)));
+                }
                 if (us) {
                     out.append("\n終値保存日: ").append(MarketFreshness.US_CLOSE.day(state))
                             .append(" · 財務判定保存日: ").append(MarketFreshness.US_FINANCE.day(state))

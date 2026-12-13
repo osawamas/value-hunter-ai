@@ -22,7 +22,7 @@ import java.util.Comparator;
 final class CurrentCandidates {
     record Row(String code,String name,String market,String status,String grade,int score,
                int quantity,String closeUsd,String purchaseYen,String per,String pbr,
-               String rationale,String filed) {
+               String rationale,String filed,String operatingCashUsd) {
         boolean formal() { return score >= 0; }
     }
     record Snapshot(LocalDate date,String source,List<Row> rows,int priority,int reference,
@@ -131,7 +131,7 @@ final class CurrentCandidates {
             String yen=cost.setScale(0,RoundingMode.HALF_UP).toPlainString();
             candidates.add(new Row(code,names.getOrDefault(code,""),row.getString("exchange"),status,grade,
                     points,quantity,close.stripTrailingZeros().toPlainString(),yen,per,pbr,rationale,
-                    facts.optString("filed","")));
+                    facts.optString("filed",""), UsIndependentValuation.reportedOperatingCashFlow(facts, LocalDate.parse(day))));
             if(status.equals("priority"))priority++;
             else if(points<0)reference++;
         }

@@ -692,6 +692,27 @@ public final class UsSecFinanceWorker extends Worker {
         }
     }
 
+    static MarketCoverage.Snapshot savedProgressiveCoverage(Context context) {
+        try {
+            var directory = context.getNoBackupFilesDir();
+            byte[] raw = UsDailyWorker.readQuote(new AtomicFile(new File(directory, "us-daily-closes.json")));
+            var quote = new JSONObject(new String(raw, java.nio.charset.StandardCharsets.UTF_8));
+            var file = new AtomicFile(new File(directory, "us-sec-financials.json"));
+            var scan = new JSONObject(new String(file.readFully(), java.nio.charset.StandardCharsets.UTF_8));
+            var ledger = scan.optJSONObject("progressive_ledger");
+            String day = quote.getString("trading_date_et");
+            if (scan.optJSONObject("ledger") != null || scan.optJSONObject("retained_ledger") != null
+                    || ledger == null || !ledger.optBoolean("progressive")
+                    || !day.equals(scan.optString("day")) || !day.equals(scan.optString("coverage_listing_date"))
+                    || !day.equals(ledger.optString("trading_date_et"))
+                    || !quote.getString("source").equals(ledger.optString("close_provider"))
+                    || !UsReferenceAlerts.sha256(raw).equals(scan.optString("hash"))) return null;
+            return coverage(scan, UsDeviceFinancials.prices(quote.getJSONArray("closes")).keySet());
+        } catch (IOException | JSONException | java.time.DateTimeException unavailable) {
+            return null;
+        }
+    }
+
     static boolean formallyScreened(JSONObject financial, UsReferenceAlerts.Observation observation) {
         return observation != null && (financial == null || !financial.optBoolean("partial_value")
                 || "partial_assessed".equals(observation.status()));
@@ -723,6 +744,7 @@ public final class UsSecFinanceWorker extends Worker {
         Set<String> screened = Set.of();
         var day = LocalDate.parse(scan.getString("day"));
         if (UsReferenceAlerts.hasTradeDateFx(ledger, day)
+                && day.toString().equals(ledger.optString("trading_date_et"))
                 && scan.getString("hash").equals(ledger.optString("close_sha256"))) {
             var observations = UsReferenceAlerts.read(ledger).rows();
             screened = new HashSet<>(observations.keySet());
