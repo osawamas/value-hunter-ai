@@ -336,6 +336,29 @@ public class UsIndependentValuationTest {
         assertNull(stage.evaluate(row, price, day, day.minusDays(1)).decision());
     }
 
+    @Test public void recurringOperatingLossAndSalesPremiumDoNotNeedBookOrFcf() throws Exception {
+        var row = issuer("LOSS", 125);
+        var facts = row.getJSONObject("independent_facts");
+        facts.remove("book");
+        var cash = facts.getJSONObject("cash_flow").put("value", "-150").put("prior", "-100");
+        var sales = facts.getJSONObject("sales").put("prior", "1200")
+                .put("profit", "-150").put("prior_profit", "-100");
+        for (var metric : java.util.List.of(cash, sales)) {
+            metric.put("accession", "annual").put("start", "2025-10-01")
+                    .put("prior_start", "2024-10-01").put("prior_end", "2025-09-30");
+        }
+        var day = LocalDate.parse("2026-12-10");
+        var price = new BigDecimal("60");
+        var stage = new UsIndependentValuation.Stage(new JSONArray().put(row), Map.of("LOSS", price), day, Map.of());
+        var decision = stage.evaluate(row, price, day, null).decision();
+        assertEquals("persistent_cash_burn_sales_premium", decision.route());
+        assertFalse(decision.cheap());
+        sales.put("prior", "800");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+        sales.put("prior", "1200").put("shares", "101");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {

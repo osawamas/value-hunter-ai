@@ -169,6 +169,14 @@ final class DevelopmentDiagnostics {
     private static void writeUs(ZipOutputStream zip, JSONObject scan, Map<String, String> names, Map<String, java.math.BigDecimal> closes) throws IOException, JSONException {
         var byResult = index(scan.optJSONArray("results"));
         var byTarget = index(scan.optJSONArray("targets"));
+        var targetOrder = new java.util.HashMap<String, Integer>();
+        var targets = scan.optJSONArray("targets");
+        if (targets != null) for (int i = 0; i < targets.length(); i++) {
+            var target = targets.optJSONObject(i);
+            if (target != null) targetOrder.put(target.optString("symbol"), i);
+        }
+        int cursor = scan.optInt("cursor", -1);
+
         var scope = new TreeSet<String>();
         var savedScope = scan.optJSONArray("coverage_symbols");
         if (savedScope != null) for (int i = 0; i < savedScope.length(); i++) scope.add(savedScope.getString(i));
@@ -237,6 +245,13 @@ final class DevelopmentDiagnostics {
                 else available.put(key, select(fact, METRIC_FIELDS));
             }
             row.put("financials", available).put("missing", missing);
+            Integer position = targetOrder.get(code);
+            row.put("fetch_stage", result != null ? (available.length() > 0 ? "saved_financials" : "saved_without_independent_metrics")
+                    : holds != null && holds.has(code) ? "recorded_hold"
+                    : position == null ? "not_in_current_queue"
+                    : cursor < 0 ? "queue_progress_unknown"
+                    : position >= cursor ? "awaiting_fetch" : "attempted_without_saved_row");
+
             if (splits != null && splits.has(code)) row.put("last_split", splits.optString(code));
             if (holds != null && holds.opt(code) instanceof String hold && hold.matches("[a-z_]{1,80}"))
                 row.put("fetch_hold", hold);
@@ -255,7 +270,7 @@ final class DevelopmentDiagnostics {
             if (routeRows != null && routeRows.optJSONObject(code) != null)
                 row.put("route", select(routeRows.getJSONObject(code),
                         Set.of("selected_route", "hold_reason", "status", "confidence", "risk", "metrics",
-                                "supporting", "contrary", "peer_value_range_usd", "route_inputs")));
+                                "supporting", "contrary", "peer_value_range_usd", "route_inputs", "cash_burn_premium_checks")));
             zip.write((row + "\n").getBytes(StandardCharsets.UTF_8));
         }
         zip.closeEntry();

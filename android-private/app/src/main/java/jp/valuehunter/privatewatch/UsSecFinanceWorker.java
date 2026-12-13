@@ -249,6 +249,20 @@ public final class UsSecFinanceWorker extends Worker {
                     scan.put("targets", targets);
                 }
             }
+            // A failed request may have saved a batch without publishing its decisions.
+            // Use cached FX and split evidence before contacting the failed issuer again.
+            var savedEvidence = scan.optJSONObject("valuation_evidence");
+            if (position < targets.length() && position > 0 && savedEvidence != null
+                    && savedEvidence.optInt("split_window_version") == 2
+                    && results.length() - scan.optInt("progressive_evaluated") >= 100) {
+                try {
+                    publishProgressive(context, preferences, checkpoint, closeFile, scan, results,
+                            day, provider, hash, prices, priceHistory);
+                } catch (IOException | JSONException unavailable) {
+                    DiagnosticLog.recordError(context, DiagnosticLog.Area.US_FINANCE,
+                            "SEC保存済み財務の途中判定", unavailable);
+                }
+            }
             if (position < targets.length()) {
                 long deadline = SystemClock.elapsedRealtime() + BATCH_MILLIS;
                 try {

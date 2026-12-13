@@ -308,7 +308,7 @@ jobs:
           fi
           java -Xmx5g -cp "$dir/classes:$dir/json.jar" jp.valuehunter.privatewatch.UsLiveCoverage "$dir/input.json" --parallel-sample > coverage-results/us-parallel-operating-sample.json
           if [[ "${{ inputs.us_minimum_sample_only }}" == true ]]; then
-            baseline=86c8e8d60908601c04c004197a62e12f939f2a86
+            baseline=d1c533a5162937744f5fea45d638e418690ec2a6
             git fetch --depth=1 origin "$baseline"
             mkdir -p "$dir/baseline" "$dir/baseline-classes"
             git archive "$baseline" android-private | tar -x -C "$dir/baseline"

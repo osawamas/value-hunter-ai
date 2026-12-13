@@ -440,7 +440,39 @@ final class UsIndependentValuation {
                 decision = repeatableCashDiscount(cash, evidence.optJSONObject("cash"), sales, price, day, split,
                         directHigh.contains("assets"));
             }
+            if (decision == null && industry(sic) && shareClasses.getOrDefault(cik, 0) == 1
+                    && !disclosureRisk && !preferred && directCheap.isEmpty()) {
+                decision = persistentCashBurnPremium(cash, sales, price, day, split, detail);
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        private static Decision persistentCashBurnPremium(JSONObject cash, JSONObject sales, BigDecimal price,
+                LocalDate day, LocalDate split, JSONObject detail) throws JSONException {
+            if (cash == null || sales == null || !usable(cash, day, split) || !usable(sales, day, split)
+                    || cash.optBoolean("preferred") || sales.optBoolean("preferred")) return null;
+            boolean samePeriods = !cash.optString("accession").isEmpty();
+            for (String field : List.of("accession", "start", "end", "prior_start", "prior_end")) {
+                samePeriods &= !cash.optString(field).isEmpty()
+                        && cash.optString(field).equals(sales.optString(field));
+            }
+            var shares = number(sales, "shares");
+            boolean shareBasis = shares.signum() > 0 && shares.compareTo(number(cash, "shares")) == 0;
+            var revenue = number(sales, "value");
+            var priorRevenue = number(sales, "prior");
+            boolean salesDeclined = revenue.signum() > 0 && revenue.compareTo(priorRevenue) < 0;
+            boolean recurringLoss = number(sales, "profit").signum() < 0 && number(sales, "prior_profit").signum() < 0;
+            boolean recurringBurn = number(cash, "value").signum() < 0 && number(cash, "prior").signum() < 0;
+            var cap = price.multiply(shares);
+            boolean premium = revenue.signum() > 0 && cap.compareTo(revenue.multiply(BigDecimal.valueOf(5))) >= 0;
+            detail.put("cash_burn_premium_checks", new JSONObject().put("same_periods", samePeriods)
+                    .put("shares", shareBasis).put("sales_declined", salesDeclined).put("recurring_loss", recurringLoss)
+                    .put("recurring_cash_burn", recurringBurn).put("sales_premium", premium));
+            if (!samePeriods || !shareBasis || !salesDeclined || !recurringLoss || !recurringBurn || !premium)
+                return null;
+            var psr = cap.divide(revenue, 2, java.math.RoundingMode.HALF_UP);
+            return new Decision("persistent_cash_burn_sales_premium", false, 66, 0, 0,
+                    "2期連続で赤字・営業CF赤字、減収、売上倍率 " + psr + "倍");
         }
 
         private static Decision repeatableCashDiscount(JSONObject cash, JSONObject balance, JSONObject sales,
