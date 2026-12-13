@@ -433,7 +433,35 @@ final class UsIndependentValuation {
                 decision = new Decision("negative_equity_operating_discount", true, 63, 62, 1,
                         "純資産は負。実績・正常化PER、FCFと売上倍率による事業価値の割引");
             }
+            if (decision == null && quality && !recentLoss && directHigh.isEmpty()) {
+                decision = repeatableCashDiscount(cash, evidence.optJSONObject("cash"), sales, price, day, split);
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        private static Decision repeatableCashDiscount(JSONObject cash, JSONObject balance, JSONObject sales,
+                BigDecimal price, LocalDate day, LocalDate split) {
+            if (cash == null || balance == null || sales == null || !usable(cash, day, split)
+                    || !usable(balance, day, split) || !usable(sales, day, split)
+                    || !balance.optBoolean("sound_balance") || !balance.has("net_cash_floor")
+                    || cash.optBoolean("preferred") || balance.optBoolean("preferred") || sales.optBoolean("preferred")
+                    || number(sales, "profit").signum() <= 0 || number(sales, "prior_profit").signum() <= 0
+                    || cash.optString("accession").isEmpty()
+                    || !cash.optString("accession").equals(sales.optString("accession"))
+                    || !cash.optString("end").equals(sales.optString("end"))) return null;
+            var cashShares = number(cash, "shares");
+            var balanceShares = number(balance, "shares");
+            if (cashShares.signum() <= 0 || balanceShares.signum() <= 0
+                    || balanceShares.compareTo(cashShares.multiply(new BigDecimal("1.10"))) > 0) return null;
+            var cap = price.multiply(cashShares.max(balanceShares));
+            var sustainableFcf = number(cash, "fcf").min(number(cash, "prior_fcf"));
+            if (sustainableFcf.signum() <= 0 || sustainableFcf.multiply(BigDecimal.TEN).compareTo(cap) < 0
+                    || number(balance, "net_cash_floor").negate()
+                            .compareTo(sustainableFcf.multiply(BigDecimal.valueOf(3))) > 0) return null;
+            var yield = sustainableFcf.multiply(BigDecimal.valueOf(100))
+                    .divide(cap, 1, java.math.RoundingMode.HALF_UP);
+            return new Decision("repeatable_cash_discount", true, 65, 63, 1,
+                    "2期の低い方のFCF利回り " + yield + "%、2期黒字、負債・希薄化を照合");
         }
 
         private static Decision growthEps(JSONObject eps, JSONObject cash, BigDecimal price,
