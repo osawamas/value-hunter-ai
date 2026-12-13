@@ -311,6 +311,31 @@ public class UsIndependentValuationTest {
         assertNull(stage.evaluate(row, price, day, day.minusDays(1)).decision());
     }
 
+    @Test public void recurringCashDiscountKeepsBookPremiumVisibleAndRejectsWeakBalance() throws Exception {
+        var row = issuer("CASH", 124);
+        var facts = row.getJSONObject("independent_facts");
+        facts.getJSONObject("book").put("value", "350");
+        var cash = facts.getJSONObject("cash_flow").put("value", "140").put("prior", "130")
+                .put("fcf", "125").put("prior_fcf", "110").put("accession", "annual");
+        facts.getJSONObject("sales").put("prior_profit", "90").put("accession", "annual");
+        var balance = new JSONObject(cash.toString()).put("sound_balance", true).put("net_cash_floor", "-100");
+        facts.put("cash", balance);
+        var day = LocalDate.parse("2026-12-10");
+        var price = new BigDecimal("10");
+        var stage = new UsIndependentValuation.Stage(new JSONArray().put(row), java.util.Map.of("CASH", price),
+                day, java.util.Map.of());
+        var decision = stage.evaluate(row, price, day, null).decision();
+        assertEquals("repeatable_cash_discount", decision.route());
+        assertTrue(decision.evidence().contains("PBRは高水準"));
+        cash.put("prior_fcf", "-1");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+        cash.put("prior_fcf", "110");
+        balance.put("net_cash_floor", "-500");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+        balance.put("net_cash_floor", "-100");
+        assertNull(stage.evaluate(row, price, day, day.minusDays(1)).decision());
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {
