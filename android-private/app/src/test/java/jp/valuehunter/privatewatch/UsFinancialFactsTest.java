@@ -222,6 +222,13 @@ public class UsFinancialFactsTest {
         assertEquals(new BigDecimal("350"), facts.equity());
         assertEquals(new BigDecimal("110"), facts.profit());
         assertTrue(facts.reconciledParentAmounts());
+        var book = UsFinancialFacts.independentFacts(document, SESSION).getJSONObject("book");
+        assertEquals("350", book.getString("value"));
+        assertTrue(book.getBoolean("derived_parent_equity"));
+        assertFalse(UsFinancialFacts.independentFacts(document, SESSION, false).has("book"));
+        minority.getJSONObject(0).put("end", "2026-06-30");
+        assertFalse(UsFinancialFacts.independentFacts(document, SESSION).has("book"));
+        minority.getJSONObject(0).put("end", "2026-09-30");
 
         minorityProfit.getJSONObject(0).put("start", "2026-07-01");
         assertNull(UsFinancialFacts.read(document, 1, SESSION));

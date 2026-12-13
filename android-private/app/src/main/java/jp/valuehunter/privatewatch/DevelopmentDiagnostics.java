@@ -23,7 +23,7 @@ import java.util.zip.ZipOutputStream;
 /** Offline, explicit user export. Never copy raw preferences, request logs, or SEC payloads. */
 final class DevelopmentDiagnostics {
     private static final int CHECKPOINT_LIMIT = 32 * 1024 * 1024;
-    private static final Set<String> METRIC_FIELDS = Set.of("value", "start", "end", "filed", "form",
+    private static final Set<String> METRIC_FIELDS = Set.of("value", "start", "end", "filed", "form", "derived_parent_equity",
             "accession", "shares", "series", "prior", "prior_start", "prior_end", "profit", "prior_profit",
             "fcf", "prior_fcf", "sound_balance", "preferred", "net_cash_floor");
     private static final Set<String> METRICS = Set.of("eps", "cash_flow", "sales", "book", "cash");

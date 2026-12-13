@@ -95,6 +95,13 @@ final class UsFinancialFacts {
                 var series = facts(gaap, route[index], "USD", day, foreign).stream()
                         .filter(f -> instant ? f.start == null : annualForm(f.form) && fullYear(f))
                         .collect(Collectors.toList());
+                if (expanded && !ifrs && route[0].equals("book")) {
+                    reconcileParentAmounts(series,
+                            facts(gaap, "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+                                    "USD", day, foreign).stream().filter(f -> f.start == null).collect(Collectors.toList()),
+                            facts(gaap, "MinorityInterest", "USD", day, foreign).stream()
+                                    .filter(f -> f.start == null).collect(Collectors.toList()));
+                }
                 if (series.isEmpty()) continue;
                 var current = latest(series, !instant);
                 if (current == null || current.end.isBefore(instant ? day.minusDays(150) : day.minusMonths(13))) {
@@ -102,6 +109,7 @@ final class UsFinancialFacts {
                     continue;
                 }
                 var item = metric(current);
+                if (route[0].equals("book") && current.reconciled()) item.put("derived_parent_equity", true);
                 var cover = facts(document.optJSONObject("dei"), "EntityCommonStockSharesOutstanding",
                         "shares", day, foreign).stream().filter(f -> sameFiling(f, current)
                                 && f.start == null && !f.end.isBefore(current.end)).collect(Collectors.toList());

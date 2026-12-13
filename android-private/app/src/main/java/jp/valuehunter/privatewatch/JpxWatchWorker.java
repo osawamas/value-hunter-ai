@@ -558,6 +558,7 @@ public final class JpxWatchWorker extends Worker {
                     .put("financial_hold_counts", new JSONObject(reasonCounts))
                     .put("financial_records", finance.entries().values().stream()
                             .filter(entry -> entry.annualFor(report.date()) != null).count());
+            var priorAssessment = DiagnosticLog.savedAssessment(getApplicationContext(), "jpx-assessment.json");
             var details = new JSONObject();
             for (var codes = meter.rows().keys(); codes.hasNext();) {
                 String code = codes.next();
@@ -565,8 +566,13 @@ public final class JpxWatchWorker extends Worker {
                 if (close == null || close.signum() <= 0) continue;
                 var detail = new JSONObject().put("close_jpy", close.toPlainString())
                         .put("route", financeReasons.optString(code));
+                var scored = meter.rows().optJSONArray(code);
+                if (scored != null && !scored.optString(4).isBlank())
+                    detail.put("evidence", scored.optString(4));
                 var entry = finance.entries().get(code);
                 var annual = entry == null ? null : entry.annualFor(report.date());
+                if (annual != null) detail.put("financial_period_end", annual.end().toString())
+                        .put("financial_release_day", annual.released().toString());
                 if (annual != null && screen.assessedCodes().contains(code)) {
                     var adjusted = annual.onShareBasis(report.date(), close, true);
                     putMultiple(detail, "per", adjusted, annual.onShareBasis(report.date(), annual.eps(), false));
@@ -577,13 +583,38 @@ public final class JpxWatchWorker extends Worker {
                     detail.put("previous_day", previous.date().toString())
                             .put("previous_close_jpy", previous.quotes().get(code).afternoon().toPlainString());
                 }
+                if (detail.has("previous_day")) {
+                    var oldDetails = priorAssessment == null ? null : priorAssessment.optJSONObject("security_details");
+                    var old = oldDetails == null ? null : oldDetails.optJSONObject(code);
+                    String from = detail.getString("previous_day");
+                    String value = detail.getString("previous_close_jpy");
+                    var points = new JSONArray();
+                    boolean connected = old != null && ((from.equals(priorAssessment.optString("trading_date"))
+                            && value.equals(old.optString("close_jpy")))
+                            || (report.date().toString().equals(priorAssessment.optString("trading_date"))
+                            && close.toPlainString().equals(old.optString("close_jpy"))
+                            && from.equals(old.optString("previous_day"))
+                            && value.equals(old.optString("previous_close_jpy"))));
+                    if (connected) {
+                        var history = old.optJSONArray("history");
+                        for (int point = history == null ? 0 : Math.max(0, history.length() - 20);
+                             history != null && point < history.length(); point++) {
+                            var pair = history.optJSONArray(point);
+                            if (pair != null && pair.optString(0).compareTo(from) < 0) points.put(pair);
+                        }
+                    }
+                    points.put(new JSONArray().put(from).put(value))
+                            .put(new JSONArray().put(report.date().toString()).put(close.toPlainString()));
+                    detail.put("history", points);
+                }
                 details.put(code, detail);
             }
             assessment.put("security_details", details);
             var file = new android.util.AtomicFile(new java.io.File(getApplicationContext().getNoBackupFilesDir(),
                     "jpx-assessment.json"));
             DiagnosticLog.record(getApplicationContext(), DiagnosticLog.Area.JPX,
-                    "東証判定可能数実測 · 取引日 " + report.date() + " · " + assessment);
+                    "東証判定可能数実測 · 取引日 " + report.date() + " · 正式 " + assessment.optInt("total_assessed")
+                            + " / " + assessment.optInt("scope") + "銘柄");
             if (meter.issuerTotalsShadow() != null)
                 assessment.put("issuer_totals_shadow", meter.issuerTotalsShadow());
             UsDailyWorker.writeSnapshot(file, assessment.put("financial_reason_by_issuer", financeReasons));

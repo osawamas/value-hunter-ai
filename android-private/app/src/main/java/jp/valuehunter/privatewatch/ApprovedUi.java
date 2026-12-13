@@ -306,14 +306,19 @@ final class ApprovedUi {
                         }
                         if (detail != null) {
                             latest.put("per", detail.opt("per")).put("pbr", detail.opt("pbr"));
-                            if (detail.has("previous_day") && detail.has("previous_close_jpy")) {
+                            if (detail.optJSONArray("history") != null) {
+                                latest.put("history", detail.optJSONArray("history"));
+                            } else if (detail.has("previous_day") && detail.has("previous_close_jpy")) {
                                 latest.put("history", new JSONArray()
                                         .put(new JSONArray().put(detail.getString("previous_day"))
                                                 .put(detail.getString("previous_close_jpy")))
                                         .put(new JSONArray().put(saved.day().toString())
                                                 .put(detail.getString("close_jpy"))));
                             }
-                            if (row.score().evidence().isBlank()) latest.put("evidence", detail.optString("route"));
+                            latest.put("financialPeriod", detail.optString("financial_period_end"))
+                                    .put("filed", detail.optString("financial_release_day"));
+                            if (row.score().evidence().isBlank())
+                                latest.put("evidence", detail.optString("evidence", detail.optString("route")));
                         }
                     }
                 }
