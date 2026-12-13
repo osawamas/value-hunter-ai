@@ -516,6 +516,15 @@ public final class UsSecFinanceWorker extends Worker {
             if (screen.getJSONArray("observations").length() == 0) return;
             DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                     "米国株段階公開 · " + day + " · 正式 " + screen.getJSONArray("observations").length() + "件");
+            var snapshot = coverage(scan, prices.keySet());
+            if (snapshot != null) {
+                MarketCoverage.US.track(prefs, prefs.edit(), snapshot, false).apply();
+                UsDailyWorker.writeSnapshot(new AtomicFile(new File(context.getNoBackupFilesDir(), "us-assessment.json")),
+                        new JSONObject().put("trading_date_et", day.toString())
+                                .put("close_sha256", hash).put("progressive", true)
+                                .put("scope", snapshot.target()).put("closes", snapshot.closed())
+                                .put("total_assessed", snapshot.assessed()));
+            }
             UsDailyWorker.applyFinancialScreen(context, prefs, ledger, day, provider, hash, this::networkStopped);
         }
     }
@@ -705,6 +714,7 @@ public final class UsSecFinanceWorker extends Worker {
 
         var ledger = scan.optJSONObject("ledger");
         if (ledger == null) ledger = scan.optJSONObject("retained_ledger");
+        if (ledger == null) ledger = scan.optJSONObject("progressive_ledger");
         Set<String> screened = Set.of();
         var day = LocalDate.parse(scan.getString("day"));
         if (UsReferenceAlerts.hasTradeDateFx(ledger, day)

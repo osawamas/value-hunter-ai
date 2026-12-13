@@ -76,10 +76,29 @@ final class DiagnosticLog {
         return failure == null ? "Unknown" : failure.getClass().getSimpleName();
     }
 
+    private static String networkEvidence(Context context) {
+        try {
+            var manager = context.getSystemService(android.net.ConnectivityManager.class);
+            var network = manager == null ? null : manager.getActiveNetwork();
+            var caps = network == null ? null : manager.getNetworkCapabilities(network);
+            if (caps == null) return "active_network=false";
+            String result = "active_network=true wifi=" + caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    + " validated=" + caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                var link = manager.getLinkProperties(network);
+                if (link != null) result += " private_dns_active=" + link.isPrivateDnsActive();
+            }
+            return result;
+        } catch (RuntimeException unavailable) {
+            return "network_state=unavailable";
+        }
+    }
+
     static synchronized void recordError(Context context, Area area, String operation, Throwable error) {
         String kind = diagnosticErrorKind(error);
         var row = CLOCK.format(Instant.now()) + "  " + area.label + "  "
-                + redact(operation) + " · " + kind + " · 失敗";
+                + redact(operation) + " · " + kind + " · 失敗"
+                + ("DNS_NAME_RESOLUTION".equals(kind) ? " · " + networkEvidence(context) : "");
         Log.e("ValueHunterDiag", row);
         if (error == null) return;
         try {

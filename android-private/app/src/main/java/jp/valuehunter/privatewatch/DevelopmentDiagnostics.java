@@ -178,6 +178,10 @@ final class DevelopmentDiagnostics {
             scope.addAll(byResult.keySet());
         }
         var ledger = scan.optJSONObject("ledger");
+        if (ledger == null) ledger = scan.optJSONObject("retained_ledger");
+        if (ledger == null) ledger = scan.optJSONObject("progressive_ledger");
+        if (ledger != null && (!scan.optString("hash").equals(ledger.optString("close_sha256"))
+                || !scan.optString("day").equals(ledger.optString("trading_date_et")))) ledger = null;
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");
         var meter = screen == null ? null : screen.optJSONObject("meter_rows");
         var diagnostics = screen == null ? null : screen.optJSONObject("diagnostics");
@@ -193,7 +197,11 @@ final class DevelopmentDiagnostics {
         put(zip, "us-run.json", select(scan, Set.of("trading_date_et", "day", "coverage_listing_date",
                 "cursor", "reused", "meter_evidence_version", "history_summary", "hash"))
                 .put("scope_same_session", dated).put("scope_rows", scope.size()).toString());
-        if (diagnostics != null)
+        if (ledger != null && ledger.optBoolean("progressive")) {
+            long formal = observations.keySet().stream().filter(scope::contains).filter(closes::containsKey).count();
+            put(zip, "us-summary.json", new JSONObject().put("progressive", true)
+                    .put("scope", scope.size()).put("total_assessed", formal).toString());
+        } else if (diagnostics != null)
             put(zip, "us-summary.json", select(diagnostics, Set.of("total_assessed", "strict_financial_assessed",
                     "formal_flexible_assessed", "unassessed_reasons", "strict_tiers", "flexible_tiers",
                     "estimated_candidates", "us_price_shock_candidates", "financial_records")).toString());
@@ -228,7 +236,7 @@ final class DevelopmentDiagnostics {
             }
             var score = row.optJSONArray("score");
             var observation = observations.get(code);
-            boolean formal = score != null && score.optInt(2) >= 2 || observation != null;
+            boolean formal = observation != null && closes.containsKey(code);
             row.put("status", formal ? "formal" : provisional.containsKey(code) ? "provisional"
                     : shocks != null && shocks.has(code) ? "exploration" : "unassessed");
             if (score != null && formal) row.put("default_tier", new ValueAlertMeter.Score(
