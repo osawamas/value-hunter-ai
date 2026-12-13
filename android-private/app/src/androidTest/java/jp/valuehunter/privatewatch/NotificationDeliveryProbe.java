@@ -519,6 +519,11 @@ final class NotificationDeliveryProbe {
             }, 4_000), "Renderer failure did not show the legacy image");
             var main = instrumentation.waitForMonitorWithTimeout(mainMonitor, 8_000);
             require(main != null, "Could not open home after falling back");
+            var resumedHome = new java.util.concurrent.atomic.AtomicBoolean();
+            require(await(() -> {
+                instrumentation.runOnMainSync(() -> resumedHome.set(splash.isDestroyed() && main.hasWindowFocus()));
+                return resumedHome.get();
+            }, 8_000), "Fallback did not return focus to the existing home");
             instrumentation.runOnMainSync(main::finish);
             return "VH_RENDERER_FALLBACK_OK";
         } finally {

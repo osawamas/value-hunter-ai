@@ -132,10 +132,11 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         boolean launcher = launcherEntry(getIntent());
-        opening = launcher && saved == null && isTaskRoot()
+        boolean fromHistory = (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        opening = launcher && saved == null && !fromHistory && isTaskRoot()
                 && getIntent().getStringExtra("focus") == null;
         recordLaunch("create launcher=" + launcher + " root=" + isTaskRoot()
-                + " restored=" + (saved != null) + " opening=" + opening);
+                + " restored=" + (saved != null) + " history=" + fromHistory + " opening=" + opening);
         if (launcher && saved == null && !isTaskRoot()) {
             finish();
             return;
@@ -631,7 +632,7 @@ public final class MainActivity extends Activity {
         if (detailThread != null) detailThread.interrupt();
         if (communicationNotice != null) communicationNotice.dismiss();
         if (valueMeterDialog != null) valueMeterDialog.dismiss();
-        testNotificationButton.removeCallbacks(sendTestNotification);
+        if (testNotificationButton != null) testNotificationButton.removeCallbacks(sendTestNotification);
         if (approvedUi != null) approvedUi.close();
         super.onDestroy();
     }
