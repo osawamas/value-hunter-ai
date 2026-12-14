@@ -254,7 +254,7 @@ public final class UsSecFinanceWorker extends Worker {
             var savedEvidence = scan.optJSONObject("valuation_evidence");
             if (position < targets.length() && position > 0 && savedEvidence != null
                     && savedEvidence.optInt("split_window_version") == 2
-                    && results.length() - scan.optInt("progressive_evaluated") >= 100) {
+                    && shouldEvaluateProgressive(scan, results.length())) {
                 try {
                     publishProgressive(context, preferences, checkpoint, closeFile, scan, results,
                             day, provider, hash, prices, priceHistory);
@@ -483,6 +483,13 @@ public final class UsSecFinanceWorker extends Worker {
         }
     }
 
+    static boolean shouldEvaluateProgressive(JSONObject scan, int size) {
+        int evaluated = scan.optInt("progressive_evaluated");
+        return size > 0 && (scan.optJSONObject("progressive_ledger") == null
+                || scan.optInt("progressive_engine") != UsDeviceFinancials.ASSESSMENT_COUNT_VERSION
+                || evaluated < 0 || evaluated > size || size - evaluated >= 100);
+    }
+
     private void publishProgressive(Context context, SharedPreferences prefs, AtomicFile checkpoint,
                                     AtomicFile quoteFile, JSONObject scan, JSONArray results,
                                     LocalDate day, String provider, String hash, Map<String, BigDecimal> prices,
@@ -491,7 +498,11 @@ public final class UsSecFinanceWorker extends Worker {
         int evaluated = scan.optInt("progressive_evaluated");
         var ledger = scan.optJSONObject("progressive_ledger");
         // First usable batch immediately. Later batches amortize screen and preference writes.
-        if (ledger == null || results.length() - evaluated >= 100) {
+        if (shouldEvaluateProgressive(scan, results.length())) {
+            boolean replay = ledger != null
+                    && (scan.optInt("progressive_engine") != UsDeviceFinancials.ASSESSMENT_COUNT_VERSION
+                        || evaluated < 0 || evaluated > results.length());
+            if (ledger == null || replay) evaluated = 0;
             long started = android.os.SystemClock.elapsedRealtime();
             var evidence = scan.optJSONObject("valuation_evidence");
             if (evidence == null || evidence.optInt("split_window_version") != 2) {
@@ -517,11 +528,14 @@ public final class UsSecFinanceWorker extends Worker {
                 if (dates.has(symbol)) splits.put(symbol, LocalDate.parse(dates.getString(symbol)));
             var change = UsDeviceFinancials.screen(day, provider, hash, delta, deltaPrices,
                     new UsScreen.Fx(day, evidence.getDouble("fx_rate")), splits, history.data());
-            ledger = mergeProgressive(ledger, change);
-            scan.put("progressive_ledger", ledger).put("progressive_evaluated", results.length());
+            ledger = mergeProgressive(replay ? null : ledger, change);
+            scan.put("progressive_ledger", ledger).put("progressive_evaluated", results.length())
+                    .put("progressive_engine", UsDeviceFinancials.ASSESSMENT_COUNT_VERSION);
             UsDailyWorker.writeSnapshot(checkpoint, scan);
             DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
-                    "SEC途中判定 · 対象 " + delta.length() + "件 · 累計評価 " + results.length()
+                    (replay ? "SEC保存済み財務を評価版更新で再判定" : "SEC途中判定")
+                            + " · 評価版 " + UsDeviceFinancials.ASSESSMENT_COUNT_VERSION
+                            + " · 対象 " + delta.length() + "件 · 累計評価 " + results.length()
                             + "件 · " + (android.os.SystemClock.elapsedRealtime() - started) + "ms");
         }
         synchronized (UsDailyWorker.QUOTE_LOCK) {

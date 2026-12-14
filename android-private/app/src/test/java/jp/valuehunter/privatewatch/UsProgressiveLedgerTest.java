@@ -8,6 +8,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class UsProgressiveLedgerTest {
+    @Test public void olderCheckpointReplaysEvenWithoutNewFinancialRows() throws Exception {
+        var version = UsDeviceFinancials.ASSESSMENT_COUNT_VERSION;
+        var scan = new JSONObject().put("progressive_ledger", new JSONObject())
+                .put("progressive_evaluated", 3419).put("progressive_engine", version - 1);
+        assertTrue(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3419));
+        assertFalse(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 0));
+        scan.put("progressive_engine", version);
+        assertFalse(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3419));
+        assertTrue(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3519));
+        assertTrue(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3400));
+    }
+
     private JSONObject ledger(String symbol, String hash, int points) throws JSONException {
         var row = new JSONObject().put("symbol", symbol);
         var screen = new JSONObject().put("observations", new JSONArray().put(row))

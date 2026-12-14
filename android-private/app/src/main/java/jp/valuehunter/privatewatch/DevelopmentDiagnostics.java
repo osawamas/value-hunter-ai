@@ -214,7 +214,7 @@ final class DevelopmentDiagnostics {
         var splitSource = scan.optJSONObject("valuation_evidence");
         var splits = splitSource == null ? null : splitSource.optJSONObject("splits");
         put(zip, "us-run.json", select(scan, Set.of("trading_date_et", "day", "coverage_listing_date",
-                "cursor", "reused", "meter_evidence_version", "history_summary", "hash"))
+                "cursor", "reused", "meter_evidence_version", "progressive_engine", "progressive_evaluated", "history_summary", "hash"))
                 .put("scope_same_session", dated).put("scope_rows", scope.size()).toString());
         if (ledger != null && ledger.optBoolean("progressive")) {
             int formal = formallyScreened.size();
