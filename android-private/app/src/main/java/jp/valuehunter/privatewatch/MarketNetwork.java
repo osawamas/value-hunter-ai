@@ -48,6 +48,7 @@ final class MarketNetwork {
     private static ConnectivityManager connectivity;
     private static Context application;
     private static Handler events;
+    private static boolean internetValidated;
 
     private MarketNetwork() {}
 
@@ -232,7 +233,17 @@ final class MarketNetwork {
                 }
             });
         }
-        if (!notify || events == null || wasAllowed == allowed) return;
+        Network current = connectivity == null ? null : connectivity.getActiveNetwork();
+        var caps = current == null ? null : connectivity.getNetworkCapabilities(current);
+        boolean validated = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        boolean restored = !internetValidated && validated;
+        internetValidated = validated;
+        if (!notify || events == null) return;
+        if (restored && requested && allowed) events.post(() -> {
+            if (!requested || !allowed()) return;
+            UsSecFinanceWorker.ensureScheduled(application);
+        });
+        if (wasAllowed == allowed) return;
         events.post(() -> {
             DiagnosticLog.record(application, DiagnosticLog.Area.NETWORK, "経路変更 · " + DiagnosticLog.route());
             LISTENERS.forEach(Runnable::run);

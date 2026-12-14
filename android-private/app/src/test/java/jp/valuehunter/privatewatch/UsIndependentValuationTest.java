@@ -357,6 +357,32 @@ public class UsIndependentValuationTest {
         assertNull(stage.evaluate(row, price, day, null).decision());
         sales.put("prior", "1200").put("shares", "101");
         assertNull(stage.evaluate(row, price, day, null).decision());
+        cash.remove("shares");
+        assertEquals("persistent_cash_burn_sales_premium", stage.evaluate(row, price, day, null).decision().route());
+        sales.remove("shares");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+    }
+
+    @Test public void severeSalesPremiumWithWorseningCashBurnAllowsModestGrowth() throws Exception {
+        var row = issuer("BURN", 126);
+        var inputs = row.getJSONObject("independent_facts");
+        inputs.remove("book");
+        var cash = inputs.getJSONObject("cash_flow").put("value", "-150").put("prior", "-100");
+        var sales = inputs.getJSONObject("sales").put("prior", "980")
+                .put("profit", "-150").put("prior_profit", "-100");
+        for (var metric : java.util.List.of(cash, sales)) {
+            metric.put("accession", "annual").put("start", "2025-10-01")
+                    .put("prior_start", "2024-10-01").put("prior_end", "2025-09-30");
+        }
+        var day = LocalDate.parse("2026-12-10");
+        var price = new BigDecimal("151");
+        var stage = new UsIndependentValuation.Stage(new JSONArray().put(row), Map.of("BURN", price), day, Map.of());
+        assertEquals("worsening_cash_burn_premium", stage.evaluate(row, price, day, null).decision().route());
+        cash.put("value", "-90");
+        assertNull(stage.evaluate(row, price, day, null).decision());
+        cash.put("value", "-150");
+        sales.put("prior", "890");
+        assertNull(stage.evaluate(row, price, day, null).decision());
     }
 
     private static JSONObject issuer(String symbol, int cik) throws Exception {

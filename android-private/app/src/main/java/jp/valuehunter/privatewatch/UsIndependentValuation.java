@@ -440,11 +440,30 @@ final class UsIndependentValuation {
                 decision = repeatableCashDiscount(cash, evidence.optJSONObject("cash"), sales, price, day, split,
                         directHigh.contains("assets"));
             }
+            if (decision == null && quality && !recentLoss && directHigh.size() == 1
+                    && directHigh.contains("assets") && cash != null && cash.optBoolean("sound_balance")
+                    && usable(cash, day, split) && number(cash, "prior").signum() > 0
+                    && number(cash, "value").compareTo(number(cash, "prior")) >= 0) {
+                var eps = evidence.optJSONObject("eps");
+                if (eps != null && !eps.optString("accession").isEmpty()
+                        && eps.optString("accession").equals(cash.optString("accession"))
+                        && eps.optString("end").equals(cash.optString("end"))) {
+                    var earnings = minimumEps(eps, cash, metrics, price, day, split);
+                    if (earnings != null) decision = new Decision("cash_backed_eps_despite_book_premium",
+                            true, 64, 62, 1, earnings.evidence() + "。営業CFは前年以上、PBRは高水準");
+                }
+            }
             if (decision == null && industry(sic) && shareClasses.getOrDefault(cik, 0) == 1
                     && !disclosureRisk && !preferred && directCheap.isEmpty()) {
                 decision = persistentCashBurnPremium(cash, sales, price, day, split, detail);
             }
             return new Assessment(direct, detail, decision);
+        }
+
+        static boolean persistentCashBurnShareBasis(JSONObject sales, JSONObject cash) {
+            var shares = number(sales, "shares");
+            return shares.signum() > 0 && (!cash.has("shares")
+                    || shares.compareTo(number(cash, "shares")) == 0);
         }
 
         private static Decision persistentCashBurnPremium(JSONObject cash, JSONObject sales, BigDecimal price,
@@ -457,7 +476,9 @@ final class UsIndependentValuation {
                         && cash.optString(field).equals(sales.optString(field));
             }
             var shares = number(sales, "shares");
-            boolean shareBasis = shares.signum() > 0 && shares.compareTo(number(cash, "shares")) == 0;
+            // The cash-flow inputs are issuer-level signs. Only sales needs a
+            // share basis for PSR. Explicitly conflicting shares still invalidate the join.
+            boolean shareBasis = persistentCashBurnShareBasis(sales, cash);
             var revenue = number(sales, "value");
             var priorRevenue = number(sales, "prior");
             boolean salesDeclined = revenue.signum() > 0 && revenue.compareTo(priorRevenue) < 0;
@@ -468,11 +489,18 @@ final class UsIndependentValuation {
             detail.put("cash_burn_premium_checks", new JSONObject().put("same_periods", samePeriods)
                     .put("shares", shareBasis).put("sales_declined", salesDeclined).put("recurring_loss", recurringLoss)
                     .put("recurring_cash_burn", recurringBurn).put("sales_premium", premium));
-            if (!samePeriods || !shareBasis || !salesDeclined || !recurringLoss || !recurringBurn || !premium)
-                return null;
+            if (!samePeriods || !shareBasis || !recurringLoss || !recurringBurn || !premium) return null;
+            boolean deteriorating = priorRevenue.signum() > 0
+                    && revenue.compareTo(priorRevenue.multiply(new BigDecimal("1.10"))) <= 0
+                    && number(sales, "profit").compareTo(number(sales, "prior_profit")) <= 0
+                    && number(cash, "value").compareTo(number(cash, "prior")) <= 0
+                    && cap.compareTo(revenue.multiply(BigDecimal.valueOf(15))) >= 0;
+            if (!salesDeclined && !deteriorating) return null;
             var psr = cap.divide(revenue, 2, java.math.RoundingMode.HALF_UP);
-            return new Decision("persistent_cash_burn_sales_premium", false, 66, 0, 0,
-                    "2期連続で赤字・営業CF赤字、減収、売上倍率 " + psr + "倍");
+            return new Decision(salesDeclined ? "persistent_cash_burn_sales_premium" : "worsening_cash_burn_premium",
+                    false, 66, 0, 0, "2期連続で赤字・営業CF赤字、"
+                            + (salesDeclined ? "減収" : "増収10%以下・損失と資金流出が改善せず")
+                            + "、売上倍率 " + psr + "倍");
         }
 
         private static Decision repeatableCashDiscount(JSONObject cash, JSONObject balance, JSONObject sales,
