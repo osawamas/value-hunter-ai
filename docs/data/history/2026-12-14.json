@@ -1,0 +1,103 @@
+{
+  "date_utc": "2026-12-14",
+  "source_updated_at_utc": "2026-12-14T13:13:06.586168+00:00",
+  "records": [
+    {
+      "symbol": "S68",
+      "price_sgd": 20.36,
+      "per_reference": 31.2171,
+      "pbr_reference_unverified": 9.2266,
+      "market_cap_sgd": 21802373334.24,
+      "quote_timestamp_utc": "2026-12-14T09:06:10+00:00",
+      "quote_freshness": "RECENT",
+      "shares_as_of_date": "2026-09-01",
+      "quality_flags": []
+    },
+    {
+      "symbol": "G13",
+      "price_sgd": 0.515,
+      "per_reference": 15.9161,
+      "pbr_reference_unverified": 0.7572,
+      "market_cap_sgd": 6212775771.11,
+      "quote_timestamp_utc": "2026-12-14T09:13:44+00:00",
+      "quote_freshness": "RECENT",
+      "shares_as_of_date": "2026-06-30",
+      "quality_flags": []
+    },
+    {
+      "symbol": "S20",
+      "price_sgd": 1.41,
+      "per_reference": null,
+      "pbr_reference_unverified": 0.5476,
+      "market_cap_sgd": 683600184.66,
+      "quote_timestamp_utc": "2026-12-14T09:04:21+00:00",
+      "quote_freshness": "RECENT",
+      "shares_as_of_date": "2026-06-30",
+      "quality_flags": []
+    },
+    {
+      "symbol": "S63",
+      "price_sgd": 9.09,
+      "per_reference": 61.2712,
+      "pbr_reference_unverified": 11.0173,
+      "market_cap_sgd": 28354482340.92,
+      "quote_timestamp_utc": "2026-12-14T09:04:21+00:00",
+      "quote_freshness": "RECENT",
+      "shares_as_of_date": "2026-06-30",
+      "quality_flags": []
+    },
+    {
+      "symbol": "D05",
+      "price_sgd": null,
+      "per_reference": null,
+      "pbr_reference_unverified": null,
+      "market_cap_sgd": null,
+      "quote_timestamp_utc": null,
+      "quote_freshness": "MISSING",
+      "shares_as_of_date": null,
+      "quality_flags": [
+        "QUOTE_NOT_AVAILABLE",
+        "QUOTE_TIMESTAMP_MISSING",
+        "SHARES_NOT_AVAILABLE",
+        "SHARES_DATE_MISSING",
+        "VALUATIONS_SUPPRESSED_STALE_OR_UNDATED_SOURCE"
+      ]
+    },
+    {
+      "symbol": "O39",
+      "price_sgd": null,
+      "per_reference": null,
+      "pbr_reference_unverified": null,
+      "market_cap_sgd": null,
+      "quote_timestamp_utc": null,
+      "quote_freshness": "MISSING",
+      "shares_as_of_date": null,
+      "quality_flags": [
+        "QUOTE_NOT_AVAILABLE",
+        "QUOTE_TIMESTAMP_MISSING",
+        "SHARES_NOT_AVAILABLE",
+        "SHARES_DATE_MISSING",
+        "VALUATIONS_SUPPRESSED_STALE_OR_UNDATED_SOURCE"
+      ]
+    },
+    {
+      "symbol": "U11",
+      "price_sgd": null,
+      "per_reference": null,
+      "pbr_reference_unverified": null,
+      "market_cap_sgd": null,
+      "quote_timestamp_utc": null,
+      "quote_freshness": "MISSING",
+      "shares_as_of_date": null,
+      "quality_flags": [
+        "QUOTE_NOT_AVAILABLE",
+        "QUOTE_TIMESTAMP_MISSING",
+        "SHARES_NOT_AVAILABLE",
+        "SHARES_DATE_MISSING",
+        "VALUATIONS_SUPPRESSED_STALE_OR_UNDATED_SOURCE"
+      ]
+    }
+  ],
+  "quote_count": 4,
+  "source": "VALUE_HUNTER_AI_PUBLIC_FEED_UNVERIFIED_QUOTES"
+}
