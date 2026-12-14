@@ -385,6 +385,31 @@ public class UsIndependentValuationTest {
         assertNull(stage.evaluate(row, price, day, null).decision());
     }
 
+    @Test public void cashDiscountUsesPostSplitSharesAndShowsCashBurnSeparately() throws Exception {
+        var liquid = new JSONObject().put("accession", "quarter").put("end", "2026-09-30")
+                .put("filed", "2026-11-01").put("shares", "100").put("net_cash_floor", "1600")
+                .put("sound_balance", true);
+        var burn = new JSONObject().put("end", "2025-12-31").put("filed", "2026-03-01")
+                .put("value", "-300").put("prior", "-400").put("shares", "1000");
+        var day = LocalDate.parse("2026-12-11");
+        var split = LocalDate.parse("2026-05-01");
+        var detail = new JSONObject();
+        var assessment = UsIndependentValuation.Stage.cashAfterOperatingReserve(
+                liquid, null, burn, BigDecimal.TEN, day, split, detail);
+        assertEquals("cash_after_operating_reserve", assessment.route());
+        assertTrue(assessment.evidence().contains("資金流出"));
+        assertEquals(400, detail.getJSONObject("cash_reserve_evidence").getInt("operating_reserve"));
+        assertNull(UsIndependentValuation.Stage.cashAfterOperatingReserve(
+                liquid, null, burn, BigDecimal.TEN, day, day.minusDays(1), new JSONObject()));
+        liquid.put("preferred", true);
+        assertNull(UsIndependentValuation.Stage.cashAfterOperatingReserve(
+                liquid, null, burn, BigDecimal.TEN, day, split, new JSONObject()));
+        liquid.remove("preferred");
+        burn.remove("prior");
+        assertNull(UsIndependentValuation.Stage.cashAfterOperatingReserve(
+                liquid, null, burn, BigDecimal.TEN, day, split, new JSONObject()));
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {

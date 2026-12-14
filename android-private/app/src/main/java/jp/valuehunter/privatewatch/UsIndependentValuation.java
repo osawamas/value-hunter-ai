@@ -457,7 +457,47 @@ final class UsIndependentValuation {
                     && !disclosureRisk && !preferred && directCheap.isEmpty()) {
                 decision = persistentCashBurnPremium(cash, sales, price, day, split, detail);
             }
+            // Cash available after liabilities and an operating reserve is a
+            // separate valuation basis from earnings or book multiples.
+            if (decision == null && industry(sic) && shareClasses.getOrDefault(cik, 0) == 1
+                    && !disclosureRisk && !preferred) {
+                decision = cashAfterOperatingReserve(evidence.optJSONObject("cash"), book, cash,
+                        price, day, split, detail);
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        static Decision cashAfterOperatingReserve(JSONObject liquid, JSONObject book, JSONObject operating,
+                BigDecimal price, LocalDate day, LocalDate split, JSONObject detail) throws JSONException {
+            if (liquid == null || operating == null || price.signum() <= 0
+                    || !usable(liquid, day, split) || !usable(operating, day, null)
+                    || !liquid.optBoolean("sound_balance") || liquid.optBoolean("preferred")
+                    || operating.optBoolean("preferred") || !operating.has("value") || !operating.has("prior")
+                    || LocalDate.parse(liquid.getString("end")).isBefore(day.minusDays(150))) return null;
+            var floor = number(liquid, "net_cash_floor");
+            var shares = number(liquid, "shares");
+            if (floor.signum() <= 0 || shares.signum() <= 0) return null;
+            if (book != null && usable(book, day, split)
+                    && liquid.optString("accession").equals(book.optString("accession"))
+                    && liquid.optString("end").equals(book.optString("end"))
+                    && (number(book, "value").compareTo(floor) < 0
+                        || book.has("shares") && shares.compareTo(number(book, "shares")) != 0)) return null;
+            // Cash-flow totals remain comparable across a split. Only today's
+            // market cap uses shares, which must be from a post-split filing.
+            var reserve = BigDecimal.ZERO.max(number(operating, "value").negate())
+                    .max(number(operating, "prior").negate())
+                    .max(number(operating, "fcf").negate()).max(number(operating, "prior_fcf").negate());
+            var adjusted = floor.subtract(reserve);
+            var cap = price.multiply(shares);
+            detail.put("cash_reserve_evidence", new JSONObject().put("net_cash_floor", floor)
+                    .put("operating_reserve", reserve).put("after_reserve", adjusted).put("market_cap", cap)
+                    .put("valuation_basis", "cash_after_all_liabilities").put("cash_period", liquid.getString("end"))
+                    .put("has_reported_fcf", operating.has("fcf")));
+            if (adjusted.compareTo(cap.multiply(new BigDecimal("1.20"))) < 0) return null;
+            var ratio = adjusted.divide(cap, 2, java.math.RoundingMode.HALF_UP);
+            return new Decision("cash_after_operating_reserve", true, 65, 62, 1,
+                    "全負債と過去の資金流出に備えた額を差し引いた現金が時価総額の " + ratio + "倍"
+                    + (reserve.signum() > 0 ? "。注意：資金流出の実績あり" : ""));
         }
 
         static boolean persistentCashBurnShareBasis(JSONObject sales, JSONObject cash) {

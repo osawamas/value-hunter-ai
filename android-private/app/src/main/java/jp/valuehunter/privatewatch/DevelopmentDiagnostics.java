@@ -278,7 +278,7 @@ final class DevelopmentDiagnostics {
             if (routeRows != null && routeRows.optJSONObject(code) != null)
                 row.put("route", select(routeRows.getJSONObject(code),
                         Set.of("selected_route", "hold_reason", "status", "confidence", "risk", "metrics",
-                                "supporting", "contrary", "peer_value_range_usd", "route_inputs", "cash_burn_premium_checks")));
+                                "supporting", "contrary", "peer_value_range_usd", "route_inputs", "cash_burn_premium_checks", "cash_reserve_evidence")));
             zip.write((row + "\n").getBytes(StandardCharsets.UTF_8));
         }
         zip.closeEntry();
