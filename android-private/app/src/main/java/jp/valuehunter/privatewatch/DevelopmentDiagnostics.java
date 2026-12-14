@@ -213,9 +213,13 @@ final class DevelopmentDiagnostics {
         }
         var splitSource = scan.optJSONObject("valuation_evidence");
         var splits = splitSource == null ? null : splitSource.optJSONObject("splits");
-        put(zip, "us-run.json", select(scan, Set.of("trading_date_et", "day", "coverage_listing_date",
+        var run = select(scan, Set.of("trading_date_et", "day", "coverage_listing_date",
                 "cursor", "reused", "meter_evidence_version", "progressive_engine", "progressive_evaluated", "history_summary", "hash"))
-                .put("scope_same_session", dated).put("scope_rows", scope.size()).toString());
+                .put("scope_same_session", dated).put("scope_rows", scope.size())
+                .put("assessment_engine", UsDeviceFinancials.ASSESSMENT_COUNT_VERSION);
+        if (splitSource != null) run.put("valuation_basis", select(splitSource,
+                Set.of("fx_rate", "split_window_version")));
+        put(zip, "us-run.json", run.toString());
         if (ledger != null && ledger.optBoolean("progressive")) {
             int formal = formallyScreened.size();
             put(zip, "us-summary.json", new JSONObject().put("progressive", true)
@@ -233,6 +237,10 @@ final class DevelopmentDiagnostics {
             var row = select(identity, Set.of("cik", "exchange", "sec_sic", "filed", "accession",
                     "equity_date", "share_date", "strict_hold"));
             row.put("symbol", code);
+            if (result != null) row.put("replay_inputs", select(result, Set.of(
+                    "shares", "profit", "equity", "market_only", "independent_only", "partial_value",
+                    "meter_eps", "meter_cash", "meter_balance", "meter_evidence_version",
+                    "disclosure_unavailable")));
             if (closes.containsKey(code)) row.put("close_usd", closes.get(code).toPlainString());
             String name = names.getOrDefault(code, target == null ? "" : target.optString("name"));
             if (!name.isEmpty()) row.put("name", DiagnosticLog.redact(name));
