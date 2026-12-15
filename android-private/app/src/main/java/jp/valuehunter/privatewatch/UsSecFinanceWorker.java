@@ -275,7 +275,12 @@ public final class UsSecFinanceWorker extends Worker {
                                     UsDeviceFinancials.marketActivityCandidate(day, target.getString("symbol"), prices, priceHistory.data()));
                         } catch (IOException unavailable) {
                             if (!networkStopped()) scan.put("coverage_failed", target.getString("symbol"));
-                            throw unavailable;
+                            if (networkStopped() || !(unavailable instanceof UsDailyWorker.SecPayloadTimeout)) {
+                                throw unavailable;
+                            }
+                            DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+                                    "SEC応答本文のタイムアウト · " + target.getString("symbol") + " · 再確認へ");
+                            assessment = new UsDeviceFinancials.FetchAssessment(null, "sec_payload_timeout");
                         }
                         if (networkStopped()) break;
                         scan.remove("coverage_failed");
@@ -614,7 +619,7 @@ public final class UsSecFinanceWorker extends Worker {
     // Revisit on the next session; do not repeatedly download unchanged companyfacts today.
     static boolean retrySameSession(String reason) {
         return reason == null || reason.isEmpty() || "unknown".equals(reason)
-                || "invalid_sec_payload".equals(reason);
+                || "invalid_sec_payload".equals(reason) || "sec_payload_timeout".equals(reason);
     }
 
     static boolean prepareRepair(JSONObject scan) throws JSONException {

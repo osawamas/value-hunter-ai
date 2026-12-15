@@ -350,7 +350,9 @@ public final class UsDailyWorker extends Worker {
             // application stack and exception type, without URLs or secrets.
             DiagnosticLog.recordError(context, DiagnosticLog.Area.US_CLOSE,
                     "終値の通信・保存", e);
-            report(state, "終値を取得できず（通信または保存エラー）", MarketFreshness.Phase.ERROR, target);
+            report(state, e instanceof java.net.SocketTimeoutException
+                            ? "終値の通信がタイムアウト · 再試行待ち"
+                            : "終値を取得できず（通信または保存エラー）", MarketFreshness.Phase.ERROR, target);
             return Result.retry();
         } catch (JSONException e) {
             if (networkStopped()) return paused();
@@ -1029,6 +1031,9 @@ public final class UsDailyWorker extends Worker {
             if (code != 200) throw new HttpStatus(code);
             try (var input = MarketNetwork.input(connection)) {
                 return readText(input);
+            } catch (java.net.SocketTimeoutException timeout) {
+                if (sec) throw new SecPayloadTimeout(timeout);
+                throw timeout;
             }
         } finally {
             MarketNetwork.close(connection);
@@ -1066,6 +1071,12 @@ public final class UsDailyWorker extends Worker {
 
     private static void report(SharedPreferences state, String status, MarketFreshness.Phase phase, LocalDate target) {
         MarketFreshness.US_CLOSE.waiting(state.edit().putString(STATUS, status), phase, target).apply();
+    }
+
+    static final class SecPayloadTimeout extends IOException {
+        SecPayloadTimeout(java.net.SocketTimeoutException cause) {
+            super("Timeout while reading a successful SEC response", cause);
+        }
     }
 
     static final class HttpStatus extends IOException {

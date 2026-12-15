@@ -464,7 +464,60 @@ final class UsIndependentValuation {
                 decision = cashAfterOperatingReserve(evidence.optJSONObject("cash"), book, cash,
                         price, day, split, detail);
             }
+            if (decision == null && cash != null) {
+                decision = sustainedCashYield(row, cash, evidence.optJSONObject("cash"), price, day, split,
+                        industry(sic) && cik > 0 && shareClasses.getOrDefault(cik, 0) == 1,
+                        !preferred && !disclosureRisk && directHigh.isEmpty(), financialRisk || recentLoss || shrinkingCash, detail);
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        private static Decision sustainedCashYield(JSONObject row, JSONObject cash, JSONObject balance,
+                BigDecimal price,
+                LocalDate day, LocalDate split, boolean identityVerified, boolean noConflict,
+                boolean risk, JSONObject detail) throws JSONException {
+            var shares = number(cash, "shares");
+            var rowShares = number(row, "shares");
+            var fcf = number(cash, "fcf");
+            var previousFcf = number(cash, "prior_fcf");
+            var cap = price.multiply(shares);
+            var lower = fcf.min(previousFcf);
+            boolean priceBasisVerified = cap.signum() > 0 && usable(cash, day, split)
+                    && (rowShares.signum() <= 0 || shares.compareTo(rowShares) == 0);
+            boolean annualPeriods;
+            try {
+                var start = LocalDate.parse(cash.getString("start"));
+                var end = LocalDate.parse(cash.getString("end"));
+                var priorStart = LocalDate.parse(cash.getString("prior_start"));
+                var priorEnd = LocalDate.parse(cash.getString("prior_end"));
+                long gap = java.time.temporal.ChronoUnit.DAYS.between(priorEnd, start);
+                annualPeriods = annualSpan(start, end) && annualSpan(priorStart, priorEnd) && gap >= 1 && gap <= 14;
+            } catch (java.time.DateTimeException | JSONException invalid) {
+                annualPeriods = false;
+            }
+            boolean verified = annualPeriods && cash.optString("accession").matches("[0-9]{10}-[0-9]{2}-[0-9]{6}")
+                    && lower.signum() > 0 && number(cash, "value").compareTo(fcf) >= 0
+                    && number(cash, "prior").compareTo(previousFcf) >= 0;
+            // A cash-adjusted liability floor is conservative: it includes all
+            // verified liabilities, not merely interest-bearing debt.
+            var liabilityFloor = balance != null && usable(balance, day, split)
+                    ? number(balance, "net_cash_floor").negate().max(BigDecimal.ZERO) : BigDecimal.ZERO;
+            var direction = cap.signum() > 0 && lower.multiply(BigDecimal.valueOf(5)).compareTo(cap) >= 0
+                    && lower.multiply(BigDecimal.TEN).compareTo(cap.add(liabilityFloor)) >= 0
+                    ? PromotionGuard.Direction.CHEAP : PromotionGuard.Direction.UNKNOWN;
+            var gate = new PromotionGuard.Evidence(direction, identityVerified, priceBasisVerified,
+                    verified, noConflict, risk, true);
+            if (PromotionGuard.decide(false, gate) != PromotionGuard.Decision.FORMAL_CHEAP) return null;
+            var yield = lower.multiply(BigDecimal.valueOf(100)).divide(cap, 1, java.math.RoundingMode.HALF_UP);
+            detail.put("sustained_cash_yield", new JSONObject().put("risk", risk).put("yield_pct", yield));
+            return new Decision("sustained_cash_yield", true, 65, 62, 1,
+                    "2年度の低い方のFCF利回り " + yield + "%（営業CFで裏付け）"
+                            + (risk ? "。別途、財務リスクの確認が必要" : ""));
+        }
+
+        private static boolean annualSpan(LocalDate start, LocalDate end) {
+            long days = java.time.temporal.ChronoUnit.DAYS.between(start, end);
+            return days >= 350 && days <= 380;
         }
 
         static Decision cashAfterOperatingReserve(JSONObject liquid, JSONObject book, JSONObject operating,

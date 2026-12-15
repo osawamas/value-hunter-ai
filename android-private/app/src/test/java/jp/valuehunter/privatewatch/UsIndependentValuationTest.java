@@ -410,6 +410,27 @@ public class UsIndependentValuationTest {
                 liquid, null, burn, BigDecimal.TEN, day, split, new JSONObject()));
     }
 
+    @Test public void sustainedCashYieldSurvivesLossButRequiresComparableAnnualFacts() throws Exception {
+        var row = issuer("CASH", 101).put("profit", "-10").put("equity", "-5");
+        var facts = new JSONObject().put("filed", "2026-03-01").put("accession", "0000000101-26-000001")
+                .put("start", "2025-01-01").put("end", "2025-12-31")
+                .put("prior_start", "2024-01-01").put("prior_end", "2024-12-31")
+                .put("shares", "100").put("value", "300").put("prior", "300")
+                .put("fcf", "220").put("prior_fcf", "200");
+        row.put("independent_facts", new JSONObject().put("cash_flow", facts));
+        var day = LocalDate.parse("2026-12-11");
+        var stage = new UsIndependentValuation.Stage(new JSONArray().put(row), Map.of("CASH", BigDecimal.TEN),
+                day, Map.of());
+        var accepted = stage.evaluate(row, BigDecimal.TEN, day, null);
+        assertEquals("sustained_cash_yield", accepted.decision().route());
+        assertTrue(accepted.detail().getJSONObject("sustained_cash_yield").getBoolean("risk"));
+        assertNull(stage.evaluate(row, BigDecimal.TEN, day, LocalDate.parse("2026-01-01")).decision());
+        facts.put("prior_fcf", "199");
+        assertNull(stage.evaluate(row, BigDecimal.TEN, day, null).decision());
+        facts.put("prior_fcf", "200").put("prior_end", "2024-09-30");
+        assertNull(stage.evaluate(row, BigDecimal.TEN, day, null).decision());
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {
