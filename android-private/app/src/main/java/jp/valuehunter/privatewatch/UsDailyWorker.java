@@ -93,11 +93,11 @@ public final class UsDailyWorker extends Worker {
     static void schedule(Context context) {
         if (!MarketNetwork.requested()) return;
         var workManager = WorkManager.getInstance(context);
-        var request = new PeriodicWorkRequest.Builder(UsDailyWorker.class, 6, TimeUnit.HOURS)
+        var request = new PeriodicWorkRequest.Builder(UsDailyWorker.class, 2, TimeUnit.HOURS)
                 .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
                 .build();
-        workManager.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, request);
+        workManager.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, request);
         DiagnosticLog.requested(context, DiagnosticLog.Area.US_CLOSE, "定期更新");
     }
 
@@ -241,9 +241,7 @@ public final class UsDailyWorker extends Worker {
         var state = ScanWorker.prefs(context);
         String archived = getInputData().getString(ARCHIVE_RECHECK_DAY);
         if (archived == null) AlertOutcomes.recoverDeferred(context, AlertOutcomes.Market.US);
-        LocalDate target = archived == null
-                ? UsDailyCloses.onOrBeforeTradingDay(UsDailyCloses.mostRecentEligibleDay(Instant.now()))
-                : LocalDate.parse(archived);
+        LocalDate target = targetDay(archived, Instant.now());
         try {
             String key = readKey(context);
             String provider = key.isEmpty() ? UsDoltCloses.SOURCE : MASSIVE;
@@ -293,7 +291,7 @@ public final class UsDailyWorker extends Worker {
                     updateHistory(state, previous);
                     if (networkStopped()) return paused();
                     var update = MarketUpdate.US_CLOSE.completed(state.edit())
-                            .putString(STATUS, previous.equals(target) ? "終値を取得済み" : "保存済みの終値を表示中");
+                            .putString(STATUS, previous.equals(target) ? "終値を取得済み" : "最新終値の公開待ち · 保存済みの終値を表示中");
                     markQuoteFreshness(update, previous, target).apply();
                     updateAlertOutcomes(context, previous);
                     return Result.success();
@@ -301,7 +299,13 @@ public final class UsDailyWorker extends Worker {
                 if (!UsDailyCloses.tradingDay(day)) continue;
 
                 var closes = fetchCloses(day, key);
-                if (closes.length() == 0) continue;
+                if (closes.length() == 0) {
+                    if (day.equals(target)) DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                            "提供元未公開: " + day + " · 次回の定期更新で再確認");
+                    continue;
+                }
+                DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                        "提供元の終値取得: " + day + " · " + closes.length() + "銘柄");
                 var snapshot = quoteSnapshot(day, provider, key, closes);
                 if (networkStopped()) return paused();
                 synchronized (QUOTE_LOCK) {
@@ -313,7 +317,8 @@ public final class UsDailyWorker extends Worker {
                     writeSnapshot(file, snapshot);
                     retainHistory(context, snapshot);
                     var update = state.edit().putString(DATE, day.toString()).putInt(COUNT, closes.length())
-                            .putString(PROVIDER, provider).putString(STATUS, "終値の自動取得に成功");
+                            .putString(PROVIDER, provider).putString(STATUS, day.equals(target)
+                                    ? "終値の自動取得に成功" : "最新終値の公開待ち · 以前の終値を保存");
                     MarketFreshness.US_CLOSE.verified(update, day, closes.length(), 0, "");
                     MarketFreshness.US_FINANCE.waiting(update, MarketFreshness.Phase.FINANCE, day);
                     markQuoteFreshness(update, day, target).apply();
@@ -697,7 +702,7 @@ public final class UsDailyWorker extends Worker {
 
     static LocalDate targetDay(String archived, Instant now) {
         return archived == null
-                ? UsDailyCloses.onOrBeforeTradingDay(UsDailyCloses.mostRecentEligibleDay(now))
+                ? UsDailyCloses.mostRecentEligibleDay(now)
                 : LocalDate.parse(archived);
     }
 

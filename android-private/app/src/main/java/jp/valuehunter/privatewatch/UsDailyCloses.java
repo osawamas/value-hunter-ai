@@ -7,6 +7,7 @@ import org.json.JSONObject;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.Locale;
@@ -44,7 +45,11 @@ final class UsDailyCloses {
     }
 
     static LocalDate mostRecentEligibleDay(Instant now) {
-        return now.atZone(NEW_YORK).toLocalDate().minusDays(1);
+        var eastern = now.atZone(NEW_YORK);
+        LocalDate today = eastern.toLocalDate();
+        // Use the regular close as a conservative boundary on shortened sessions too.
+        return onOrBeforeTradingDay(eastern.toLocalTime().isBefore(LocalTime.of(16, 0))
+                ? today.minusDays(1) : today);
     }
 
     static JSONArray parse(JSONObject payload, LocalDate day) throws JSONException {
