@@ -75,7 +75,7 @@ jobs:
           done
           grep -Fq 'BrandNav.create(this' android-private/app/src/main/java/jp/valuehunter/privatewatch/MainActivity.java
           grep -Fq "applicationIdSuffix '.diagnostic19'" android-private/app/build.gradle
-          grep -Fq "versionCode 53" android-private/app/build.gradle
+          grep -Fq "versionCode 54" android-private/app/build.gradle
           grep -Fq '他力本願寺' android-private/app/src/main/java/jp/valuehunter/privatewatch/BrandHeader.java
           grep -Fq 'brand_cinematic.html' android-private/app/src/main/java/jp/valuehunter/privatewatch/LegacySplashActivity.java
           grep -Fq 'android:name=".SplashActivity"' android-private/app/src/main/AndroidManifest.xml
@@ -190,7 +190,7 @@ jobs:
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
           suffix=diagnostic19
           if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=wp100trial4; fi
-          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='53'" /tmp/build30-badging.txt
+          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='54'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
         run: |
