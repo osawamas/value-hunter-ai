@@ -97,20 +97,30 @@ final class UsDeviceFinancials {
     static JSONObject startScan(String hash, LocalDate day, JSONArray targets, JSONObject previous,
                                 Set<Integer> changed) throws JSONException {
         var matching = new HashMap<String, JSONObject>();
+        var cacheReview = new java.util.TreeMap<String, Integer>();
         var fullRefresh = day;
         if (changed != null) {
             fullRefresh = LocalDate.parse(previous.getString("full_refresh_day"));
             var oldResults = previous.getJSONArray("results");
             for (int index = 0; index < oldResults.length(); index++) {
                 var item = oldResults.getJSONObject(index);
-                // Partial rows can hide a newly recoverable fact even without a new filing.
-                // Refresh them on a new market session, but preserve same-session reuse.
-                if (item.optBoolean("partial_value") && !day.toString().equals(previous.optString("day"))) continue;
-                if (reusable(item, day) && item.has("meter_balance")
-                        && item.optInt("meter_evidence_version", 0) == METER_EVIDENCE_VERSION
-                        && !changed.contains(item.getInt("cik"))) {
-                    matching.put(item.getString("symbol"), item);
+                // Reuse a dated partial financial row for at most one subsequent session.
+                // The caller must have verified the filing index; changed issuers remain excluded.
+                boolean crossSession = !day.toString().equals(previous.optString("day"));
+                if (item.optBoolean("partial_value") && crossSession) {
+                    if (previous.optString("day").isEmpty() || item.has("partial_reuse_day")
+                            || item.optBoolean("market_only") || item.optBoolean("disclosure_unavailable")) continue;
+                    try {
+                        var priorDay = LocalDate.parse(previous.getString("day"));
+                        if (!priorDay.isBefore(day) || priorDay.isBefore(day.minusDays(4))) continue;
+                    } catch (DateTimeParseException invalid) { continue; }
+                    item = new JSONObject(item.toString()).put("partial_reuse_day", day.toString());
                 }
+                String reason = !reusable(item, day) ? "period_or_filing_date"
+                        : !item.has("meter_balance") || item.optInt("meter_evidence_version", 0) != METER_EVIDENCE_VERSION
+                        ? "format" : changed.contains(item.getInt("cik")) ? "new_filing" : "";
+                if (reason.isEmpty()) matching.put(item.getString("symbol"), item);
+                else cacheReview.merge(reason, 1, Integer::sum);
             }
         }
         var refresh = new JSONArray();
@@ -123,6 +133,8 @@ final class UsDeviceFinancials {
             if (cached != null && cached.getInt("cik") == target.getInt("cik")
                     && cached.getString("exchange").equals(target.getString("exchange"))) {
                 reused.put(cached);
+                cacheReview.merge(cached.optBoolean("partial_value") ? "partial_reused" : "complete_reused",
+                        1, Integer::sum);
                 if (cached.optBoolean("partial_value") || cached.optBoolean("market_only")) {
                     String symbol = target.getString("symbol");
                     String reason = previousHolds == null ? "" : previousHolds.optString(symbol, "");
@@ -131,9 +143,11 @@ final class UsDeviceFinancials {
                 }
             } else {
                 refresh.put(target);
+                if (cached != null) cacheReview.merge("issuer_or_exchange", 1, Integer::sum);
             }
         }
-        return new JSONObject().put("hash", hash).put("day", day.toString())
+        if (changed == null) cacheReview.put("refresh_without_verified_cache", refresh.length());
+        return new JSONObject().put("cache_review", new JSONObject(cacheReview)).put("hash", hash).put("day", day.toString())
                 .put("meter_evidence_version", METER_EVIDENCE_VERSION).put("full_refresh_day", fullRefresh.toString()).put("cursor", 0)
                 .put("reused", reused.length()).put("results", reused).put("targets", refresh)
                 .put("fetch_holds", reusedHolds);

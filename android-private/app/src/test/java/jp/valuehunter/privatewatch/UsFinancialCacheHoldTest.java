@@ -56,11 +56,18 @@ public final class UsFinancialCacheHoldTest {
         for (String previousDay : new String[]{"", "2026-12-08"}) {
             if (!previousDay.isEmpty()) old.put("day", previousDay);
             var scan = UsDeviceFinancials.startScan("hash", day, targets, old, Set.of());
-            assertEquals(1, scan.getInt("reused"));
-            assertEquals("BBB", scan.getJSONArray("results").getJSONObject(0).getString("symbol"));
-            assertEquals(2, scan.getJSONArray("targets").length());
-            assertEquals("AAA", scan.getJSONArray("targets").getJSONObject(0).getString("symbol"));
-            assertEquals(0, scan.getJSONObject("fetch_holds").length());
+            boolean dated = !previousDay.isEmpty();
+            assertEquals(dated ? 2 : 1, scan.getInt("reused"));
+            assertEquals(dated ? "AAA" : "BBB", scan.getJSONArray("results").getJSONObject(0).getString("symbol"));
+            assertEquals(dated ? 1 : 2, scan.getJSONArray("targets").length());
+            assertEquals(dated ? "CCC" : "AAA", scan.getJSONArray("targets").getJSONObject(0).getString("symbol"));
+            assertEquals(dated ? 1 : 0, scan.getJSONObject("fetch_holds").length());
+            if (dated) {
+                assertEquals(day.toString(), scan.getJSONArray("results").getJSONObject(0).getString("partial_reuse_day"));
+                var next = UsDeviceFinancials.startScan("next", day.plusDays(1), targets, scan, Set.of());
+                assertEquals(1, next.getInt("reused"));
+                assertEquals("AAA", next.getJSONArray("targets").getJSONObject(0).getString("symbol"));
+            }
         }
     }
 

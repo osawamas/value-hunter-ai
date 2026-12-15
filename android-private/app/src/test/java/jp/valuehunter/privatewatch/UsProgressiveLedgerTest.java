@@ -15,8 +15,11 @@ public class UsProgressiveLedgerTest {
         assertTrue(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3419));
         assertFalse(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 0));
         scan.put("progressive_engine", version);
+        assertTrue(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3419));
+        scan.put("progressive_pool_version", 1);
         assertFalse(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3419));
-        assertTrue(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3519));
+        assertFalse(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3519));
+        assertTrue(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3719));
         assertTrue(UsSecFinanceWorker.shouldEvaluateProgressive(scan, 3400));
     }
 
@@ -55,6 +58,16 @@ public class UsProgressiveLedgerTest {
         assertEquals(1, UsSecFinanceWorker.coverage(scan, scope).assessed());
         scan.put("hash", "revised");
         assertEquals(0, UsSecFinanceWorker.coverage(scan, scope).assessed());
+    }
+
+    @Test public void fullPoolReplacementRemovesInvalidatedObservations() throws Exception {
+        var first = UsSecFinanceWorker.mergeProgressive(null, ledger("AAA", "same", 60));
+        var replacement = UsSecFinanceWorker.mergeProgressive(null, ledger("BBB", "same", 72));
+        var screen = replacement.getJSONObject("reference_screen");
+        assertEquals(1, screen.getJSONArray("observations").length());
+        assertFalse(screen.getJSONObject("meter_rows").has("AAA"));
+        assertTrue(screen.getJSONObject("meter_rows").has("BBB"));
+        assertTrue(first.getJSONObject("reference_screen").getJSONObject("meter_rows").has("AAA"));
     }
 
     @Test public void refusesToMergeDifferentQuoteRevisions() throws Exception {

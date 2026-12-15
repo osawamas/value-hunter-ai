@@ -551,7 +551,7 @@ public final class UsDailyWorker extends Worker {
             }
             var previous = readPrivateBaseline(state);
             if (previous != null && day.isBefore(previous.day())) return true;
-            if (screen.rows().isEmpty()) {
+            if (screen.rows().isEmpty() && !ledger.optBoolean("progressive")) {
                 MarketFreshness.US_FINANCE.waiting(state.edit(), MarketFreshness.Phase.FINANCE, day)
                         .putString(PRIVATE_STATUS, status + " · 判定に使える財務・株数が未確認").apply();
                 return true;

@@ -185,7 +185,13 @@ public final class UsSecFinanceWorker extends Worker {
                 var cachedEvidence = supplement ? scan.optJSONObject("valuation_evidence") : null;
                 int repairRound = supplement ? scan.optInt("repair_round") : 0;
                 if (networkStopped()) return paused();
+                if (reuse != null && changed == null && targets.length() > 0) {
+                    DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+                            "SEC開示一覧を確認できず · 財務キャッシュを再取得対象へ");
+                }
                 scan = UsDeviceFinancials.startScan(hash, day, targets, scan, changed);
+                DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
+                        "米国株財務キャッシュ照合 · " + scan.getJSONObject("cache_review"));
                 if (supplement) scan.put("valuation_evidence", cachedEvidence).put("repair_round", repairRound)
                         .put("supplement_recheck", true);
                 saveCoverageScope(scan, scope);
@@ -488,11 +494,14 @@ public final class UsSecFinanceWorker extends Worker {
         }
     }
 
+    private static final int PROGRESSIVE_POOL_VERSION = 1;
+
     static boolean shouldEvaluateProgressive(JSONObject scan, int size) {
         int evaluated = scan.optInt("progressive_evaluated");
         return size > 0 && (scan.optJSONObject("progressive_ledger") == null
                 || scan.optInt("progressive_engine") != UsDeviceFinancials.ASSESSMENT_COUNT_VERSION
-                || evaluated < 0 || evaluated > size || size - evaluated >= 100);
+                || scan.optInt("progressive_pool_version") != PROGRESSIVE_POOL_VERSION
+                || evaluated < 0 || evaluated > size || size - evaluated >= (evaluated >= 1_000 ? 300 : 100));
     }
 
     private void publishProgressive(Context context, SharedPreferences prefs, AtomicFile checkpoint,
@@ -500,14 +509,9 @@ public final class UsSecFinanceWorker extends Worker {
                                     LocalDate day, String provider, String hash, Map<String, BigDecimal> prices,
                                     PriceHistory history) throws IOException, JSONException {
         if (scan.has("ledger") || scan.has("retained_ledger") || results.length() == 0) return;
-        int evaluated = scan.optInt("progressive_evaluated");
         var ledger = scan.optJSONObject("progressive_ledger");
-        // First usable batch immediately. Later batches amortize screen and preference writes.
+        // Rebuild the entire available peer pool at each publication boundary.
         if (shouldEvaluateProgressive(scan, results.length())) {
-            boolean replay = ledger != null
-                    && (scan.optInt("progressive_engine") != UsDeviceFinancials.ASSESSMENT_COUNT_VERSION
-                        || evaluated < 0 || evaluated > results.length());
-            if (ledger == null || replay) evaluated = 0;
             long started = android.os.SystemClock.elapsedRealtime();
             var evidence = scan.optJSONObject("valuation_evidence");
             if (evidence == null || evidence.optInt("split_window_version") != 2) {
@@ -518,35 +522,36 @@ public final class UsSecFinanceWorker extends Worker {
                 scan.put("valuation_evidence", evidence);
             }
             if (networkStopped()) return;
-            var delta = new JSONArray();
-            var deltaPrices = new java.util.HashMap<String, BigDecimal>();
-            for (int index = evaluated; index < results.length(); index++) {
+            var pool = new JSONArray();
+            var poolPrices = new java.util.HashMap<String, BigDecimal>();
+            for (int index = 0; index < results.length(); index++) {
                 var row = results.getJSONObject(index);
                 String symbol = row.getString("symbol");
                 if (!prices.containsKey(symbol)) continue;
-                delta.put(row);
-                deltaPrices.put(symbol, prices.get(symbol));
+                pool.put(row);
+                poolPrices.put(symbol, prices.get(symbol));
             }
             var splits = new java.util.HashMap<String, LocalDate>();
             var dates = evidence.getJSONObject("splits");
-            for (String symbol : deltaPrices.keySet())
+            for (String symbol : poolPrices.keySet())
                 if (dates.has(symbol)) splits.put(symbol, LocalDate.parse(dates.getString(symbol)));
-            var change = UsDeviceFinancials.screen(day, provider, hash, delta, deltaPrices,
+            var change = UsDeviceFinancials.screen(day, provider, hash, pool, poolPrices,
                     new UsScreen.Fx(day, evidence.getDouble("fx_rate")), splits, history.data());
-            ledger = mergeProgressive(replay ? null : ledger, change);
+            // Replace, never union: an earlier observation may no longer be valid.
+            ledger = mergeProgressive(null, change);
             scan.put("progressive_ledger", ledger).put("progressive_evaluated", results.length())
-                    .put("progressive_engine", UsDeviceFinancials.ASSESSMENT_COUNT_VERSION);
+                    .put("progressive_engine", UsDeviceFinancials.ASSESSMENT_COUNT_VERSION)
+                    .put("progressive_pool_version", PROGRESSIVE_POOL_VERSION);
             UsDailyWorker.writeSnapshot(checkpoint, scan);
             DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
-                    (replay ? "SEC保存済み財務を評価版更新で再判定" : "SEC途中判定")
+                    "SEC途中判定（全財務比較）"
                             + " · 評価版 " + UsDeviceFinancials.ASSESSMENT_COUNT_VERSION
-                            + " · 対象 " + delta.length() + "件 · 累計評価 " + results.length()
+                            + " · 対象 " + pool.length() + "件 · 累計評価 " + results.length()
                             + "件 · " + (android.os.SystemClock.elapsedRealtime() - started) + "ms");
         }
         synchronized (UsDailyWorker.QUOTE_LOCK) {
             if (networkStopped() || !hash.equals(UsReferenceAlerts.sha256(quoteFile.readFully()))) return;
             var screen = ledger.getJSONObject("reference_screen");
-            if (screen.getJSONArray("observations").length() == 0) return;
             DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                     "米国株段階公開 · " + day + " · 正式 " + screen.getJSONArray("observations").length() + "件");
             var snapshot = coverage(scan, prices.keySet());
