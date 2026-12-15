@@ -286,7 +286,7 @@ final class UsDeviceFinancials {
         return counts;
     }
 
-    static final int ASSESSMENT_COUNT_VERSION = 20;
+    static final int ASSESSMENT_COUNT_VERSION = 21;
 
     static boolean currentScreenVersion(JSONObject ledger) {
         var screen = ledger == null ? null : ledger.optJSONObject("reference_screen");

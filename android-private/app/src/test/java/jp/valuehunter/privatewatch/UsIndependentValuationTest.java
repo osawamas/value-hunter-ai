@@ -453,6 +453,29 @@ public class UsIndependentValuationTest {
                 BigDecimal.TEN, day, null, true, true, true, true, new JSONObject()));
     }
 
+    @Test public void bookSensitivityRequiresCashSupportForFormalDecision() throws Exception {
+        var day = LocalDate.parse("2026-12-14");
+        var book = new JSONObject().put("end", "2026-09-30").put("filed", "2026-11-01")
+                .put("accession", "0000000101-26-000001").put("sound_balance", true)
+                .put("shares", "100").put("value", "2000");
+        var liquid = new JSONObject(book.toString()).put("net_cash_floor", "1100");
+        var detail = new JSONObject();
+        var result = UsIndependentValuation.Stage.adjustedBookValue(book, liquid, null,
+                BigDecimal.TEN, day, null, true, false, true, detail);
+        assertEquals("cash_backed_half_book", result.route());
+        var checks = detail.getJSONObject("adjusted_book_checks");
+        assertTrue(checks.getBoolean("risk"));
+        assertTrue(checks.getJSONObject("scenarios").getJSONObject("0.50").getBoolean("covers_market_cap"));
+        assertFalse(checks.getJSONObject("scenarios").getJSONObject("0.33").getBoolean("covers_market_cap"));
+        assertNull(UsIndependentValuation.Stage.adjustedBookValue(book, null, null,
+                BigDecimal.TEN, day, null, true, false, false, new JSONObject()));
+        var burn = new JSONObject().put("end", "2025-12-31").put("filed", "2026-03-01").put("fcf", "-101");
+        assertNull(UsIndependentValuation.Stage.adjustedBookValue(book, liquid, burn,
+                BigDecimal.TEN, day, null, true, false, false, new JSONObject()));
+        assertNull(UsIndependentValuation.Stage.adjustedBookValue(book, liquid, null,
+                BigDecimal.TEN, day, day.minusDays(2), true, false, false, new JSONObject()));
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {

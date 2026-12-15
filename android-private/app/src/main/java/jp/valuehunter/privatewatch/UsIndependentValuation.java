@@ -475,7 +475,135 @@ final class UsIndependentValuation {
                         directHigh.isEmpty(), directCheap.isEmpty(), financialRisk || recentLoss || shrinkingCash,
                         detail);
             }
+            boolean verifiedIssuer = industry(sic) && cik > 0 && shareClasses.getOrDefault(cik, 0) == 1
+                    && !preferred && !disclosureRisk && price.signum() > 0;
+            // Evaluate the book sensitivity even when another route supplies the decision.
+            var assetDecision = adjustedBookValue(book, evidence.optJSONObject("cash"), cash, price, day, split,
+                    verifiedIssuer, !directHigh.isEmpty(), financialRisk || recentLoss || shrinkingCash, detail);
+            if (decision == null) decision = assetDecision;
+            if (decision == null && verifiedIssuer) {
+                decision = corroboratedResearchValue(evidence, price, day, split, directCheap, directHigh,
+                        financialRisk || recentLoss || shrinkingCash, detail);
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        static Decision adjustedBookValue(JSONObject book, JSONObject liquid, JSONObject cashFlow,
+                BigDecimal price, LocalDate day, LocalDate split, boolean verifiedIssuer,
+                boolean contrary, boolean risk, JSONObject detail) throws JSONException {
+            var checks = new JSONObject().put("risk", risk);
+            detail.put("adjusted_book_checks", checks);
+            if (book == null || price.signum() <= 0 || number(book, "shares").signum() <= 0
+                    || number(book, "value").signum() <= 0) {
+                checks.put("hold", "missing_positive_book_price_or_shares");
+                return null;
+            }
+            var bookValue = number(book, "value");
+            var cap = price.multiply(number(book, "shares"));
+            var adjusted = bookValue.multiply(new BigDecimal("0.50"));
+            var scenarios = new JSONObject();
+            for (String remaining : List.of("0.75", "0.50", "0.33", "0.25")) {
+                var value = bookValue.multiply(new BigDecimal(remaining));
+                scenarios.put(remaining, new JSONObject().put("value", value)
+                        .put("covers_market_cap", value.compareTo(cap) >= 0));
+            }
+            checks.put("market_cap", cap).put("scenarios", scenarios);
+            String hold = null;
+            if (!verifiedIssuer || book.optBoolean("preferred"))
+                hold = "issuer_share_class_sector_or_disclosure";
+            else if (!filingBasis(book, day, split)
+                    || LocalDate.parse(book.getString("end")).isBefore(day.minusDays(150)))
+                hold = "book_filing_freshness_or_split";
+            else if (adjusted.compareTo(cap) < 0)
+                hold = "half_book_below_market_cap";
+            else if (!book.optBoolean("sound_balance") || liquid == null || !liquid.has("net_cash_floor")
+                    || !liquid.optBoolean("sound_balance") || liquid.optBoolean("preferred")
+                    || !book.getString("end").equals(liquid.optString("end"))
+                    || !book.getString("accession").equals(liquid.optString("accession"))
+                    || number(book, "shares").compareTo(number(liquid, "shares")) != 0)
+                hold = "common_book_and_net_cash_basis_unconfirmed";
+            else {
+                var floor = number(liquid, "net_cash_floor");
+                var reserve = cashFlow != null && usable(cashFlow, day, null)
+                        ? BigDecimal.ZERO.max(number(cashFlow, "value").negate())
+                                .max(number(cashFlow, "prior").negate()).max(number(cashFlow, "fcf").negate())
+                                .max(number(cashFlow, "prior_fcf").negate())
+                        : BigDecimal.ZERO;
+                checks.put("net_cash_floor", floor).put("observed_burn_reserve", reserve);
+                if (floor.compareTo(bookValue) > 0 || floor.subtract(reserve).compareTo(cap) < 0)
+                    hold = "net_cash_after_reserve_does_not_support_valuation";
+                else if (contrary)
+                    hold = "contrary_valuation_signal";
+            }
+            if (hold != null) {
+                checks.put("hold", hold);
+                return null;
+            }
+            checks.put("hold", "").put("basis", "cash_backed_half_book");
+            return new Decision("cash_backed_half_book", true, 66, 63, 1,
+                    "50%減額した純資産が時価総額以上。負債と確認できる資金流出を控除した現金で裏付け"
+                            + (risk ? "。別途、財務リスクの確認が必要" : ""));
+        }
+
+        private static boolean filingBasis(JSONObject fact, LocalDate day, LocalDate split) {
+            return fact != null && usable(fact, day, split)
+                    && fact.optString("accession").matches("[0-9]{10}-[0-9]{2}-[0-9]{6}");
+        }
+
+        private static Decision corroboratedResearchValue(JSONObject facts, BigDecimal price, LocalDate day,
+                LocalDate split, Set<String> discounts, Set<String> premiums, boolean risk,
+                JSONObject detail) throws JSONException {
+            var liquid = facts.optJSONObject("cash");
+            var cash = facts.optJSONObject("cash_flow");
+            var earnings = facts.optJSONObject("eps");
+            var sales = facts.optJSONObject("sales");
+            var checks = new JSONObject().put("risk", risk);
+            detail.put("research_route_checks", checks);
+            boolean earningsBasis = filingBasis(earnings, day, split);
+            boolean cashBasis = filingBasis(cash, day, split) && number(cash, "shares").signum() > 0;
+            boolean salesBasis = filingBasis(sales, day, split) && number(sales, "shares").signum() > 0;
+            var cap = cashBasis ? price.multiply(number(cash, "shares")) : BigDecimal.ZERO;
+            boolean stableCash = cashBasis && cash.optBoolean("sound_balance")
+                    && number(cash, "prior").signum() > 0
+                    && number(cash, "value").compareTo(number(cash, "prior").multiply(new BigDecimal("0.80"))) >= 0;
+            boolean strongFcf = stableCash && number(cash, "fcf").signum() > 0
+                    && number(cash, "value").compareTo(number(cash, "fcf")) >= 0
+                    && number(cash, "fcf").multiply(BigDecimal.valueOf(5)).compareTo(cap) >= 0;
+            boolean strongCash = filingBasis(liquid, day, split) && liquid.optBoolean("sound_balance")
+                    && number(liquid, "shares").signum() > 0
+                    && !LocalDate.parse(liquid.optString("end")).isBefore(day.minusDays(150))
+                    && stableCash && number(cash, "fcf").signum() > 0
+                    && number(liquid, "net_cash_floor").compareTo(price.multiply(number(liquid, "shares"))
+                            .multiply(new BigDecimal("1.50"))) >= 0;
+            checks.put("regular_fcf", strongFcf).put("verified_net_cash", strongCash)
+                    .put("earnings_filing", earningsBasis).put("cash_filing", cashBasis)
+                    .put("sales_filing", salesBasis).put("premium_conflict", !premiums.isEmpty())
+                    .put("discount_conflict", !discounts.isEmpty());
+            String riskText = risk ? "。別途、財務リスクの確認が必要" : "";
+            if (premiums.isEmpty() && strongCash)
+                return new Decision("verified_net_cash_discount", true, 65, 62, 1,
+                        "全負債控除後の現金が時価総額の1.5倍以上、営業CFとFCFが正" + riskText);
+            if (premiums.isEmpty() && strongFcf)
+                return new Decision("corroborated_fcf_discount", true, 64, 62, 1,
+                        "FCF利回り20%以上、前年の営業CFと照合" + riskText);
+            if (premiums.isEmpty() && stableCash && earningsBasis && discounts.contains("earnings")
+                    && discounts.contains("cash_flow")) {
+                var result = minimumEps(earnings, cash, new JSONObject(), price, day, split);
+                if (result != null) return new Decision("corroborated_earnings_discount", true, 65, 62, 1,
+                        result.evidence() + "、営業CFの割引で裏付け" + riskText);
+            }
+            if (discounts.isEmpty() && cashBasis && salesBasis
+                    && number(cash, "shares").compareTo(number(sales, "shares")) == 0
+                    && cash.optString("accession").equals(sales.optString("accession"))
+                    && cash.optString("end").equals(sales.optString("end"))
+                    && premiums.contains("sales") && premiums.contains("cash_flow")
+                    && number(sales, "prior").signum() > 0
+                    && number(sales, "value").compareTo(number(sales, "prior").multiply(new BigDecimal("1.10"))) <= 0
+                    && number(cash, "prior").signum() > 0 && number(cash, "value").signum() > 0
+                    && number(cash, "value").compareTo(number(cash, "prior").multiply(new BigDecimal("1.10"))) <= 0)
+                return new Decision("corroborated_sales_cash_premium", false, 64, 0, 0,
+                        "売上倍率と営業CF倍率の両方が高く、売上・営業CFの伸びが10%以下" + riskText);
+            return null;
         }
 
         static Decision annualOperatingValue(JSONObject row, JSONObject sales, JSONObject cash,
