@@ -431,6 +431,28 @@ public class UsIndependentValuationTest {
         assertNull(stage.evaluate(row, BigDecimal.TEN, day, null).decision());
     }
 
+    @Test public void annualSalesPremiumRequiresTwoVerifiedLossesAndNoContraryDiscount() throws Exception {
+        var sales = new JSONObject().put("filed", "2026-03-01").put("accession", "0000000101-26-000001")
+                .put("start", "2025-01-01").put("end", "2025-12-31")
+                .put("prior_start", "2024-01-01").put("prior_end", "2024-12-31")
+                .put("shares", "100").put("value", "180").put("prior", "200")
+                .put("profit", "-10").put("prior_profit", "-15");
+        var cash = new JSONObject(sales.toString()).put("value", "-8").put("prior", "-12")
+                .put("fcf", "-10").put("prior_fcf", "-15");
+        var day = LocalDate.parse("2026-12-14");
+        var detail = new JSONObject();
+        var decision = UsIndependentValuation.Stage.annualOperatingValue(new JSONObject(), sales, cash,
+                BigDecimal.TEN, day, null, true, true, true, true, detail);
+        assertEquals("annual_sales_premium_with_burn", decision.route());
+        assertFalse(decision.cheap());
+        assertTrue(detail.getJSONObject("annual_operating_value").getBoolean("risk"));
+        assertNull(UsIndependentValuation.Stage.annualOperatingValue(new JSONObject(), sales, cash,
+                BigDecimal.TEN, day, null, true, true, false, true, new JSONObject()));
+        cash.remove("prior_fcf");
+        assertNull(UsIndependentValuation.Stage.annualOperatingValue(new JSONObject(), sales, cash,
+                BigDecimal.TEN, day, null, true, true, true, true, new JSONObject()));
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {

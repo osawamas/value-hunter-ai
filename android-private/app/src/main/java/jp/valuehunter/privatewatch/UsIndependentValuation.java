@@ -469,7 +469,117 @@ final class UsIndependentValuation {
                         industry(sic) && cik > 0 && shareClasses.getOrDefault(cik, 0) == 1,
                         !preferred && !disclosureRisk && directHigh.isEmpty(), financialRisk || recentLoss || shrinkingCash, detail);
             }
+            if (decision == null && sales != null && cash != null && !preferred && !disclosureRisk) {
+                decision = annualOperatingValue(row, sales, cash, price, day, split,
+                        industry(sic) && cik > 0 && shareClasses.getOrDefault(cik, 0) == 1,
+                        directHigh.isEmpty(), directCheap.isEmpty(), financialRisk || recentLoss || shrinkingCash,
+                        detail);
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        static Decision annualOperatingValue(JSONObject row, JSONObject sales, JSONObject cash,
+                BigDecimal price, LocalDate day, LocalDate split, boolean identityVerified,
+                boolean noPremium, boolean noDiscount, boolean risk, JSONObject detail) throws JSONException {
+            if (!identityVerified || price.signum() <= 0 || !usable(sales, day, split)
+                    || !usable(cash, day, split) || sales.optBoolean("preferred") || cash.optBoolean("preferred")
+                    || !sales.optString("accession").matches("[0-9]{10}-[0-9]{2}-[0-9]{6}")) return null;
+            for (String field : List.of("accession", "start", "end", "prior_start", "prior_end")) {
+                if (sales.optString(field).isEmpty() || !sales.optString(field).equals(cash.optString(field))) return null;
+            }
+            try {
+                var start = LocalDate.parse(sales.getString("start"));
+                var priorEnd = LocalDate.parse(sales.getString("prior_end"));
+                long gap = java.time.temporal.ChronoUnit.DAYS.between(priorEnd, start);
+                if (!annualSpan(start, LocalDate.parse(sales.getString("end")))
+                        || !annualSpan(LocalDate.parse(sales.getString("prior_start")), priorEnd)
+                        || gap < 1 || gap > 14) return null;
+            } catch (java.time.DateTimeException invalid) {
+                return null;
+            }
+
+            var annualShares = number(sales, "shares");
+            var cashShares = number(cash, "shares");
+            var currentShares = number(row, "shares");
+            if (annualShares.signum() <= 0 || cashShares.compareTo(annualShares) != 0) return null;
+            if (currentShares.signum() <= 0) currentShares = annualShares;
+            else {
+                try {
+                    var shareDay = LocalDate.parse(row.getString("share_date"));
+                    if (shareDay.isBefore(LocalDate.parse(sales.getString("end")))
+                            || shareDay.isBefore(day.minusDays(150)) || shareDay.isAfter(day)
+                            || split != null && !split.isBefore(shareDay)) return null;
+                } catch (java.time.DateTimeException | JSONException invalid) {
+                    return null;
+                }
+            }
+            var lowerCap = price.multiply(annualShares.min(currentShares));
+            var upperCap = price.multiply(annualShares.max(currentShares));
+            var revenue = number(sales, "value");
+            var priorRevenue = number(sales, "prior");
+            if (revenue.min(priorRevenue).signum() <= 0) return null;
+            var profit = number(sales, "profit");
+            var priorProfit = number(sales, "prior_profit");
+            var operating = number(cash, "value");
+            var priorOperating = number(cash, "prior");
+            var free = number(cash, "fcf");
+            var priorFree = number(cash, "prior_fcf");
+            String route;
+            String basis;
+            boolean cheap;
+            if (noDiscount && profit.max(priorProfit).max(operating).max(priorOperating).max(free).max(priorFree).signum() < 0
+                    && revenue.compareTo(priorRevenue.multiply(new BigDecimal("1.20"))) <= 0
+                    && lowerCap.compareTo(revenue.max(priorRevenue).multiply(BigDecimal.valueOf(5))) >= 0) {
+                route = "annual_sales_premium_with_burn";
+                basis = "2年度とも利益・営業CF・FCFが赤字で、売上倍率5倍以上";
+                cheap = false;
+            } else if (noPremium && sales.optBoolean("sound_balance") && cash.optBoolean("sound_balance")
+                    && revenue.compareTo(priorRevenue.multiply(new BigDecimal("0.80"))) >= 0
+                    && upperCap.compareTo(revenue.min(priorRevenue).multiply(BigDecimal.valueOf(2))) <= 0
+                    && free.compareTo(upperCap.multiply(new BigDecimal("0.08"))) >= 0
+                    && operating.compareTo(free) >= 0
+                    && (priorFree.signum() > 0 && priorOperating.compareTo(priorFree) >= 0
+                        || priorFree.signum() < 0 && priorOperating.signum() < 0)
+                    && profit.compareTo(upperCap.multiply(new BigDecimal("0.08"))) >= 0
+                    && sales.has("prior_profit") && priorProfit.signum() <= 0) {
+                route = "annual_cash_backed_turnaround";
+                basis = "黒字転換後の利益・FCF利回り8%以上、売上倍率2倍以下";
+                cheap = true;
+            } else if (noPremium && sales.optBoolean("sound_balance") && cash.optBoolean("sound_balance")
+                    && revenue.compareTo(priorRevenue.multiply(new BigDecimal("0.80"))) >= 0
+                    && upperCap.compareTo(revenue.min(priorRevenue).multiply(new BigDecimal("0.50"))) <= 0
+                    && profit.min(priorProfit).compareTo(upperCap.multiply(new BigDecimal("0.06"))) >= 0
+                    && free.min(priorFree).compareTo(upperCap.multiply(new BigDecimal("0.06"))) >= 0
+                    && operating.compareTo(free) >= 0 && priorOperating.compareTo(priorFree) >= 0) {
+                route = "annual_sales_and_cash_discount";
+                basis = "2年度とも売上倍率0.5倍以下、利益・FCF利回り6%以上";
+                cheap = true;
+            } else if (noPremium && sales.optBoolean("sound_balance") && cash.optBoolean("sound_balance")
+                    && sales.has("profit") && sales.has("prior_profit") && profit.min(priorProfit).signum() <= 0
+                    && revenue.compareTo(priorRevenue.multiply(new BigDecimal("0.80"))) >= 0
+                    && upperCap.compareTo(revenue.max(priorRevenue).multiply(new BigDecimal("1.50"))) <= 0
+                    && upperCap.compareTo(revenue.min(priorRevenue).multiply(BigDecimal.valueOf(2))) <= 0
+                    && free.min(priorFree).compareTo(upperCap.multiply(new BigDecimal("0.08"))) >= 0
+                    && operating.compareTo(free) >= 0 && priorOperating.compareTo(priorFree) >= 0) {
+                route = "annual_cash_profit_divergence";
+                basis = "赤字年度を含むが、2年度とも営業CFで裏付けたFCF利回り8%以上・売上倍率2倍以下";
+                cheap = true;
+            } else {
+                return null;
+            }
+
+            var evidence = new PromotionGuard.Evidence(
+                    cheap ? PromotionGuard.Direction.CHEAP : PromotionGuard.Direction.NONCHEAP,
+                    identityVerified, lowerCap.signum() > 0, revenue.min(priorRevenue).signum() > 0
+                            && operating.signum() != 0 && free.signum() != 0,
+                    cheap ? noPremium : noDiscount, risk, true);
+            var outcome = PromotionGuard.decide(false, evidence);
+            if (outcome != PromotionGuard.Decision.FORMAL_CHEAP && outcome != PromotionGuard.Decision.FORMAL_NONCHEAP)
+                return null;
+            detail.put("annual_operating_value", new JSONObject().put("route", route).put("risk", risk)
+                    .put("accession", sales.getString("accession")));
+            return new Decision(route, cheap, 65, cheap ? 62 : 0, cheap ? 1 : 0,
+                    basis + (risk ? "。別途、財務リスクの確認が必要" : ""));
         }
 
         private static Decision sustainedCashYield(JSONObject row, JSONObject cash, JSONObject balance,
