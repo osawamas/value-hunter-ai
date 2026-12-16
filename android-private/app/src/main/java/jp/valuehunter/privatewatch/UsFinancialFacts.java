@@ -129,6 +129,15 @@ final class UsFinancialFacts {
                 var liabilities = sameInstant(gaap, "Liabilities", current, day, foreign);
                 if (assets != null && liabilities != null && assets.value.signum() > 0 && liabilities.value.signum() >= 0)
                     item.put("sound_balance", liabilities.value.compareTo(assets.value.multiply(new BigDecimal("0.65"))) <= 0);
+                if (route[0].equals("book")) {
+                    var currentAssets = sameInstant(gaap, "AssetsCurrent", current, day, foreign);
+                    if (currentAssets != null && liabilities != null && assets != null
+                            && currentAssets.value.signum() >= 0 && liabilities.value.signum() >= 0
+                            && currentAssets.value.compareTo(assets.value) <= 0) {
+                        item.put("current_assets_after_liabilities",
+                                currentAssets.value.subtract(liabilities.value).toPlainString());
+                    }
+                }
                 if (preference) item.put("preferred", true);
                 if (route[0].equals("cash") && liabilities != null && liabilities.value.signum() >= 0)
                     item.put("net_cash_floor", current.value.subtract(liabilities.value).toPlainString());

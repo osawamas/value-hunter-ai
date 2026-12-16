@@ -476,6 +476,38 @@ public class UsIndependentValuationTest {
                 BigDecimal.TEN, day, day.minusDays(2), true, false, false, new JSONObject()));
     }
 
+    @Test public void independentBookDiscountRequiresCurrentAssetEvidenceButNoCashBalance() throws Exception {
+        var day = LocalDate.parse("2026-12-14");
+        var book = new JSONObject().put("end", "2026-09-30").put("filed", "2026-11-01")
+                .put("accession", "0000000101-26-000001").put("shares", "100").put("value", "2200")
+                .put("current_assets_after_liabilities", "1100");
+        var row = new JSONObject().put("shares", "100");
+        var result = UsIndependentValuation.Stage.independentBookDiscount(row, book, null, BigDecimal.TEN,
+                day, null, true, false, true, new JSONObject());
+        assertEquals("current_asset_backed_book_discount", result.route());
+        book.remove("current_assets_after_liabilities");
+        assertNull(UsIndependentValuation.Stage.independentBookDiscount(row, book, null, BigDecimal.TEN,
+                day, null, true, false, true, new JSONObject()));
+    }
+
+    @Test public void highGrowthNeedsPremiumAfterGrowthAndWorseningMargins() throws Exception {
+        var day = LocalDate.parse("2026-12-14");
+        var sales = new JSONObject().put("filed", "2026-03-01").put("accession", "0000000101-26-000001")
+                .put("start", "2025-01-01").put("end", "2025-12-31").put("prior_start", "2024-01-01")
+                .put("prior_end", "2024-12-31").put("shares", "100").put("value", "150").put("prior", "100")
+                .put("profit", "-30").put("prior_profit", "-15");
+        var cash = new JSONObject(sales.toString()).put("value", "-30").put("prior", "-15")
+                .put("fcf", "-40").put("prior_fcf", "-20");
+        var result = UsIndependentValuation.Stage.annualOperatingValue(new JSONObject(), sales, cash,
+                BigDecimal.valueOf(12), day, null, true, true, true, true, new JSONObject());
+        assertEquals("growth_adjusted_annual_premium", result.route());
+        assertNull(UsIndependentValuation.Stage.annualOperatingValue(new JSONObject(), sales, cash,
+                BigDecimal.TEN, day, null, true, true, true, true, new JSONObject()));
+        cash.put("fcf", "-15");
+        assertNull(UsIndependentValuation.Stage.annualOperatingValue(new JSONObject(), sales, cash,
+                BigDecimal.valueOf(12), day, null, true, true, true, true, new JSONObject()));
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {

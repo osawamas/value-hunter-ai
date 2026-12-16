@@ -25,7 +25,7 @@ final class DevelopmentDiagnostics {
     private static final int CHECKPOINT_LIMIT = 32 * 1024 * 1024;
     private static final Set<String> METRIC_FIELDS = Set.of("value", "start", "end", "filed", "form", "derived_parent_equity",
             "accession", "shares", "series", "prior", "prior_start", "prior_end", "profit", "prior_profit",
-            "fcf", "prior_fcf", "sound_balance", "preferred", "net_cash_floor");
+            "fcf", "prior_fcf", "sound_balance", "preferred", "net_cash_floor", "current_assets_after_liabilities");
     private static final Set<String> METRICS = Set.of("eps", "cash_flow", "sales", "book", "cash");
 
     private DevelopmentDiagnostics() {}

@@ -482,11 +482,74 @@ final class UsIndependentValuation {
             var assetDecision = adjustedBookValue(book, evidence.optJSONObject("cash"), cash, price, day, split,
                     verifiedIssuer, !directHigh.isEmpty(), financialRisk || recentLoss || shrinkingCash, detail);
             if (decision == null) decision = assetDecision;
+            if (decision == null) {
+                decision = independentBookDiscount(row, book, cash, price, day, split, verifiedIssuer,
+                        !directHigh.isEmpty(), financialRisk || recentLoss || shrinkingCash, detail);
+            }
             if (decision == null && verifiedIssuer) {
                 decision = corroboratedResearchValue(evidence, price, day, split, directCheap, directHigh,
                         financialRisk || recentLoss || shrinkingCash, detail);
             }
+            if (decision == null && verifiedIssuer && directHigh.isEmpty() && recentLoss
+                    && filingBasis(cash, day, split) && number(cash, "shares").signum() > 0
+                    && cash.optBoolean("sound_balance") && verifiedConsecutiveOperatingYears(cash)
+                    && number(cash, "prior_fcf").signum() > 0
+                    && number(cash, "prior").compareTo(number(cash, "prior_fcf")) >= 0
+                    && number(cash, "value").compareTo(number(cash, "fcf")) >= 0
+                    && number(cash, "fcf").min(number(cash, "prior_fcf")).compareTo(
+                            price.multiply(number(cash, "shares")).multiply(new BigDecimal("0.15"))) >= 0
+                    && number(row, "shares").compareTo(number(cash, "shares")) == 0) {
+                decision = new Decision("loss_with_repeated_fcf_discount", true, 64, 62, 1,
+                        "赤字年度を含むが、2年度のFCF利回り15%以上を営業CFで確認");
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        private static boolean verifiedConsecutiveOperatingYears(JSONObject fact) {
+            try {
+                var start = LocalDate.parse(fact.getString("start"));
+                var earlierEnd = LocalDate.parse(fact.getString("prior_end"));
+                long gap = java.time.temporal.ChronoUnit.DAYS.between(earlierEnd, start);
+                return gap >= 1 && gap <= 14 && annualSpan(start, LocalDate.parse(fact.getString("end")))
+                        && annualSpan(LocalDate.parse(fact.getString("prior_start")), earlierEnd);
+            } catch (java.time.DateTimeException | JSONException invalid) {
+                return false;
+            }
+        }
+
+        static Decision independentBookDiscount(JSONObject row, JSONObject book, JSONObject cash,
+                BigDecimal price, LocalDate day, LocalDate split, boolean verifiedIssuer,
+                boolean contrary, boolean risk, JSONObject detail) throws JSONException {
+            var checks = new JSONObject().put("risk", risk);
+            detail.put("independent_book_checks", checks);
+            String hold = null;
+            var shares = book == null ? BigDecimal.ZERO : number(book, "shares");
+            var cap = price.multiply(shares);
+            if (!verifiedIssuer || book == null || book.optBoolean("preferred"))
+                hold = "issuer_or_book_unverified";
+            else if (!filingBasis(book, day, split)
+                    || LocalDate.parse(book.getString("end")).isBefore(day.minusDays(150)))
+                hold = "book_period_or_split_unverified";
+            else if (cap.signum() <= 0 || shares.compareTo(number(row, "shares")) != 0)
+                hold = "current_share_basis_unconfirmed";
+            else if (number(book, "value").compareTo(cap.multiply(BigDecimal.valueOf(2))) < 0)
+                hold = "half_book_below_market_cap";
+            else if (contrary)
+                hold = "contrary_valuation_signal";
+            else if (!book.has("current_assets_after_liabilities"))
+                hold = "asset_composition_missing_from_filing_snapshot";
+            else if (number(book, "current_assets_after_liabilities").compareTo(cap) < 0)
+                hold = "current_assets_after_liabilities_below_cap";
+            else if (cash != null && usable(cash, day, null)
+                    && number(book, "current_assets_after_liabilities")
+                            .add(BigDecimal.ZERO.min(number(cash, "fcf")).min(number(cash, "value")))
+                            .compareTo(cap) < 0)
+                hold = "operating_burn_erodes_asset_support";
+            checks.put("hold", hold == null ? "" : hold);
+            if (hold != null) return null;
+            return new Decision("current_asset_backed_book_discount", true, 65, 62, 1,
+                    "純資産50%減額後と、全負債控除後の流動資産が時価総額以上"
+                            + (risk ? "。別途、財務リスクの確認が必要" : ""));
         }
 
         static Decision adjustedBookValue(JSONObject book, JSONObject liquid, JSONObject cashFlow,
@@ -656,8 +719,23 @@ final class UsIndependentValuation {
             String route;
             String basis;
             boolean cheap;
-            if (noDiscount && profit.max(priorProfit).max(operating).max(priorOperating).max(free).max(priorFree).signum() < 0
-                    && revenue.compareTo(priorRevenue.multiply(new BigDecimal("1.20"))) <= 0
+            boolean persistentBurn = profit.max(priorProfit).max(operating).max(priorOperating)
+                    .max(free).max(priorFree).signum() < 0;
+            boolean highGrowth = revenue.compareTo(priorRevenue.multiply(new BigDecimal("1.20"))) > 0;
+            var growthAdjustedSales = revenue.multiply(revenue).divide(priorRevenue, java.math.MathContext.DECIMAL64);
+            boolean premiumAfterGrowth = lowerCap.compareTo(growthAdjustedSales.multiply(BigDecimal.valueOf(5))) >= 0;
+            boolean lossMarginWorsened = free.multiply(priorRevenue).compareTo(priorFree.multiply(revenue)) <= 0
+                    && profit.multiply(priorRevenue).compareTo(priorProfit.multiply(revenue)) <= 0;
+            detail.put("annual_growth_premium_checks", new JSONObject()
+                    .put("persistent_burn", persistentBurn).put("high_growth", highGrowth)
+                    .put("premium_after_growth", premiumAfterGrowth)
+                    .put("loss_and_fcf_margins_not_improving", lossMarginWorsened)
+                    .put("discount_conflict", !noDiscount));
+            if (noDiscount && persistentBurn && highGrowth && premiumAfterGrowth && lossMarginWorsened) {
+                route = "growth_adjusted_annual_premium";
+                basis = "2年度の赤字と資金流出、利益・FCF率の改善なし。前年並みの増収を仮定しても売上倍率5倍以上";
+                cheap = false;
+            } else if (noDiscount && persistentBurn && !highGrowth
                     && lowerCap.compareTo(revenue.max(priorRevenue).multiply(BigDecimal.valueOf(5))) >= 0) {
                 route = "annual_sales_premium_with_burn";
                 basis = "2年度とも利益・営業CF・FCFが赤字で、売上倍率5倍以上";
