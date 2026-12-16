@@ -508,6 +508,23 @@ public class UsIndependentValuationTest {
                 BigDecimal.valueOf(12), day, null, true, true, true, true, new JSONObject()));
     }
 
+    @Test public void aggregateSalesCanUseVerifiedPostSplitShareCount() throws Exception {
+        var day = LocalDate.parse("2026-12-14");
+        var split = LocalDate.parse("2026-06-01");
+        var sales = new JSONObject().put("filed", "2026-03-01").put("accession", "0000000101-26-000001")
+                .put("start", "2025-01-01").put("end", "2025-12-31").put("prior_start", "2024-01-01")
+                .put("prior_end", "2024-12-31").put("shares", "1000").put("value", "100").put("prior", "100");
+        var row = new JSONObject().put("shares", "100").put("share_date", "2026-09-30").put("filed", "2026-11-01");
+        var facts = new JSONObject().put("sales", sales);
+        var decision = UsIndependentValuation.Stage.measuredValueFallback(row, facts, BigDecimal.TEN, day,
+                split, java.util.Set.of(), java.util.Set.of(), true, new JSONObject());
+        assertEquals("extreme_sales_premium_after_growth", decision.route());
+        assertFalse(decision.cheap());
+        row.put("share_date", "2026-05-01");
+        assertNull(UsIndependentValuation.Stage.measuredValueFallback(row, facts, BigDecimal.TEN, day,
+                split, java.util.Set.of(), java.util.Set.of(), true, new JSONObject()));
+    }
+
     private static JSONObject issuer(String symbol, int cik) throws Exception {
         var facts = new JSONObject();
         for (String name : java.util.List.of("book", "sales", "cash_flow")) {

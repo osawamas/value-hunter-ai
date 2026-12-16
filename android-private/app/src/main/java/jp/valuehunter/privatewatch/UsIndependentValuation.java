@@ -502,7 +502,211 @@ final class UsIndependentValuation {
                 decision = new Decision("loss_with_repeated_fcf_discount", true, 64, 62, 1,
                         "赤字年度を含むが、2年度のFCF利回り15%以上を営業CFで確認");
             }
+            // These absolute ratios have no peer-sector assumptions. Balance-sheet
+            // financial firms still require a dedicated model.
+            boolean operatingIssuer = sic.matches("[0-9]{4}") && !sic.startsWith("6")
+                    && cik > 0 && shareClasses.getOrDefault(cik, 0) == 1
+                    && !preferred && !disclosureRisk && price.signum() > 0;
+            if (decision == null && operatingIssuer) {
+                decision = measuredValueFallback(row, evidence, price, day, split, directHigh, directCheap,
+                        financialRisk || recentLoss || shrinkingCash, detail);
+            }
             return new Assessment(direct, detail, decision);
+        }
+
+        static Decision measuredValueFallback(JSONObject row, JSONObject facts, BigDecimal price,
+                LocalDate day, LocalDate split, Set<String> premiums, Set<String> discounts, boolean risk,
+                JSONObject detail) throws JSONException {
+            var book = facts.optJSONObject("book");
+            var sales = facts.optJSONObject("sales");
+            var cash = facts.optJSONObject("cash_flow");
+            var eps = facts.optJSONObject("eps");
+            var checks = new JSONObject().put("risk", risk).put("premium_conflict", !premiums.isEmpty())
+                    .put("discount_conflict", !discounts.isEmpty());
+            detail.put("measured_value_checks", checks);
+            var currentShares = verifiedCurrentShares(row, day, split);
+            // Revenue and cash flows are issuer totals. A split affects cap via
+            // share count, but does not invalidate these aggregate observations.
+            var operatingSplit = currentShares.signum() > 0 ? null : split;
+            boolean salesBasis = filingBasis(sales, day, operatingSplit) && verifiedConsecutiveOperatingYears(sales);
+            boolean cashBasis = filingBasis(cash, day, operatingSplit) && verifiedConsecutiveOperatingYears(cash);
+            boolean bookBasis = filingBasis(book, day, split);
+            boolean epsBasis = filingBasis(eps, day, split);
+            checks.put("annual_sales_basis", salesBasis).put("annual_cash_basis", cashBasis)
+                    .put("book_basis", bookBasis).put("eps_basis", epsBasis);
+
+            String riskText = risk ? "。財務リスクあり" : "";
+            if (bookBasis && book.optBoolean("sound_balance")
+                    && (premiums.isEmpty() || premiums.equals(Set.of("earnings")))
+                    && !LocalDate.parse(book.getString("end")).isBefore(day.minusDays(150))) {
+                var cap = conservativeMarketCap(row, book, price, day, split, true);
+                var equity = number(book, "value");
+                boolean discount = cap.signum() > 0 && equity.compareTo(cap.multiply(BigDecimal.valueOf(2))) >= 0;
+                boolean operatingSupport = cashBasis && number(cash, "value").signum() > 0
+                        && number(cash, "prior").signum() > 0
+                        && number(cash, "value").min(number(cash, "prior"))
+                            .compareTo(cap.multiply(new BigDecimal("0.06"))) >= 0
+                        && (!cash.has("fcf") || number(cash, "fcf").signum() >= 0);
+                checks.put("half_book_discount", discount).put("operating_support", operatingSupport);
+                if (discount && operatingSupport)
+                    return new Decision("book_discount_with_operating_support", true, 62, 62, 1,
+                            "純資産50%減額後も時価総額以上、2年度の営業CF利回り6%以上"
+                                    + (premiums.isEmpty() ? "" : "。PERは高水準") + riskText);
+                if (cap.signum() > 0 && filingBasis(cash, day, null)
+                        && cash.has("value") && (cashBasis && cash.has("prior") || cash.has("fcf"))) {
+                    var burn = BigDecimal.ZERO.max(number(cash, "value").negate())
+                            .max(number(cash, "prior").negate()).max(number(cash, "fcf").negate())
+                            .max(number(cash, "prior_fcf").negate());
+                    // With only one operating year use two years of observed burn
+                    // as an additional stress assumption.
+                    if (!cashBasis) burn = burn.multiply(BigDecimal.valueOf(2));
+                    boolean deepDiscount = equity.multiply(new BigDecimal("0.25"))
+                            .subtract(burn).compareTo(cap) >= 0;
+                    checks.put("quarter_book_after_burn_covers_cap", deepDiscount);
+                    if (deepDiscount)
+                        return new Decision("deep_book_after_operating_reserve", true, 61, 61, 1,
+                                "純資産75%減額と確認済み資金流出を織り込んでも時価総額以上"
+                                        + (premiums.isEmpty() ? "" : "。PERは高水準") + riskText);
+                }
+            }
+
+            if (discounts.isEmpty() && salesBasis) {
+                var cap = conservativeMarketCap(row, sales, price, day, split, false);
+                var revenue = number(sales, "value");
+                var prior = number(sales, "prior");
+                if (cap.signum() > 0 && revenue.min(prior).signum() > 0) {
+                    var projected = growthAllowance(revenue, prior);
+                    boolean hasMargins = sales.has("profit") && sales.has("prior_profit");
+                    if (cap.compareTo(projected.multiply(BigDecimal.TEN)) >= 0)
+                        return new Decision("extreme_sales_premium_after_growth", false, 63, 0, 0,
+                                "増収がもう1年続く場合でも売上倍率10倍以上。利益率25%を仮定した利益倍率も40倍以上" + riskText);
+                    var margin = number(sales, "profit").divide(revenue, java.math.MathContext.DECIMAL64)
+                            .max(number(sales, "prior_profit").divide(prior, java.math.MathContext.DECIMAL64))
+                            .max(new BigDecimal("0.15"));
+                    // Give an issuer both its highest observed annual margin and a
+                    // minimum 15% margin scenario, plus one year of repeated growth.
+                    var projectedProfit = projected.multiply(margin);
+                    boolean premium = hasMargins && cap.compareTo(projected.multiply(BigDecimal.valueOf(5))) >= 0
+                            && cap.compareTo(projectedProfit.multiply(BigDecimal.valueOf(30))) >= 0;
+                    checks.put("projected_sales_premium", premium).put("assumed_margin", margin);
+                    if (premium)
+                        return new Decision("sales_premium_after_growth_and_margin", false, 64, 0, 0,
+                                "増収がもう1年続き、利益率を過去2年度の最高値または15%まで見込んでも、売上倍率5倍・利益倍率30倍以上" + riskText);
+                    if (hasMargins && cashBasis && cash.optString("accession").equals(sales.optString("accession"))
+                            && number(sales, "profit").compareTo(revenue.multiply(new BigDecimal("0.05"))) <= 0
+                            && number(sales, "prior_profit").compareTo(prior.multiply(new BigDecimal("0.05"))) <= 0
+                            && cash.has("prior") && cash.has("value")
+                            && number(cash, "value").compareTo(revenue.multiply(new BigDecimal("0.08"))) <= 0
+                            && number(cash, "prior").compareTo(prior.multiply(new BigDecimal("0.08"))) <= 0
+                            && cap.compareTo(projected.multiply(BigDecimal.valueOf(4))) >= 0)
+                        return new Decision("low_margin_sales_and_cash_premium", false, 64, 0, 0,
+                                "増収継続を見込んでも売上倍率4倍以上。2年度とも利益率5%以下・営業CF率8%以下" + riskText);
+
+                }
+            }
+
+            // Strong premium when only one revenue year is usable. A doubled
+            // sales scenario and separately observed cash burn replace a
+            // calculated growth rate, which may not be available.
+            if (discounts.isEmpty() && !salesBasis && filingBasis(sales, day, operatingSplit)
+                    && cashBasis && verifiedAnnualPeriod(sales)
+                    && number(cash, "value").signum() < 0 && number(cash, "prior").signum() < 0) {
+                var revenue = number(sales, "value");
+                var cap = conservativeMarketCap(row, sales, price, day, split, false);
+                if (revenue.signum() > 0 && cap.compareTo(revenue.multiply(BigDecimal.valueOf(20))) >= 0)
+                    return new Decision("single_annual_sales_premium_with_burn", false, 61, 0, 0,
+                            "売上が2倍になっても売上倍率10倍以上、別資料で2年度の営業CF赤字を確認" + riskText);
+            }
+
+            if (discounts.isEmpty() && cashBasis && number(cash, "value").min(number(cash, "prior")).signum() > 0) {
+                var cap = conservativeMarketCap(row, cash, price, day, split, false);
+                var projected = growthAllowance(number(cash, "value"), number(cash, "prior"));
+                boolean premium = cap.compareTo(projected.multiply(BigDecimal.valueOf(25))) >= 0;
+                checks.put("projected_operating_cash_premium", premium);
+                if (premium)
+                    return new Decision("operating_cash_premium_after_growth", false, 63, 0, 0,
+                            "営業CFの増加がもう1年続いても時価総額が営業CFの25倍以上" + riskText);
+            }
+
+            if (cashBasis && cash.optBoolean("sound_balance")
+                    && (premiums.isEmpty() || premiums.equals(Set.of("assets")))) {
+                var cap = conservativeMarketCap(row, cash, price, day, split, true);
+                var fcf = number(cash, "fcf");
+                var priorFcf = number(cash, "prior_fcf");
+                var balance = facts.optJSONObject("cash");
+                boolean capitalBurden = filingBasis(balance, day, split)
+                        && number(balance, "net_cash_floor").negate().compareTo(fcf.min(priorFcf)
+                                .multiply(BigDecimal.valueOf(8))) > 0;
+                if (cap.signum() > 0 && fcf.min(priorFcf).signum() > 0
+                        && fcf.min(priorFcf).multiply(BigDecimal.TEN).compareTo(cap) >= 0
+                        && number(cash, "value").compareTo(fcf) >= 0 && number(cash, "prior").compareTo(priorFcf) >= 0
+                        && !capitalBurden)
+                    return new Decision("repeat_fcf_discount", true, 64, 62, 1,
+                            "低い方の2年度FCF利回りでも10%以上、両年度とも営業CFで裏付け"
+                                    + (premiums.isEmpty() ? "" : "。資産倍率は高水準") + riskText);
+            }
+
+            var series = epsBasis ? eps.optJSONArray("series") : null;
+            if (discounts.isEmpty() && series != null && series.length() >= 2) {
+                var latest = decimal(series.optString(0));
+                var prior = decimal(series.optString(1));
+                if (latest.min(prior).signum() > 0) {
+                    var projected = growthAllowance(latest, prior);
+                    for (int index = 2; index < series.length(); index++)
+                        projected = projected.max(decimal(series.optString(index)));
+                    boolean premium = price.compareTo(projected.multiply(BigDecimal.valueOf(30))) >= 0;
+                    checks.put("projected_eps_premium", premium);
+                    if (premium)
+                        return new Decision("earnings_premium_after_growth", false, 63, 0, 0,
+                                "過去最高EPSと増益を見込んだEPSの高い方でもPER30倍以上" + riskText);
+                }
+            }
+            return null;
+        }
+
+        private static BigDecimal growthAllowance(BigDecimal current, BigDecimal prior) {
+            return current.max(prior).max(current.multiply(current)
+                    .divide(prior, java.math.MathContext.DECIMAL64));
+        }
+
+        private static BigDecimal conservativeMarketCap(JSONObject row, JSONObject metric, BigDecimal price,
+                LocalDate day, LocalDate split, boolean forDiscount) {
+            var filingShares = number(metric, "shares");
+            if (filingShares.signum() <= 0 || row.optString("strict_hold").equals("shares_for_filing_ambiguous"))
+                return BigDecimal.ZERO;
+            var currentShares = verifiedCurrentShares(row, day, split);
+            if (split != null && !split.isBefore(LocalDate.parse(metric.optString("end"))))
+                return price.multiply(currentShares);
+            if (currentShares.signum() <= 0) {
+                var observed = number(row, "shares");
+                if (observed.signum() > 0 && filingShares.max(observed).compareTo(
+                        filingShares.min(observed).multiply(new BigDecimal("1.25"))) > 0)
+                    return BigDecimal.ZERO;
+                return price.multiply(observed.signum() <= 0 ? filingShares
+                        : forDiscount ? filingShares.max(observed) : filingShares.min(observed));
+            }
+            return price.multiply(forDiscount ? filingShares.max(currentShares) : filingShares.min(currentShares));
+        }
+
+        private static BigDecimal verifiedCurrentShares(JSONObject row, LocalDate day, LocalDate split) {
+            try {
+                var date = LocalDate.parse(row.getString("share_date"));
+                var filed = LocalDate.parse(row.getString("filed"));
+                if (date.isBefore(day.minusDays(150)) || date.isAfter(filed) || !filed.isBefore(day)
+                        || split != null && !split.isBefore(date)
+                        || row.optString("strict_hold").equals("shares_for_filing_ambiguous")) return BigDecimal.ZERO;
+                return number(row, "shares");
+            } catch (java.time.DateTimeException | JSONException invalid) {
+                return BigDecimal.ZERO;
+            }
+        }
+
+        private static boolean verifiedAnnualPeriod(JSONObject fact) {
+            try {
+                return annualSpan(LocalDate.parse(fact.getString("start")), LocalDate.parse(fact.getString("end")));
+            } catch (java.time.DateTimeException | JSONException invalid) {
+                return false;
+            }
         }
 
         private static boolean verifiedConsecutiveOperatingYears(JSONObject fact) {

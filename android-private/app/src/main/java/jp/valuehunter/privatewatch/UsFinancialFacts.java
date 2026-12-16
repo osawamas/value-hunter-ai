@@ -158,11 +158,13 @@ final class UsFinancialFacts {
                             .put("prior_start", prior.start.toString()).put("prior_end", prior.end.toString());
                     var capitalSpending = facts(gaap, ifrs ? "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"
                             : "PaymentsToAcquirePropertyPlantAndEquipment", "USD", day, foreign);
-                    var capex = one(capitalSpending.stream().filter(f -> samePeriod(f, current)).collect(Collectors.toList()));
+                    var broaderSpending = ifrs ? List.<Fact>of()
+                            : facts(gaap, "PaymentsToAcquireProductiveAssets", "USD", day, foreign);
+                    var capex = capitalSpendingForPeriod(capitalSpending, broaderSpending, current);
                     if (capex != null && capex.value.signum() >= 0)
                         item.put("fcf", current.value.subtract(capex.value).toPlainString());
                     if (prior != null) {
-                        var priorCapex = one(capitalSpending.stream().filter(f -> samePeriod(f, prior)).collect(Collectors.toList()));
+                        var priorCapex = capitalSpendingForPeriod(capitalSpending, broaderSpending, prior);
                         if (priorCapex != null && priorCapex.value.signum() >= 0)
                             item.put("prior_fcf", prior.value.subtract(priorCapex.value).toPlainString());
                     }
@@ -172,6 +174,13 @@ final class UsFinancialFacts {
                 if (existing == null) existing = item;
             }
         }
+    }
+
+    private static Fact capitalSpendingForPeriod(List<Fact> primary, List<Fact> broader, Fact basis) {
+        var matching = primary.stream().filter(f -> samePeriod(f, basis)).collect(Collectors.toList());
+        if (!matching.isEmpty()) return one(matching);
+        // Broader productive-asset purchases are a conservative cash deduction.
+        return one(broader.stream().filter(f -> samePeriod(f, basis)).collect(Collectors.toList()));
     }
 
     private static JSONObject metric(Fact fact) throws JSONException {
