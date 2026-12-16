@@ -116,6 +116,7 @@ final class NotificationDeliveryProbe {
             exerciseCommunicationNotice(instrumentation, power);
         }
         progress(instrumentation, "silent_post_and_wake");
+        ScanWorker.setNotificationSoundRequested(prefs, false);
         manager.cancelAll();
         if (history.exists() && !history.delete()) throw new IOException("Cannot clear alert probe state");
         require(prefs.edit().putBoolean(NotificationScreenWake.ENABLED, true).commit(), "Cannot enable wake");
@@ -158,6 +159,28 @@ final class NotificationDeliveryProbe {
                 "Diagnostic notification ignored disabled wake or changed real history");
         manager.cancel(ScanWorker.TEST_NOTIFICATION_ID);
 
+        progress(instrumentation, "bell_channel_and_preference");
+        ScanWorker.setNotificationSoundRequested(prefs, true);
+        try {
+            require(ScanWorker.notificationSoundRequested(context), "Bell preference not saved");
+            require(ScanWorker.testNotification(context), "Bell diagnostic notification failed");
+            require(await(() -> active(manager, ScanWorker.TEST_NOTIFICATION_ID) != null), "Bell notification missing");
+            var bellPost = active(manager, ScanWorker.TEST_NOTIFICATION_ID);
+            require(ScanWorker.SOUND_CHANNEL.equals(bellPost.getChannelId()), "Bell channel not selected");
+            var bellChannel = manager.getNotificationChannel(ScanWorker.SOUND_CHANNEL);
+            require(bellChannel != null && bellChannel.getSound() != null && !bellChannel.shouldVibrate()
+                    && bellChannel.getAudioAttributes().getUsage() == android.media.AudioAttributes.USAGE_NOTIFICATION,
+                    "Bell channel audio configuration incorrect");
+            try (var stream = context.getContentResolver().openInputStream(bellChannel.getSound())) {
+                require(stream != null && stream.read() >= 0, "Bell sound resource not readable");
+            }
+            require(NotificationHistory.recent(history, System.currentTimeMillis()).size() == 2,
+                    "Bell test changed real history");
+        } finally {
+            manager.cancel(ScanWorker.TEST_NOTIFICATION_ID);
+            ScanWorker.setNotificationSoundRequested(prefs, false);
+        }
+        require(ScanWorker.CHANNEL.equals(ScanWorker.alertChannelId(context)), "Silent mode not restored");
         if (coreOnly) return "ALERT_CORE_DELIVERY_OK";
         progress(instrumentation, "settings_and_wifi");
         var disconnected = new CountDownLatch(1);
@@ -647,7 +670,7 @@ final class NotificationDeliveryProbe {
                 require(bitmap == BrandEmblem.bitmap(context) && bitmap.hasAlpha()
                                 && bitmap.getWidth() == 1303 && bitmap.getHeight() == 1207,
                         "Header is not displaying the original transparent gold emblem");
-                var alerts = control(root, "無音通知", Switch.class);
+                var alerts = control(root, "通知", Switch.class);
                 var wake = control(root, "通知時に画面を点灯", Switch.class);
                 var network = control(root, "相場データの通信", Switch.class);
                 require(network != null && network.isChecked(), "Market communication switch did not start enabled");

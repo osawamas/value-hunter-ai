@@ -39,6 +39,8 @@ public final class ScanWorker extends Worker {
     static final String LEGACY_API_REQUEST = "explicit_legacy_api_request";
     private static final String LEGACY_CHANNEL = "value-alerts";
     static final String CHANNEL = "value-alerts-visible-v2";
+    static final String SOUND_CHANNEL = "value-alerts-bell-v1";
+    static final String NOTIFICATION_SOUND = "notification_bell_enabled";
     static final String NOTIFICATIONS_ENABLED = "notification_posts_enabled";
     static final int TEST_NOTIFICATION_ID = 2;
     private static final int SCREEN_VERSION = 2;
@@ -201,7 +203,8 @@ public final class ScanWorker extends Worker {
     }
 
     static boolean testNotification(Context context) {
-        return postNotification(context, TEST_NOTIFICATION_ID, context.getString(R.string.app_name) + " 無音通知テスト", "無音通知と画面点灯のテスト");
+        String mode = notificationSoundRequested(context) ? "通知音あり" : "無音通知";
+        return postNotification(context, TEST_NOTIFICATION_ID, context.getString(R.string.app_name) + " " + mode + "テスト", mode + "と画面点灯のテスト");
     }
 
     static final String ALERT_GENERATION = "public_alert_generation";
@@ -218,6 +221,19 @@ public final class ScanWorker extends Worker {
         return prefs(context).getBoolean(NOTIFICATIONS_ENABLED, true);
     }
 
+    static boolean notificationSoundRequested(Context context) {
+        return prefs(context).getBoolean(NOTIFICATION_SOUND, false);
+    }
+
+    static void setNotificationSoundRequested(SharedPreferences state, boolean enabled) {
+        if (state.getBoolean(NOTIFICATION_SOUND, false) != enabled)
+            state.edit().putBoolean(NOTIFICATION_SOUND, enabled).apply();
+    }
+
+    static String alertChannelId(Context context) {
+        return notificationSoundRequested(context) ? SOUND_CHANNEL : CHANNEL;
+    }
+
     static boolean alertsEnabled(Context context) {
         return notificationsRequested(context) && systemAllowsAlerts(context);
     }
@@ -227,7 +243,7 @@ public final class ScanWorker extends Worker {
     }
 
     static String alertBlockReason(Context context) {
-        return notificationsRequested(context) ? systemAlertBlockReason(context) : "アプリの無音通知がオフ";
+        return notificationsRequested(context) ? systemAlertBlockReason(context) : "アプリの通知がオフ";
     }
 
     private static String systemAlertBlockReason(Context context) {
@@ -235,8 +251,12 @@ public final class ScanWorker extends Worker {
                 != PackageManager.PERMISSION_GRANTED) return "通知の権限が未許可";
         var manager = context.getSystemService(NotificationManager.class);
         if (manager == null || !manager.areNotificationsEnabled()) return "端末の通知設定でブロック";
+        // Preserve the existing channel block, including legacy installations.
         var channel = manager.getNotificationChannel(CHANNEL);
         if (channel == null) channel = manager.getNotificationChannel(LEGACY_CHANNEL);
+        if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE)
+            return "割安通知チャンネルがオフ";
+        if (notificationSoundRequested(context)) channel = manager.getNotificationChannel(SOUND_CHANNEL);
         return channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE
                 ? "割安通知チャンネルがオフ" : "";
     }
@@ -248,17 +268,30 @@ public final class ScanWorker extends Worker {
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
         }
         var old = manager.getNotificationChannel(LEGACY_CHANNEL);
-        String settingsChannel = manager.getNotificationChannel(CHANNEL) == null && old != null
-                && old.getImportance() == NotificationManager.IMPORTANCE_NONE ? LEGACY_CHANNEL : CHANNEL;
-        if (CHANNEL.equals(settingsChannel)) createAlertChannel(manager);
+        var silent = manager.getNotificationChannel(CHANNEL);
+        String settingsChannel = silent == null && old != null
+                && old.getImportance() == NotificationManager.IMPORTANCE_NONE ? LEGACY_CHANNEL
+                : silent != null && silent.getImportance() == NotificationManager.IMPORTANCE_NONE ? CHANNEL
+                : alertChannelId(context);
+        if (!LEGACY_CHANNEL.equals(settingsChannel)) createAlertChannel(context, manager, settingsChannel);
         return new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName())
                 .putExtra(Settings.EXTRA_CHANNEL_ID, settingsChannel);
     }
 
-    private static void createAlertChannel(NotificationManager manager) {
-        var channel = new NotificationChannel(CHANNEL, "割安候補（無音）", NotificationManager.IMPORTANCE_DEFAULT);
-        channel.setSound(null, null);
+    private static void createAlertChannel(Context context, NotificationManager manager, String channelId) {
+        boolean bell = SOUND_CHANNEL.equals(channelId);
+        var channel = new NotificationChannel(channelId, bell ? "割安候補（寺の鐘）" : "割安候補（無音）",
+                NotificationManager.IMPORTANCE_DEFAULT);
+        if (bell) {
+            // Resource name rather than numeric ID stays valid across app updates.
+            var uri = android.net.Uri.parse("android.resource://" + context.getPackageName()
+                    + "/raw/temple_bell_notification");
+            var attributes = new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
+            channel.setSound(uri, attributes);
+        } else channel.setSound(null, null);
         channel.enableVibration(false);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         manager.createNotificationChannel(channel);
@@ -289,15 +322,19 @@ public final class ScanWorker extends Worker {
                             kind + "を投稿せず: " + (blocked.isEmpty() ? DiagnosticLog.route() : blocked));
                     throw new SecurityException("Notifications disabled before submission");
                 }
-                createAlertChannel(manager);
-                manager.notify(id, new Notification.Builder(context, CHANNEL)
+                String channelId = alertChannelId(context);
+                createAlertChannel(context, manager, channelId);
+                // Android enforces ringer mode, notification volume and Do Not Disturb.
+                // Never play separately through a media player or alarm stream.
+                if (!trackInteraction) manager.cancel(id);
+                manager.notify(id, new Notification.Builder(context, channelId)
                         .setSmallIcon(android.R.drawable.ic_dialog_info)
                         .setContentTitle(title)
                         .setContentText(preview.replace('\n', ' '))
                         .setStyle(new Notification.BigTextStyle().bigText(preview))
                         .setDeleteIntent(trackInteraction ? NotificationDismissal.intent(context, receiptKey) : null)
                         .setVisibility(Notification.VISIBILITY_PUBLIC)
-                        .addExtras(extras).setContentIntent(tap).setAutoCancel(true).setOnlyAlertOnce(true).build());
+                        .addExtras(extras).setContentIntent(tap).setAutoCancel(true).setOnlyAlertOnce(trackInteraction).build());
                 submitted[0] = true;
                 if (trackInteraction) NotificationDismissal.recordSubmission(context, receiptKey);
                 DiagnosticLog.record(context, DiagnosticLog.Area.ALERT, kind + "をAndroidに投稿");

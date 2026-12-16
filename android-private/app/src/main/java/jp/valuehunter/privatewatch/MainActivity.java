@@ -62,6 +62,7 @@ public final class MainActivity extends Activity {
     private final android.widget.ProgressBar[] phaseSpinners = new android.widget.ProgressBar[4];
     private final BrandMarketGauge[] gauges = new BrandMarketGauge[2];
     private Switch notificationSwitch;
+    private Switch notificationSoundSwitch;
     private Switch wakeScreen;
     private TextView marketMeters;
     private final Button[] resultBadges = new Button[3];
@@ -249,11 +250,20 @@ public final class MainActivity extends Activity {
         var notifications = section(content, SURFACE, true);
         notificationSection=notifications;
         label(notifications, "通知", 19, INK, true, 0);
-        notificationSwitch = optionSwitch(notifications, "無音通知", ScanWorker.notificationsRequested(this));
+        notificationSwitch = optionSwitch(notifications, "通知", ScanWorker.notificationsRequested(this));
         notificationSwitch.setOnCheckedChangeListener((view, checked) -> {
             ScanWorker.setNotificationsRequested(state, checked);
             logSetting(DiagnosticLog.Area.ALERT, checked ? "設定で通知オン" : "設定で通知オフ");
         });
+        notificationSoundSwitch = optionSwitch(notifications, "通知音あり（寺の鐘）",
+                ScanWorker.notificationSoundRequested(this));
+        notificationSoundSwitch.setOnCheckedChangeListener((view, checked) -> {
+            ScanWorker.setNotificationSoundRequested(state, checked);
+            logSetting(DiagnosticLog.Area.ALERT, checked ? "通知音: 寺の鐘" : "通知音: 無音");
+            render();
+        });
+        label(notifications, "オフ：無音通知。マナーモード時は端末の設定に従い無音になります。",
+                13, MUTED, false, 5);
         wakeScreen = optionSwitch(notifications, "通知時に画面を点灯",
                 state.getBoolean(NotificationScreenWake.ENABLED, true));
         wakeScreen.setOnCheckedChangeListener((view, checked) -> {
@@ -678,6 +688,8 @@ public final class MainActivity extends Activity {
         showDetail.setEnabled(connected && detailThread == null);
         boolean requested = ScanWorker.notificationsRequested(this);
         boolean permitted = ScanWorker.systemAllowsAlerts(this);
+        notificationSoundSwitch.setEnabled(requested);
+        notificationSoundSwitch.setChecked(ScanWorker.notificationSoundRequested(this));
         if (!requested && notificationTestPending) {
             testNotificationButton.removeCallbacks(sendTestNotification);
             notificationTestPending = false;
@@ -783,6 +795,7 @@ public final class MainActivity extends Activity {
     org.json.JSONObject approvedPreferences() throws org.json.JSONException {
         return new org.json.JSONObject().put("jp", monitorSwitch.isChecked())
                 .put("notify", ScanWorker.notificationsRequested(this))
+                .put("bell", ScanWorker.notificationSoundRequested(this))
                 .put("wake", state.getBoolean(NotificationScreenWake.ENABLED, true))
                 .put("wifi", MarketNetwork.wifiOnly()).put("stop", !MarketNetwork.requested())
                 .put("motion", state.getBoolean("approved_ui_motion", true))
@@ -831,6 +844,7 @@ public final class MainActivity extends Activity {
                 edit.apply();
                 if (MarketNetwork.noticeRequired(this)) return;
                 if (data.opt("notify") instanceof Boolean alerts) notificationSwitch.setChecked(alerts);
+                if (data.opt("bell") instanceof Boolean bell) notificationSoundSwitch.setChecked(bell);
                 if (data.opt("jp") instanceof Boolean jp) monitorSwitch.setChecked(jp);
                 if (data.opt("stop") instanceof Boolean stop && stop && MarketNetwork.requested()) {
                     applyMarketNetworkPreference(false);
@@ -928,6 +942,7 @@ public final class MainActivity extends Activity {
     private final class SetupDraft {
         final boolean[] confirmed = new boolean[4];
         boolean alerts = ScanWorker.notificationsRequested(MainActivity.this);
+        boolean bell = ScanWorker.notificationSoundRequested(MainActivity.this);
         boolean network = MarketNetwork.requested();
         boolean wifi = MarketNetwork.wifiOnly();
     }
@@ -944,8 +959,10 @@ public final class MainActivity extends Activity {
         label(panel, "初期設定 · " + reviewed + " / 4 項目確認", 16, ACCENT, true, 5);
         switch (step) {
             case 0 -> {
-                var requested = optionSwitch(panel, "無音通知", draft.alerts);
+                var requested = optionSwitch(panel, "通知", draft.alerts);
                 requested.setOnCheckedChangeListener((v, checked) -> draft.alerts = checked);
+                var bell = optionSwitch(panel, "通知音あり（寺の鐘）", draft.bell);
+                bell.setOnCheckedChangeListener((v, checked) -> draft.bell = checked);
                 button(panel, "端末の通知設定", PAGE, 4).setOnClickListener(v -> openAlertSettings());
             }
             case 1 -> {
@@ -977,6 +994,7 @@ public final class MainActivity extends Activity {
                     if (step < 3) showSetupStep(step + 1, draft);
                     else {
                         notificationSwitch.setChecked(draft.alerts);
+                        notificationSoundSwitch.setChecked(draft.bell);
                         if (MarketNetwork.wifiOnly() != draft.wifi) wifiSwitch.performClick();
                         if (MarketNetwork.requested() != draft.network) applyMarketNetworkPreference(draft.network);
                         state.edit().putBoolean("brand_setup_confirmed", true).apply();
