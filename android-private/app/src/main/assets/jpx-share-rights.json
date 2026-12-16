@@ -1,5 +1,5 @@
 {
-  "revision": "2026-11-27T06:33:19.826594Z",
+  "revision": "2026-12-16T16:17:28.780940Z",
   "adjustments": [
     [
       "2323",
@@ -1493,6 +1493,11 @@
     "2026-10": "https://www.jpx.co.jp/markets/statistics-equities/monthly/t13vrt000002q5d1-att/17_kenri2610.pdf"
   },
   "notices": [
+    {
+      "code": "3864",
+      "exDay": "2026-12-29",
+      "source": "https://www.jpx.co.jp/listing/others/ex-rights/nlsgeu000004rws9-att/20261216.xls"
+    },
     {
       "code": "6861",
       "exDay": "2026-11-19",
