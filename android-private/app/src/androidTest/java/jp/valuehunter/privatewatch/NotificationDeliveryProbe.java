@@ -776,7 +776,8 @@ final class NotificationDeliveryProbe {
         var context = instrumentation.getTargetContext();
         context.getSharedPreferences("market-network", 0).edit()
                 .putInt(MarketNetwork.NOTICE, 1).putBoolean(MarketNetwork.ALLOWED, true).commit();
-        ScanWorker.prefs(context).edit().putBoolean("public_jpx_watch_paused", true).commit();
+        ScanWorker.prefs(context).edit().putBoolean("public_jpx_watch_paused", true)
+                .putBoolean("brand_setup_confirmed", true).commit();
         MarketNetwork.initialize(context);
         String stockdio = java.util.UUID.randomUUID().toString().replace("-", "");
         String id = java.util.UUID.randomUUID().toString().replace("-", "");
@@ -885,7 +886,6 @@ final class NotificationDeliveryProbe {
         shell(instrumentation, "wm dismiss-keyguard");
         var context = instrumentation.getTargetContext();
         shell(instrumentation, "cmd statusbar collapse");
-        require(await(activity::hasWindowFocus), "Settings did not regain focus before diagnostic navigation");
         var monitor = instrumentation.addMonitor(DebugDiagnosticsActivity.class.getName(), null, false);
         final android.app.Activity diagnostics;
         try {
@@ -898,7 +898,7 @@ final class NotificationDeliveryProbe {
         } finally {
             instrumentation.removeMonitor(monitor);
         }
-        var visible = new java.util.concurrent.atomic.AtomicBoolean();
+        var hit = new java.util.concurrent.atomic.AtomicReference<android.graphics.Rect>();
         var condition = new java.util.concurrent.atomic.AtomicReference<>("not laid out");
         boolean ready = await(() -> {
             instrumentation.runOnMainSync(() -> {
@@ -915,9 +915,17 @@ final class NotificationDeliveryProbe {
                 condition.set("focus=" + focused + " attached=" + copy.isAttachedToWindow()
                         + " visibleHeight=" + bounds.height() + " buttonHeight=" + copy.getHeight()
                         + " decorHeight=" + decor.getHeight());
-                visible.set(focused && inWindow && copy.getHeight() > 0);
+                hit.set(inWindow && copy.getHeight() > 0 ? bounds : null);
             });
-            return visible.get();
+            if (hit.get() == null) return false;
+            // WindowManager owns input focus. On API 34/35 the Activity focus callback
+            // can disagree even while this is the OS-reported focused window.
+            try {
+                var focus = shell(instrumentation, "sh -c \"dumpsys window | grep mCurrentFocus\"");
+                return focus.contains(context.getPackageName() + "/" + DebugDiagnosticsActivity.class.getName());
+            } catch (IOException failure) {
+                throw new AssertionError("Cannot determine diagnostic window focus", failure);
+            }
         });
         if (!ready) {
             // Capture before failing instrumentation can itself return to the launcher.
@@ -926,10 +934,8 @@ final class NotificationDeliveryProbe {
             throw new AssertionError("Diagnostic copy control is not visible and focused: "
                     + condition.get() + "\n" + focus + task);
         }
-        instrumentation.runOnMainSync(() -> {
-            var copy = control(diagnostics.getWindow().getDecorView(), "診断ログをすべてコピー", Button.class);
-            require(copy != null && copy.performClick(), "Cannot copy the diagnostic report");
-        });
+        var button = hit.get();
+        shell(instrumentation, "input tap " + button.centerX() + " " + button.centerY());
         var clipboard = context.getSystemService(android.content.ClipboardManager.class);
         require(await(() -> {
             var clip = clipboard.getPrimaryClip();
