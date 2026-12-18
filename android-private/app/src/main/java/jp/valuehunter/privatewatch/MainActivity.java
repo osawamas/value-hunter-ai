@@ -238,6 +238,12 @@ public final class MainActivity extends Activity {
             scheduleMarketChecks();
             render();
         });
+        var alpacaWatch = optionSwitch(communication, "Alpaca 米国株の日中監視",
+                state.getBoolean("alpaca-intraday-enabled", true));
+        alpacaWatch.setOnCheckedChangeListener((view, checked) ->
+                state.edit().putBoolean("alpaca-intraday-enabled", checked).apply());
+        button(communication, "Stockdio / Alpaca 接続設定", PAGE, 5)
+                .setOnClickListener(view -> marketDataCredentials());
         button(communication, "SEC財務取得用の連絡先メールを設定", PAGE, 5)
                 .setOnClickListener(view -> showSecContactSettings());
         label(communication, SecAccess.validEmail(SecAccess.contact(this))
@@ -255,13 +261,17 @@ public final class MainActivity extends Activity {
             ScanWorker.setNotificationsRequested(state, checked);
             logSetting(DiagnosticLog.Area.ALERT, checked ? "設定で通知オン" : "設定で通知オフ");
         });
-        notificationSoundSwitch = optionSwitch(notifications, "通知音あり（寺の鐘）",
+        notificationSoundSwitch = optionSwitch(notifications, "通知音あり",
                 ScanWorker.notificationSoundRequested(this));
         notificationSoundSwitch.setOnCheckedChangeListener((view, checked) -> {
             ScanWorker.setNotificationSoundRequested(state, checked);
-            logSetting(DiagnosticLog.Area.ALERT, checked ? "通知音: 寺の鐘" : "通知音: 無音");
+            logSetting(DiagnosticLog.Area.ALERT, checked ? "通知音: あり" : "通知音: 無音");
             render();
         });
+        var oldBell = optionSwitch(notifications, "通知音を寺の鐘にする（標準は賽銭）",
+                state.getBoolean("use_old_bell", false));
+        oldBell.setOnCheckedChangeListener((view, checked) ->
+                state.edit().putBoolean("use_old_bell", checked).apply());
         label(notifications, "オフ：無音通知。マナーモード時は端末の設定に従い無音になります。",
                 13, MUTED, false, 5);
         wakeScreen = optionSwitch(notifications, "通知時に画面を点灯",
@@ -601,6 +611,116 @@ public final class MainActivity extends Activity {
         communicationNotice = notice.show();
     }
 
+    private void marketDataCredentials() {
+        var content = new android.widget.LinearLayout(this);
+        content.setOrientation(android.widget.LinearLayout.VERTICAL);
+        content.setPadding(24, 8, 24, 8);
+        var stockdio = credentialField(content, "Stockdio App Key");
+        var alpacaId = credentialField(content, "Alpaca Key ID");
+        var alpacaSecret = credentialField(content, "Alpaca Secret");
+        var status = new android.widget.TextView(this);
+        content.addView(status);
+        var context = getApplicationContext();
+        var dialog = new android.app.AlertDialog.Builder(this).setTitle("市場データ接続")
+                .setView(content).setNegativeButton("閉じる", null)
+                .setPositiveButton("保存・接続テスト", null)
+                .setNeutralButton("キーを削除", null).create();
+        dialog.show();
+        if (dialog.getWindow() != null)
+            dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        var state = ScanWorker.prefs(context);
+        MARKET_SETTINGS.execute(() -> {
+            boolean jp = !EdinetCredentials.load(context, IntradayMarketData.STOCKDIO).isEmpty();
+            boolean us = !EdinetCredentials.load(context, IntradayMarketData.ALPACA_ID).isEmpty()
+                    && !EdinetCredentials.load(context, IntradayMarketData.ALPACA_SECRET).isEmpty();
+            runOnUiThread(() -> status.setText("Stockdio " + (jp ? "保存済み" : "未設定")
+                    + " · Alpaca " + (us ? "保存済み" : "未設定")));
+        });
+        dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            MARKET_SETTINGS.execute(() -> {
+                EdinetCredentials.clear(context, IntradayMarketData.STOCKDIO);
+                EdinetCredentials.clear(context, IntradayMarketData.ALPACA_ID);
+                EdinetCredentials.clear(context, IntradayMarketData.ALPACA_SECRET);
+                runOnUiThread(() -> {
+                    stockdio.setText(""); alpacaId.setText(""); alpacaSecret.setText("");
+                    status.setText("保存済みキーを削除しました");
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                });
+            });
+        });
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String jp = stockdio.getText().toString().trim();
+            String id = alpacaId.getText().toString().trim();
+            String secret = alpacaSecret.getText().toString().trim();
+            if ((!jp.isEmpty() && !EdinetCredentials.valid(jp))
+                    || ((!id.isEmpty() || !secret.isEmpty())
+                        && (!EdinetCredentials.valid(id) || !EdinetCredentials.valid(secret)))) {
+                status.setText("キーの形式を確認してください。AlpacaはIDとSecretの両方が必要です。");
+                return;
+            }
+            stockdio.setText(""); alpacaId.setText(""); alpacaSecret.setText("");
+            view.setEnabled(false);
+            status.setText("保存・接続を確認中");
+            MARKET_SETTINGS.execute(() -> {
+                boolean saved = jp.isEmpty() || EdinetCredentials.save(context, IntradayMarketData.STOCKDIO, jp);
+                if (!id.isEmpty()) {
+                    if (EdinetCredentials.save(context, IntradayMarketData.ALPACA_ID, id)
+                            && EdinetCredentials.save(context, IntradayMarketData.ALPACA_SECRET, secret)) {
+                        state.edit().remove("intraday-auth-blocked-us").commit();
+                    } else {
+                        EdinetCredentials.clear(context, IntradayMarketData.ALPACA_ID);
+                        EdinetCredentials.clear(context, IntradayMarketData.ALPACA_SECRET);
+                        saved = false;
+                    }
+                }
+                if (!jp.isEmpty() && saved) state.edit().remove("intraday-auth-blocked-japan").commit();
+                String result = saved ? testMarketData(context) : "キーの保存に失敗しました";
+                IntradayWatchWorker.schedule(context);
+                runOnUiThread(() -> { status.setText(result); view.setEnabled(true); });
+            });
+        });
+    }
+
+    private android.widget.EditText credentialField(android.widget.LinearLayout content, String hint) {
+        var input = new android.widget.EditText(this);
+        input.setHint(hint);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setSaveEnabled(false);
+        input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+        content.addView(input);
+        return input;
+    }
+
+    private static String testMarketData(android.content.Context context) {
+        if (!MarketNetwork.allowed()) return "保存済み · 通信を許可すると接続試験できます";
+        var jp = EdinetCredentials.load(context, IntradayMarketData.STOCKDIO);
+        var id = EdinetCredentials.load(context, IntradayMarketData.ALPACA_ID);
+        var secret = EdinetCredentials.load(context, IntradayMarketData.ALPACA_SECRET);
+        String jpx = "未設定";
+        String us = "未設定";
+        if (!jp.isEmpty()) {
+            try {
+                IntradayMarketData.japan(context, java.time.LocalDate.now(IntradayMarketData.TOKYO), java.util.Set.of(), jp);
+                jpx = "応答確認済み";
+            } catch (Exception unavailable) {
+                jpx = unavailable instanceof IntradayMarketData.HttpFailure http ? "HTTP " + http.code : "応答を確認できず";
+            }
+        }
+        if (!id.isEmpty() && !secret.isEmpty()) {
+            try {
+                var end = java.time.Instant.now().minusSeconds(900);
+                IntradayMarketData.bars(java.util.List.of("AAPL"), end.minusSeconds(3600), end, "", id, secret)
+                        .getJSONObject("bars");
+                us = "IEX応答確認済み";
+            } catch (Exception unavailable) {
+                us = unavailable instanceof IntradayMarketData.HttpFailure http ? "HTTP " + http.code : "応答を確認できず";
+            }
+        }
+        return "Stockdio " + jpx + " · Alpaca " + us;
+    }
+
     private void scheduleMarketChecks() {
         if (!MarketNetwork.requested()) return;
         var application = getApplicationContext();
@@ -618,6 +738,7 @@ public final class MainActivity extends Activity {
         }
         UsDailyWorker.schedule(context);
         UsListingArchiveWorker.schedule(context);
+        IntradayWatchWorker.schedule(context);
     }
 
     @Override protected void onResume() {
@@ -961,7 +1082,7 @@ public final class MainActivity extends Activity {
             case 0 -> {
                 var requested = optionSwitch(panel, "通知", draft.alerts);
                 requested.setOnCheckedChangeListener((v, checked) -> draft.alerts = checked);
-                var bell = optionSwitch(panel, "通知音あり（寺の鐘）", draft.bell);
+                var bell = optionSwitch(panel, "通知音あり", draft.bell);
                 bell.setOnCheckedChangeListener((v, checked) -> draft.bell = checked);
                 button(panel, "端末の通知設定", PAGE, 4).setOnClickListener(v -> openAlertSettings());
             }

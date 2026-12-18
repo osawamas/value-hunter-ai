@@ -39,6 +39,7 @@ public final class ScanWorker extends Worker {
     static final String LEGACY_API_REQUEST = "explicit_legacy_api_request";
     private static final String LEGACY_CHANNEL = "value-alerts";
     static final String CHANNEL = "value-alerts-visible-v2";
+    static final String COIN_CHANNEL = "value-alerts-coin-v1";
     static final String SOUND_CHANNEL = "value-alerts-bell-v1";
     static final String NOTIFICATION_SOUND = "notification_bell_enabled";
     static final String NOTIFICATIONS_ENABLED = "notification_posts_enabled";
@@ -231,7 +232,13 @@ public final class ScanWorker extends Worker {
     }
 
     static String alertChannelId(Context context) {
-        return notificationSoundRequested(context) ? SOUND_CHANNEL : CHANNEL;
+        if (!notificationSoundRequested(context)) return CHANNEL;
+        var manager = context.getSystemService(NotificationManager.class);
+        var old = manager == null ? null : manager.getNotificationChannel(SOUND_CHANNEL);
+        if (old != null && (old.getSound() == null
+                || old.getImportance() < NotificationManager.IMPORTANCE_DEFAULT
+                || Build.VERSION.SDK_INT >= 30 && old.hasUserSetSound())) return SOUND_CHANNEL;
+        return prefs(context).getBoolean("use_old_bell", false) ? SOUND_CHANNEL : COIN_CHANNEL;
     }
 
     static boolean alertsEnabled(Context context) {
@@ -256,7 +263,7 @@ public final class ScanWorker extends Worker {
         if (channel == null) channel = manager.getNotificationChannel(LEGACY_CHANNEL);
         if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE)
             return "割安通知チャンネルがオフ";
-        if (notificationSoundRequested(context)) channel = manager.getNotificationChannel(SOUND_CHANNEL);
+        if (notificationSoundRequested(context)) channel = manager.getNotificationChannel(alertChannelId(context));
         return channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE
                 ? "割安通知チャンネルがオフ" : "";
     }
@@ -281,12 +288,13 @@ public final class ScanWorker extends Worker {
 
     private static void createAlertChannel(Context context, NotificationManager manager, String channelId) {
         boolean bell = SOUND_CHANNEL.equals(channelId);
-        var channel = new NotificationChannel(channelId, bell ? "割安候補（寺の鐘）" : "割安候補（無音）",
+        boolean coin = COIN_CHANNEL.equals(channelId);
+        var channel = new NotificationChannel(channelId, bell ? "割安候補（寺の鐘）" : coin ? "割安候補（賽銭）" : "割安候補（無音）",
                 NotificationManager.IMPORTANCE_DEFAULT);
-        if (bell) {
+        if (bell || coin) {
             // Resource name rather than numeric ID stays valid across app updates.
             var uri = android.net.Uri.parse("android.resource://" + context.getPackageName()
-                    + "/raw/temple_bell_notification");
+                    + (bell ? "/raw/temple_bell_notification" : "/raw/saisen_coin_two_hits_1sec"));
             var attributes = new android.media.AudioAttributes.Builder()
                     .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build();

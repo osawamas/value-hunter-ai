@@ -1,0 +1,46 @@
+package jp.valuehunter.privatewatch;
+
+import org.json.JSONObject;
+import org.junit.Test;
+import java.time.*;
+import java.util.Set;
+
+import static org.junit.Assert.*;
+
+public class IntradayMarketDataTest {
+    @Test public void stockdioMatchesColumnsDatesAndOfficialCodes() throws Exception {
+        var payload = new JSONObject("""
+            {"status":{"code":0},"data":{"prices":{"columns":["price","date","symbol"],"values":[
+            [100,"2026-12-18T02:20:00Z","123A"],
+            [110,"2026-12-18T02:30:00Z","7203"],
+            [111,"2026-12-18T02:29:00Z","7203"],
+            [120,"2026-12-18T03:31:00Z","9984"],
+            [130,"2026-12-17T02:30:00Z","8306"],
+            [0,"2026-12-18T02:30:00Z","6758"],
+            [200,"2026-12-18T02:30:00Z","ETF"]
+            ]}}}""");
+        var parsed = IntradayMarketData.stockdio(payload, LocalDate.of(2026,12,18),
+                Set.of("123A","7203","9984","8306","6758"));
+        assertEquals(Set.of("123A"), parsed.quotes().keySet());
+        assertEquals(1, parsed.stale());
+        assertEquals(1, parsed.outsideSession());
+        assertEquals(1, parsed.duplicate());
+        assertEquals(1, parsed.invalid());
+    }
+
+    @Test public void lunchAndShortTradingDayBounds() {
+        var friday = LocalDate.of(2026,12,18);
+        assertTrue(IntradayWatchWorker.lunchWindow(friday.atTime(12,25).atZone(IntradayMarketData.TOKYO)));
+        assertFalse(IntradayWatchWorker.lunchWindow(friday.atTime(12,30).atZone(IntradayMarketData.TOKYO)));
+        assertFalse(IntradayWatchWorker.lunchWindow(friday.plusDays(1).atTime(12,0).atZone(IntradayMarketData.TOKYO)));
+        assertEquals(LocalTime.of(13,0), IntradayMarketData.usClose(LocalDate.of(2026,11,27)));
+        assertEquals(3, IntradayWatchWorker.dropLevel(100, 83));
+        assertEquals(0, IntradayWatchWorker.dropLevel(100, 95));
+    }
+
+    @Test public void morningFallbackIsNotAnOfficialAfternoonPrice() {
+        var report = new JpxDailyCheck.Report(LocalDate.of(2026,12,18), "JPX",
+                java.util.Map.of("7203", new JpxCloseTable.Sessions(new java.math.BigDecimal("100"), null)), Set.of());
+        assertTrue(JpxWatchWorker.officialAfternoon(report).quotes().isEmpty());
+    }
+}

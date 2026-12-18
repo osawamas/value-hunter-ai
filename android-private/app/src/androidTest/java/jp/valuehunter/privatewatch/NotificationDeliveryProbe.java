@@ -166,8 +166,8 @@ final class NotificationDeliveryProbe {
             require(ScanWorker.testNotification(context), "Bell diagnostic notification failed");
             require(await(() -> active(manager, ScanWorker.TEST_NOTIFICATION_ID) != null), "Bell notification missing");
             var bellPost = active(manager, ScanWorker.TEST_NOTIFICATION_ID);
-            require(ScanWorker.SOUND_CHANNEL.equals(bellPost.getChannelId()), "Bell channel not selected");
-            var bellChannel = manager.getNotificationChannel(ScanWorker.SOUND_CHANNEL);
+            require(ScanWorker.COIN_CHANNEL.equals(bellPost.getChannelId()), "Bell channel not selected");
+            var bellChannel = manager.getNotificationChannel(ScanWorker.COIN_CHANNEL);
             require(bellChannel != null && bellChannel.getSound() != null && !bellChannel.shouldVibrate()
                     && bellChannel.getAudioAttributes().getUsage() == android.media.AudioAttributes.USAGE_NOTIFICATION,
                     "Bell channel audio configuration incorrect");

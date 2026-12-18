@@ -310,6 +310,18 @@ public final class JpxWatchWorker extends Worker {
             if (automaticFinance) stage(step + "を開始", started);
             var comparison = comparisons.load(context, processedKey, revision);
             if (automaticFinance && comparison != null) {
+                var afternoon = officialAfternoon(comparison.latest());
+                if (afternoon.quotes().isEmpty()) {
+                    synchronized (STATE_LOCK) {
+                        return retryReport(state, "東証後場終値の公開を待機", MarketFreshness.Phase.PUBLICATION,
+                                comparison.latest().date());
+                    }
+                }
+                comparison = new JpxDailyCheck.Comparison(afternoon,
+                        comparison.previous() == null ? null : officialAfternoon(comparison.previous()),
+                        comparison.comparisonFailed());
+            }
+            if (automaticFinance && comparison != null) {
                 stage("日報確認 " + comparison.latest().date() + " · 価格行 "
                         + comparison.latest().quotes().size() + "件", started);
             }
@@ -500,6 +512,7 @@ public final class JpxWatchWorker extends Worker {
                     return Result.retry();
                 }
                 if (automaticFinance) stage("集計保存完了 · 通知候補 " + pending.length() + "件", started);
+                if (!networkStopped()) IntradayWatchWorker.compareJapanAfternoon(context, comparison.latest());
                 long nextFinance = nextFinanceStart(System.currentTimeMillis(),
                         getInputData().getBoolean(FINANCE_PASS, false),
                         getInputData().getBoolean(PERIODIC_FINANCE, false), finance);
@@ -635,9 +648,11 @@ public final class JpxWatchWorker extends Worker {
         if (meter == null) return;
         var context = getApplicationContext();
         try {
+            var delivered = new HashSet<>(alerted);
+            delivered.addAll(IntradayWatchWorker.jpReceipts(state, date));
             var entries = ValueAlertPreview.discoveries(state, date, "JPX",
                     meter.rows(), prior,
-                    alerted, code -> code);
+                    delivered, code -> code);
             DiagnosticLog.record(context, DiagnosticLog.Area.ALERT,
                     "東証 · " + ValueAlertPreview.discoveryDiagnostics(state, date, "JPX", meter.rows(),
                             prior,
@@ -717,6 +732,16 @@ public final class JpxWatchWorker extends Worker {
         return scope.stream().filter(code -> !exclusions.contains(code)
                 && hasAfternoonClose(latest, code) && hasAfternoonClose(previous, code))
                 .collect(Collectors.toUnmodifiableSet());
+    }
+
+    static JpxDailyCheck.Report officialAfternoon(JpxDailyCheck.Report source) {
+        var verified = new java.util.HashMap<String, JpxCloseTable.Sessions>();
+        source.quotes().forEach((symbol, session) -> {
+            if (!source.ambiguous().contains(symbol) && session.afternoon() != null
+                    && session.afternoon().signum() > 0) verified.put(symbol, session);
+        });
+        return new JpxDailyCheck.Report(source.date(), source.source(), java.util.Map.copyOf(verified),
+                source.ambiguous(), source.edition(), source.universe());
     }
 
     private static boolean hasAfternoonClose(JpxDailyCheck.Report report, String code) {

@@ -28,6 +28,8 @@ public final class LegacySplashActivity extends Activity {
     private static final String ASSET = "file:///android_asset/brand_cinematic.html";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WebView web;
+    private android.media.MediaPlayer chant;
+    private int chantPosition;
     private boolean entered, resumed, ready, fallback;
     private boolean openingDrawn;
     private long watchdogRemaining = WATCHDOG_MS;
@@ -38,6 +40,7 @@ public final class LegacySplashActivity extends Activity {
         ready = true;
         if (!resumed) return;
         entered = true;
+        releaseChant();
         handler.removeCallbacks(watchdog);
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         finish();
@@ -83,6 +86,7 @@ public final class LegacySplashActivity extends Activity {
                                 // Give a cold renderer separate budgets for loading and playback.
                                 watchdogRemaining = WATCHDOG_MS;
                                 if (resumed) armWatchdog();
+                                startChant();
                             }
                         }
                         case "VH_SPLASH_COMPLETE" -> Log.i(TAG, title);
@@ -105,6 +109,7 @@ public final class LegacySplashActivity extends Activity {
     private void showFallback(String reason) {
         if (fallback || entered || isFinishing() || isDestroyed()) return;
         fallback = true;
+        releaseChant();
         Log.w(TAG, "VH_SPLASH_FALLBACK " + reason);
         handler.removeCallbacks(watchdog);
         handler.removeCallbacks(enter);
@@ -147,6 +152,33 @@ public final class LegacySplashActivity extends Activity {
             if (!ready) armWatchdog();
         }
         if (ready) handler.post(enter);
+        else startChant();
+    }
+
+    private void startChant() {
+        if (!resumed || !openingDrawn || fallback || chant != null || chantPosition >= 5433) return;
+        var audio = getSystemService(android.media.AudioManager.class);
+        if (audio == null || audio.getRingerMode() != android.media.AudioManager.RINGER_MODE_NORMAL
+                || audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0) return;
+        try {
+            chant = android.media.MediaPlayer.create(this, R.raw.tarikihonganji_splash_distant_chant_mix);
+            if (chant == null) return;
+            chant.setOnCompletionListener(player -> {
+                chantPosition = 5433;
+                releaseChant();
+            });
+            if (chantPosition > 0) chant.seekTo(chantPosition);
+            chant.start();
+        } catch (RuntimeException unavailable) {
+            releaseChant();
+        }
+    }
+
+    private void releaseChant() {
+        if (chant != null) {
+            chant.release();
+            chant = null;
+        }
     }
 
     private void armWatchdog() {
@@ -157,6 +189,8 @@ public final class LegacySplashActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        if (chant != null) chantPosition = chant.getCurrentPosition();
+        releaseChant();
         handler.removeCallbacks(watchdog);
         if (web != null) {
             watchdogRemaining = Math.max(0, watchdogRemaining - (SystemClock.uptimeMillis() - resumedAt));

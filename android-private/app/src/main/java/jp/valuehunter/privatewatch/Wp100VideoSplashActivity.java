@@ -18,6 +18,7 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
     private static final String TAG = "VhCinematic";
     private static final int BACKGROUND = 0xff030912;
     private MediaPlayer player;
+    private MediaPlayer chant;
     private SurfaceView video;
     private FrameLayout frame;
     private boolean resumed, prepared, finished;
@@ -47,6 +48,7 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
             MediaPlayer opening = new MediaPlayer();
             player = opening;
             opening.setDisplay(surface);
+            opening.setVolume(0f, 0f);
             opening.setDataSource(original.getFileDescriptor(), original.getStartOffset(), original.getLength());
             opening.setOnPreparedListener(ready -> {
                 if (ready != player) return;
@@ -91,6 +93,7 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         rememberPosition();
+        stopChant();
         release();
     }
 
@@ -125,7 +128,27 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
     }
 
     private void startIfVisible() {
-        if (resumed && prepared && !finished && player != null) player.start();
+        if (!resumed || !prepared || finished || player == null || player.isPlaying()) return;
+        player.start();
+        var audio = getSystemService(android.media.AudioManager.class);
+        if (audio == null || audio.getRingerMode() != android.media.AudioManager.RINGER_MODE_NORMAL
+                || audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0) return;
+        try {
+            if (chant == null) chant = MediaPlayer.create(this, R.raw.tarikihonganji_splash_distant_chant_mix);
+            if (chant != null) {
+                chant.seekTo(player.getCurrentPosition());
+                chant.start();
+            }
+        } catch (RuntimeException unavailable) {
+            stopChant();
+        }
+    }
+
+    private void stopChant() {
+        if (chant != null) {
+            chant.release();
+            chant = null;
+        }
     }
 
     private void rememberPosition() {
@@ -144,6 +167,7 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
     private void enterHome() {
         if (finished || isFinishing() || isDestroyed()) return;
         finished = true;
+        stopChant();
         frame.removeCallbacks(timeout);
         if (isTaskRoot()) startActivity(new Intent(this, MainActivity.class));
         overridePendingTransition(0, 0);
@@ -158,6 +182,7 @@ public final class Wp100VideoSplashActivity extends Activity implements SurfaceH
 
     @Override protected void onPause() {
         resumed = false;
+        stopChant();
         rememberPosition();
         if (prepared && player != null && player.isPlaying()) player.pause();
         super.onPause();
