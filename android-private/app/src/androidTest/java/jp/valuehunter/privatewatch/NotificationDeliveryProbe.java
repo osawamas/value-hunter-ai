@@ -845,12 +845,29 @@ final class NotificationDeliveryProbe {
         require(node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Cannot select " + text);
     }
 
-    private static void setCredential(Instrumentation instrumentation, String hint, String value) {
-        var node = findDialogText(instrumentation, hint);
-        var args = new android.os.Bundle();
-        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
-        require(node != null && node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args),
-                "Cannot edit " + hint);
+    private static void setCredential(Instrumentation instrumentation, String hint, String value) throws IOException {
+        var field = new java.util.concurrent.atomic.AtomicReference<AccessibilityNodeInfo>();
+        require(await(() -> {
+            field.set(credentialNode(instrumentation.getUiAutomation().getRootInActiveWindow(), hint));
+            return field.get() != null;
+        }), "Cannot find password field " + hint);
+        var bounds = new android.graphics.Rect();
+        field.get().getBoundsInScreen(bounds);
+        require(!bounds.isEmpty(), "Password field has no touch target: " + hint);
+        shell(instrumentation, "input tap " + bounds.centerX() + " " + bounds.centerY());
+        // The value is randomly generated, URL-safe test data. It is never printed.
+        shell(instrumentation, "input text " + value);
+    }
+
+    private static AccessibilityNodeInfo credentialNode(AccessibilityNodeInfo node, String hint) {
+        if (node == null) return null;
+        if (node.isEditable() && (hint.contentEquals(node.getHintText() == null ? "" : node.getHintText())
+                || hint.contentEquals(node.getText() == null ? "" : node.getText()))) return node;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            var found = credentialNode(node.getChild(i), hint);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     private static boolean js(Instrumentation instrumentation, android.app.Activity activity, String script) {
