@@ -62,10 +62,11 @@ public final class IntradayWatchWorker extends Worker {
         noteOnce(context, state, market, "接続キー登録済み");
         if (stopped() || state.getLong("intraday-backoff-" + market, 0) > System.currentTimeMillis()
                 || state.getBoolean("intraday-auth-blocked-" + market, false)) return Result.success();
+        var meter = new MarketNetwork.ResponseMeter();
         try {
             if (japan) runJapan(context, state, now);
             else runUs(context, state, now);
-            return Result.success();
+            return stopped() && MarketNetwork.requested() && !isStopped() ? Result.retry() : Result.success();
         } catch (IntradayMarketData.HttpFailure failure) {
             if (failure.code == 429)
                 state.edit().putLong("intraday-backoff-" + market,
@@ -78,8 +79,10 @@ public final class IntradayWatchWorker extends Worker {
         } catch (Exception failure) {
             // Never log a transport exception message: a provider URL can contain the key.
             log(context, market, "取得または保存に失敗 · " + failure.getClass().getSimpleName());
-            return stopped() ? Result.success() : Result.retry();
+            return MarketNetwork.requested() && !isStopped() ? Result.retry() : Result.success();
         } finally {
+            meter.close();
+            log(context, market, "取得終了UTC " + Instant.now() + " · 処理時間 " + Duration.between(now, Instant.now()).toMillis() + " ms · 受信本文 " + meter.bytes + " B");
             String next = japan ? "15分周期 · 取引日11:55〜12:29"
                     : "60分周期 · 米国通常取引時間と引け後90分まで";
             log(context, market, "次回実行予定（WorkManagerの目安） " + next);
@@ -141,16 +144,18 @@ public final class IntradayWatchWorker extends Worker {
         UsDailyWorker.writeSnapshot(japanFile(context), new JSONObject().put("day", day.toString())
                 .put("collected_at", completed.toString()).put("source", "Stockdio").put("session", "AM")
                 .put("quotes", stored).put("assessed", screen.assessed()));
-        if (!notices.isEmpty() && !stopped() && ScanWorker.postNotification(context, JP_NOTICE,
+        boolean posted = !notices.isEmpty() && !stopped() && ScanWorker.postNotification(context, JP_NOTICE,
                 "東証 前場 · " + ValueAlertPreview.title("割安候補", notices),
                 notices.values().stream().limit(20).map(ValueAlertPreview.Entry::summary)
-                        .collect(java.util.stream.Collectors.joining("\n")))) {
+                        .collect(java.util.stream.Collectors.joining("\n")));
+        if (posted) {
             var sent = new HashSet<>(jpReceipts(state, day));
             sent.addAll(notices.keySet());
             edit.putString("intraday-jpx-sent-day", day.toString()).putStringSet("intraday-jpx-sent", sent);
         }
         if (!edit.commit()) throw new java.io.IOException("Intraday state write");
-        log(context, JAPAN, "前場財務判定 " + screen.assessed() + "件 · 発見 " + notices.size() + "件");
+        log(context, JAPAN, "前場財務判定 " + screen.assessed() + "件 · 発見 " + notices.size() + "件 · Android投稿 " + (posted ? 1 : 0)
+                + "件 · 前場終了から " + Duration.between(day.atTime(11, 30).atZone(IntradayMarketData.TOKYO).toInstant(), completed).toMinutes() + "分");
         if (previous != null && !stopped()) {
             var rapid = new ArrayList<String>();
             for (var entry : quotes.entrySet()) {
@@ -351,8 +356,10 @@ public final class IntradayWatchWorker extends Worker {
             if (minutes > 120) late++;
             messages.add(symbol + " · 段階" + datum.getInt(0) + " · 経過" + minutes + "分");
         }
-        if (!stopped() && (!ScanWorker.notificationsRequested(context)
-                || postRapid(context, US_NOTICE, "米国株急落 · Alpaca IEX", messages))) {
+        boolean alerts = ScanWorker.notificationsRequested(context);
+        boolean posted = !stopped() && alerts && !messages.isEmpty()
+                && postRapid(context, US_NOTICE, "米国株急落 · Alpaca IEX", messages);
+        if (!stopped() && (!alerts || messages.isEmpty() || posted)) {
             for (var symbolsToMark = pending.keys(); symbolsToMark.hasNext();) {
                 String symbol = symbolsToMark.next();
                 sent.add(symbol + ":" + pending.getJSONArray(symbol).getInt(0));
@@ -361,6 +368,8 @@ public final class IntradayWatchWorker extends Worker {
                 throw new java.io.IOException("Intraday delivery receipt");
         }
         log(context, "us", "Alpaca IEX · 取得処理完了 · 対象 " + symbols.size() + " · 観測 " + observed
+                + " · 急落判定 " + observed + "銘柄 · 通知対象 " + messages.size() + "銘柄 · Android投稿 " + (posted ? 1 : 0)
+                + "件 · 取得対象末尾UTC " + end + " · 末尾から " + Duration.between(end, Instant.now()).toMinutes() + "分"
                 + " · 照会 " + requests + " · 未完了バッチ " + incomplete + " · 120分超 " + late);
     }
 

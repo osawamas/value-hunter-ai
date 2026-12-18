@@ -294,17 +294,32 @@ final class MarketNetwork {
         return connection.getContentLengthLong();
     }
 
+    private static final ThreadLocal<ResponseMeter> RESPONSE_METER = new ThreadLocal<>();
+
+    static final class ResponseMeter implements AutoCloseable {
+        long bytes;
+
+        ResponseMeter() { RESPONSE_METER.set(this); }
+
+        @Override public void close() { RESPONSE_METER.remove(); }
+    }
+
     static InputStream input(HttpsURLConnection connection) throws IOException {
         GATE.requireActive(connection);
+        var meter = RESPONSE_METER.get();
         return new FilterInputStream(connection.getInputStream()) {
             @Override public int read() throws IOException {
                 GATE.requireActive(connection);
-                return in.read();
+                int value = in.read();
+                if (value >= 0 && meter != null) meter.bytes++;
+                return value;
             }
 
             @Override public int read(byte[] buffer, int offset, int length) throws IOException {
                 GATE.requireActive(connection);
-                return in.read(buffer, offset, length);
+                int count = in.read(buffer, offset, length);
+                if (count > 0 && meter != null) meter.bytes += count;
+                return count;
             }
         };
     }

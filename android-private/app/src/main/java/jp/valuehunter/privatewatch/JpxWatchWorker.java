@@ -308,7 +308,14 @@ public final class JpxWatchWorker extends Worker {
                     || !state.contains(ValueAlertPreview.Market.JPX.key)) processedKey = "";
             step = "日報取得・PDF解析";
             if (automaticFinance) stage(step + "を開始", started);
-            var comparison = comparisons.load(context, processedKey, revision);
+            JpxDailyCheck.Comparison comparison;
+            Instant collected;
+            long reportBytes;
+            try (var meter = new MarketNetwork.ResponseMeter()) {
+                comparison = comparisons.load(context, processedKey, revision);
+                collected = Instant.now();
+                reportBytes = meter.bytes;
+            }
             if (automaticFinance && comparison != null) {
                 var afternoon = officialAfternoon(comparison.latest());
                 if (afternoon.quotes().isEmpty()) {
@@ -511,7 +518,13 @@ public final class JpxWatchWorker extends Worker {
                     stage("集計保存に失敗 · 再試行", started);
                     return Result.retry();
                 }
-                if (automaticFinance) stage("集計保存完了 · 通知候補 " + pending.length() + "件", started);
+                if (automaticFinance) {
+                    var close = date.atTime(15, 30).atZone(IntradayMarketData.TOKYO).toInstant();
+                    stage("JPX後場 · 取得UTC " + collected + " · 終値 " + comparison.latest().quotes().size()
+                            + "銘柄 · 厳格判定 " + screen.assessed() + "銘柄 · 引けから "
+                            + java.time.Duration.between(close, collected).toMinutes()
+                            + "分 · 日報受信本文 " + reportBytes + " B · 通知候補 " + pending.length() + "件", started);
+                }
                 if (!networkStopped()) IntradayWatchWorker.compareJapanAfternoon(context, comparison.latest());
                 long nextFinance = nextFinanceStart(System.currentTimeMillis(),
                         getInputData().getBoolean(FINANCE_PASS, false),
