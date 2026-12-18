@@ -800,6 +800,9 @@ final class NotificationDeliveryProbe {
                     "document.querySelectorAll('.nav button')[4].click();"
                     + "!!document.querySelector('[data-native=marketDataCredentials]')"),
                     "Connection dialog absent from approved settings");
+            require(await(() -> js(instrumentation, activity,
+                    "prefs.alpacaIntraday === true && document.querySelector('#pref-alpacaIntraday').checked")),
+                    "Saved Alpaca preference was not rendered");
             require(js(instrumentation, activity,
                     "document.querySelector('#pref-alpacaIntraday').click(); true"), "Cannot toggle Alpaca");
             require(await(() -> !ScanWorker.prefs(context).getBoolean("alpaca-intraday-enabled", true)),
