@@ -780,6 +780,10 @@ final class NotificationDeliveryProbe {
         ScanWorker.prefs(context).edit().putBoolean("public_jpx_watch_paused", true)
                 .putBoolean("brand_setup_confirmed", true).commit();
         MarketNetwork.initialize(context);
+        var automation = instrumentation.getUiAutomation();
+        var service = automation.getServiceInfo();
+        service.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        automation.setServiceInfo(service);
         String stockdio = java.util.UUID.randomUUID().toString().replace("-", "");
         String id = java.util.UUID.randomUUID().toString().replace("-", "");
         String secret = java.util.UUID.randomUUID().toString().replace("-", "");
@@ -801,17 +805,7 @@ final class NotificationDeliveryProbe {
                     "document.querySelectorAll('.nav button')[4].click();"
                     + "!!document.querySelector('[data-native=marketDataCredentials]')"),
                     "Connection dialog absent from approved settings");
-            require(await(() -> js(instrumentation, activity,
-                    "prefs.alpacaIntraday === true && document.querySelector('#pref-alpacaIntraday').checked")),
-                    "Saved Alpaca preference was not rendered");
-            require(js(instrumentation, activity,
-                    "document.querySelector('#pref-alpacaIntraday').click(); true"), "Cannot toggle Alpaca");
-            require(await(() -> !ScanWorker.prefs(context).getBoolean("alpaca-intraday-enabled", true)),
-                    "Alpaca toggle was not persisted");
-            require(js(instrumentation, activity,
-                    "document.querySelector('[data-native=marketDataCredentials]').click(); true"),
-                    "Cannot open approved connection dialog");
-            require(await(() -> findDialogText(instrumentation, "市場データ接続") != null), "Connection dialog did not appear");
+            openMarketCredentials(instrumentation, activity);
             setCredential(instrumentation, "Stockdio App Key", stockdio);
             setCredential(instrumentation, "Alpaca Key ID", id);
             setCredential(instrumentation, "Alpaca Secret", secret);
@@ -825,8 +819,7 @@ final class NotificationDeliveryProbe {
             require(await(() -> js(instrumentation, activity,
                     "['stockdio','alpaca'].every(p=>document.querySelector('[data-'+p+'-status]').textContent.includes('登録済み'))")),
                     "Provider registration did not refresh");
-            require(js(instrumentation, activity,
-                    "document.querySelector('[data-native=marketDataCredentials]').click(); true"), "Cannot reopen dialog");
+            openMarketCredentials(instrumentation, activity);
             require(await(() -> findDialogText(instrumentation, "キーを削除") != null), "Delete button is missing");
             clickText(instrumentation, "キーを削除");
             require(await(() -> findDialogText(instrumentation, "保存済みキーを削除しました") != null), "Deletion failed");
@@ -834,11 +827,26 @@ final class NotificationDeliveryProbe {
             require(await(() -> js(instrumentation, activity,
                     "['stockdio','alpaca'].every(p=>document.querySelector('[data-'+p+'-status]').textContent.includes('未設定'))")),
                     "Provider state did not reset");
+            require(await(() -> js(instrumentation, activity,
+                    "prefs.alpacaIntraday === true && document.querySelector('#pref-alpacaIntraday').checked")),
+                    "Saved Alpaca preference was not rendered");
+            require(js(instrumentation, activity,
+                    "document.querySelector('#pref-alpacaIntraday').click(); true"), "Cannot toggle Alpaca");
+            require(await(() -> !ScanWorker.prefs(context).getBoolean("alpaca-intraday-enabled", true)),
+                    "Alpaca toggle was not persisted");
             return "VH_APPROVED_MARKET_CREDENTIALS_OK";
         } finally {
             IntradayMarketData.testTransport = null;
             instrumentation.runOnMainSync(activity::finish);
         }
+    }
+
+    private static void openMarketCredentials(Instrumentation instrumentation, android.app.Activity activity) {
+        require(await(() -> js(instrumentation, activity,
+                "!!document.querySelector('[data-native=marketDataCredentials]')")), "Market settings not rendered");
+        js(instrumentation, activity, "setTimeout(()=>document.querySelector('[data-native=marketDataCredentials]').click(),0); true");
+        require(await(() -> findDialogText(instrumentation, "市場データ接続") != null, 15_000),
+                "Connection dialog did not appear from approved settings");
     }
 
     private static void clickText(Instrumentation instrumentation, String text) {
