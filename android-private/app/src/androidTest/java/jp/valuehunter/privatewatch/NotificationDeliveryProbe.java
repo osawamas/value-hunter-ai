@@ -855,6 +855,22 @@ final class NotificationDeliveryProbe {
     }
 
     private static void setCredential(Instrumentation instrumentation, String hint, String value) throws IOException {
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            var entered = new java.util.concurrent.atomic.AtomicBoolean();
+            instrumentation.runOnMainSync(() -> {
+                for (var root : android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                    var input = passwordField(root, hint);
+                    if (input != null && input.isShown()) {
+                        input.requestFocus();
+                        input.setText(value);
+                        entered.set(true);
+                        break;
+                    }
+                }
+            });
+            require(entered.get(), "Cannot find visible password field " + hint);
+            return;
+        }
         var field = new java.util.concurrent.atomic.AtomicReference<AccessibilityNodeInfo>();
         require(await(() -> {
             field.set(credentialNode(instrumentation.getUiAutomation().getRootInActiveWindow(), hint));
@@ -866,6 +882,18 @@ final class NotificationDeliveryProbe {
         shell(instrumentation, "input tap " + bounds.centerX() + " " + bounds.centerY());
         // The value is randomly generated, URL-safe test data. It is never printed.
         shell(instrumentation, "input text " + value);
+    }
+
+    private static android.widget.EditText passwordField(View view, String hint) {
+        if (view instanceof android.widget.EditText input && hint.contentEquals(
+                input.getHint() == null ? "" : input.getHint())) return input;
+        if (view instanceof ViewGroup parent) {
+            for (int i = 0; i < parent.getChildCount(); i++) {
+                var found = passwordField(parent.getChildAt(i), hint);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static AccessibilityNodeInfo credentialNode(AccessibilityNodeInfo node, String hint) {
@@ -974,8 +1002,10 @@ final class NotificationDeliveryProbe {
             throw new AssertionError("Diagnostic copy control is not visible and focused: "
                     + condition.get() + "\n" + focus + task);
         }
-        var button = hit.get();
-        shell(instrumentation, "input tap " + button.centerX() + " " + button.centerY());
+        instrumentation.runOnMainSync(() -> {
+            var button = control(diagnostics.getWindow().getDecorView(), "診断ログをすべてコピー", Button.class);
+            require(button != null && button.isShown() && button.performClick(), "Cannot activate diagnostic copy");
+        });
         var clipboard = context.getSystemService(android.content.ClipboardManager.class);
         var copyCheck = new java.util.concurrent.atomic.AtomicReference<>("empty");
         boolean copied = await(() -> {
