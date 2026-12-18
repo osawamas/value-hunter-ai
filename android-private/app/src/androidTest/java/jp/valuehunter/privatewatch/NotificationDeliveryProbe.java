@@ -902,6 +902,7 @@ final class NotificationDeliveryProbe {
             instrumentation.removeMonitor(monitor);
         }
         var hit = new java.util.concurrent.atomic.AtomicReference<android.graphics.Rect>();
+        var activityFocus = new java.util.concurrent.atomic.AtomicBoolean();
         var condition = new java.util.concurrent.atomic.AtomicReference<>("not laid out");
         boolean ready = await(() -> {
             instrumentation.runOnMainSync(() -> {
@@ -918,22 +919,32 @@ final class NotificationDeliveryProbe {
                 condition.set("focus=" + focused + " attached=" + copy.isAttachedToWindow()
                         + " visibleHeight=" + bounds.height() + " buttonHeight=" + copy.getHeight()
                         + " decorHeight=" + decor.getHeight());
-                hit.set(inWindow && copy.getHeight() > 0 ? bounds : null);
+                activityFocus.set(focused);
+                var location = new int[2];
+                copy.getLocationOnScreen(location);
+                hit.set(inWindow && copy.getHeight() > 0 ? new android.graphics.Rect(location[0], location[1],
+                        location[0] + copy.getWidth(), location[1] + copy.getHeight()) : null);
             });
             if (hit.get() == null) return false;
+            if (activityFocus.get()) return true;
             // WindowManager owns input focus. On API 34/35 the Activity focus callback
             // can disagree even while this is the OS-reported focused window.
             try {
-                var focus = shell(instrumentation, "sh -c \"dumpsys window | grep mCurrentFocus\"");
-                return focus.contains(context.getPackageName() + "/" + DebugDiagnosticsActivity.class.getName());
+                return shell(instrumentation, "dumpsys window").lines().anyMatch(line ->
+                        line.contains("mCurrentFocus=") && line.contains(context.getPackageName() + "/"
+                                + DebugDiagnosticsActivity.class.getName()));
             } catch (IOException failure) {
                 throw new AssertionError("Cannot determine diagnostic window focus", failure);
             }
         });
         if (!ready) {
             // Capture before failing instrumentation can itself return to the launcher.
-            var focus = shell(instrumentation, "sh -c \"dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mShowingLockscreen'\"");
-            var task = shell(instrumentation, "sh -c \"dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'\"");
+            var focus = shell(instrumentation, "dumpsys window").lines()
+                    .filter(line -> line.contains("mCurrentFocus=") || line.contains("mFocusedApp="))
+                    .collect(java.util.stream.Collectors.joining("\n"));
+            var task = shell(instrumentation, "dumpsys activity activities").lines()
+                    .filter(line -> line.contains("topResumedActivity") || line.contains("mResumedActivity"))
+                    .collect(java.util.stream.Collectors.joining("\n"));
             throw new AssertionError("Diagnostic copy control is not visible and focused: "
                     + condition.get() + "\n" + focus + task);
         }
