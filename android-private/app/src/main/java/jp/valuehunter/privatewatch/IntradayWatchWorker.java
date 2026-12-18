@@ -47,11 +47,24 @@ public final class IntradayWatchWorker extends Worker {
         var state = ScanWorker.prefs(context);
         String market = getInputData().getString("market");
         generation = MarketNetwork.generation();
+        boolean japan = JAPAN.equals(market);
+        var now = Instant.now();
+        if (japan && (!JpxWatchWorker.enabled(context) || !lunchWindow(now.atZone(IntradayMarketData.TOKYO))))
+            return Result.success();
+        if (!japan && (!state.getBoolean("alpaca-intraday-enabled", true) || !usWindow(now))) return Result.success();
+        boolean configured = japan ? EdinetCredentials.stored(context, IntradayMarketData.STOCKDIO)
+                : EdinetCredentials.stored(context, IntradayMarketData.ALPACA_ID)
+                    && EdinetCredentials.stored(context, IntradayMarketData.ALPACA_SECRET);
+        if (!configured) {
+            noteOnce(context, state, market, "APIキー未設定");
+            return Result.success();
+        }
+        noteOnce(context, state, market, "接続キー登録済み");
         if (stopped() || state.getLong("intraday-backoff-" + market, 0) > System.currentTimeMillis()
                 || state.getBoolean("intraday-auth-blocked-" + market, false)) return Result.success();
         try {
-            if (JAPAN.equals(market)) runJapan(context, state, Instant.now());
-            else runUs(context, state, Instant.now());
+            if (japan) runJapan(context, state, now);
+            else runUs(context, state, now);
             return Result.success();
         } catch (IntradayMarketData.HttpFailure failure) {
             if (failure.code == 429)
@@ -59,12 +72,25 @@ public final class IntradayWatchWorker extends Worker {
                         System.currentTimeMillis() + failure.retrySeconds * 1000).commit();
             if (failure.code == 401 || failure.code == 403)
                 state.edit().putBoolean("intraday-auth-blocked-" + market, true).commit();
-            log(context, market, "HTTP " + failure.code);
+            log(context, market, "取得失敗 HTTP " + failure.code
+                    + (failure.code == 429 ? " · 再試行まで " + failure.retrySeconds + "秒" : ""));
             return failure.code >= 500 && !stopped() ? Result.retry() : Result.success();
         } catch (Exception failure) {
             // Never log a transport exception message: a provider URL can contain the key.
             log(context, market, "取得または保存に失敗 · " + failure.getClass().getSimpleName());
             return stopped() ? Result.success() : Result.retry();
+        } finally {
+            String next = japan ? "15分周期 · 取引日11:55〜12:29"
+                    : "60分周期 · 米国通常取引時間と引け後90分まで";
+            log(context, market, "次回実行予定（WorkManagerの目安） " + next);
+        }
+    }
+
+    private static void noteOnce(Context context, SharedPreferences state, String market, String message) {
+        String key = "intraday-diagnostic-state-" + market;
+        if (!message.equals(state.getString(key, ""))) {
+            state.edit().putString(key, message).apply();
+            log(context, market, message);
         }
     }
 
@@ -94,7 +120,7 @@ public final class IntradayWatchWorker extends Worker {
                 stored.put(code, new JSONArray().put(quote.price().toPlainString()).put(quote.tradedAt().toString()));
             } catch (org.json.JSONException invalid) { throw new IllegalStateException(invalid); }
         });
-        log(context, JAPAN, "Stockdio前場 " + quotes.size() + "/" + universe.codes().size()
+        log(context, JAPAN, "Stockdio前場 取得成功 " + quotes.size() + "/" + universe.codes().size()
                 + " · 古い値 " + fetched.stale() + " · 時間外 " + fetched.outsideSession()
                 + " · 無効 " + fetched.invalid() + " · 重複 " + fetched.duplicate());
         if (quotes.isEmpty()) return;
@@ -215,6 +241,14 @@ public final class IntradayWatchWorker extends Worker {
         return ratio <= .85 ? 3 : ratio <= .90 ? 2 : ratio <= .94 ? 1 : 0;
     }
 
+    static boolean usWindow(Instant now) {
+        var day = now.atZone(IntradayMarketData.NEW_YORK).toLocalDate();
+        var start = day.atTime(9, 35).atZone(IntradayMarketData.NEW_YORK).toInstant();
+        var end = day.atTime(IntradayMarketData.usClose(day)).atZone(IntradayMarketData.NEW_YORK)
+                .toInstant().plusSeconds(5400);
+        return UsDailyCloses.tradingDay(day) && now.isAfter(start) && !now.isAfter(end);
+    }
+
     private void runUs(Context context, SharedPreferences state, Instant now) throws Exception {
         var local = now.atZone(IntradayMarketData.NEW_YORK);
         var day = local.toLocalDate();
@@ -326,7 +360,7 @@ public final class IntradayWatchWorker extends Worker {
             if (!state.edit().putStringSet("intraday-us-sent", sent).remove("intraday-us-pending").commit())
                 throw new java.io.IOException("Intraday delivery receipt");
         }
-        log(context, "us", "Alpaca IEX · 対象 " + symbols.size() + " · 観測 " + observed
+        log(context, "us", "Alpaca IEX · 取得処理完了 · 対象 " + symbols.size() + " · 観測 " + observed
                 + " · 照会 " + requests + " · 未完了バッチ " + incomplete + " · 120分超 " + late);
     }
 

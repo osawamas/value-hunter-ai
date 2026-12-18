@@ -88,6 +88,10 @@ final class EdinetCredentials {
         }
     }
 
+    static boolean stored(Context context, String slot) {
+        return file(context, slot).getBaseFile().isFile();
+    }
+
     static synchronized void clear(Context context, String slot) {
         file(context, slot).delete();
     }

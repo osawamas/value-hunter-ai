@@ -35,6 +35,7 @@ final class NotificationDeliveryProbe {
     private NotificationDeliveryProbe() {}
 
     static String run(Instrumentation instrumentation, String phase) throws Exception {
+        if ("market_credentials".equals(phase)) return exerciseMarketCredentials(instrumentation);
         var context = instrumentation.getTargetContext();
         var manager = context.getSystemService(NotificationManager.class);
         var power = context.getSystemService(PowerManager.class);
@@ -771,12 +772,120 @@ final class NotificationDeliveryProbe {
         }
     }
 
+    private static String exerciseMarketCredentials(Instrumentation instrumentation) throws Exception {
+        var context = instrumentation.getTargetContext();
+        context.getSharedPreferences("market-network", 0).edit()
+                .putInt(MarketNetwork.NOTICE, 1).putBoolean(MarketNetwork.ALLOWED, true).commit();
+        ScanWorker.prefs(context).edit().putBoolean("public_jpx_watch_paused", true).commit();
+        MarketNetwork.initialize(context);
+        String stockdio = java.util.UUID.randomUUID().toString().replace("-", "");
+        String id = java.util.UUID.randomUUID().toString().replace("-", "");
+        String secret = java.util.UUID.randomUUID().toString().replace("-", "");
+        IntradayMarketData.testTransport = (address, keyId, keySecret) -> {
+            if (address.startsWith("https://api.stockdio.com/")) {
+                require(address.endsWith("app-key=" + stockdio), "Stockdio key was not supplied");
+                return new org.json.JSONObject("{\"status\":{\"code\":0},\"data\":{\"prices\":{"
+                        + "\"columns\":[\"symbol\",\"date\",\"price\"],\"values\":[]}}}");
+            }
+            require(address.startsWith("https://data.alpaca.markets/") && id.equals(keyId)
+                    && secret.equals(keySecret), "Alpaca credentials were not supplied");
+            return new org.json.JSONObject("{\"bars\":{}}");
+        };
+        var activity = startMainActivity(instrumentation);
+        try {
+            require(await(() -> js(instrumentation, activity, "!!document.querySelector('.nav button')"), 15_000),
+                    "Approved settings navigation unavailable");
+            require(js(instrumentation, activity,
+                    "document.querySelectorAll('.nav button')[4].click();"
+                    + "!!document.querySelector('[data-native=marketDataCredentials]')"),
+                    "Connection dialog absent from approved settings");
+            require(js(instrumentation, activity,
+                    "document.querySelector('#pref-alpacaIntraday').click(); true"), "Cannot toggle Alpaca");
+            require(await(() -> !ScanWorker.prefs(context).getBoolean("alpaca-intraday-enabled", true)),
+                    "Alpaca toggle was not persisted");
+            require(js(instrumentation, activity,
+                    "document.querySelector('[data-native=marketDataCredentials]').click(); true"),
+                    "Cannot open approved connection dialog");
+            require(await(() -> findDialogText(instrumentation, "市場データ接続") != null), "Connection dialog did not appear");
+            setCredential(instrumentation, "Stockdio App Key", stockdio);
+            setCredential(instrumentation, "Alpaca Key ID", id);
+            setCredential(instrumentation, "Alpaca Secret", secret);
+            clickText(instrumentation, "保存・接続テスト");
+            require(await(() -> findDialogText(instrumentation, "Stockdio 応答確認済み · Alpaca IEX応答確認済み") != null),
+                    "Mock connection test did not confirm both providers");
+            String log = DiagnosticLog.read(context);
+            require(!log.contains(stockdio) && !log.contains(id) && !log.contains(secret),
+                    "Diagnostics contain credential material");
+            clickText(instrumentation, "閉じる");
+            require(await(() -> js(instrumentation, activity,
+                    "['stockdio','alpaca'].every(p=>document.querySelector('[data-'+p+'-status]').textContent.includes('登録済み'))")),
+                    "Provider registration did not refresh");
+            require(js(instrumentation, activity,
+                    "document.querySelector('[data-native=marketDataCredentials]').click(); true"), "Cannot reopen dialog");
+            require(await(() -> findDialogText(instrumentation, "キーを削除") != null), "Delete button is missing");
+            clickText(instrumentation, "キーを削除");
+            require(await(() -> findDialogText(instrumentation, "保存済みキーを削除しました") != null), "Deletion failed");
+            clickText(instrumentation, "閉じる");
+            require(await(() -> js(instrumentation, activity,
+                    "['stockdio','alpaca'].every(p=>document.querySelector('[data-'+p+'-status]').textContent.includes('未設定'))")),
+                    "Provider state did not reset");
+            return "VH_APPROVED_MARKET_CREDENTIALS_OK";
+        } finally {
+            IntradayMarketData.testTransport = null;
+            instrumentation.runOnMainSync(activity::finish);
+        }
+    }
+
+    private static void clickText(Instrumentation instrumentation, String text) {
+        var node = findDialogText(instrumentation, text);
+        require(node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Cannot select " + text);
+    }
+
+    private static void setCredential(Instrumentation instrumentation, String hint, String value) {
+        var node = findDialogText(instrumentation, hint);
+        var args = new android.os.Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+        require(node != null && node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args),
+                "Cannot edit " + hint);
+    }
+
+    private static boolean js(Instrumentation instrumentation, android.app.Activity activity, String script) {
+        var result = new java.util.concurrent.atomic.AtomicBoolean();
+        var done = new CountDownLatch(1);
+        instrumentation.runOnMainSync(() -> {
+            var web = webView(activity.getWindow().getDecorView());
+            if (web == null) done.countDown();
+            else web.evaluateJavascript(script, value -> {
+                result.set("true".equals(value));
+                done.countDown();
+            });
+        });
+        try { return done.await(2, TimeUnit.SECONDS) && result.get(); }
+        catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private static android.webkit.WebView webView(View view) {
+        if (view instanceof android.webkit.WebView web) return web;
+        if (view instanceof ViewGroup parent) {
+            for (int i = 0; i < parent.getChildCount(); i++) {
+                var found = webView(parent.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     private static void exerciseDiagnosticCopy(Instrumentation instrumentation, android.app.Activity activity) throws IOException {
         // Notification wake tests deliberately change screen state. Restore it
         // before exercising a screen that requires foreground clipboard access.
         shell(instrumentation, "input keyevent KEYCODE_WAKEUP");
         shell(instrumentation, "wm dismiss-keyguard");
         var context = instrumentation.getTargetContext();
+        shell(instrumentation, "cmd statusbar collapse");
+        require(await(activity::hasWindowFocus), "Settings did not regain focus before diagnostic navigation");
         var monitor = instrumentation.addMonitor(DebugDiagnosticsActivity.class.getName(), null, false);
         final android.app.Activity diagnostics;
         try {
@@ -812,8 +921,8 @@ final class NotificationDeliveryProbe {
         });
         if (!ready) {
             // Capture before failing instrumentation can itself return to the launcher.
-            var focus = shell(instrumentation, "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mShowingLockscreen'");
-            var task = shell(instrumentation, "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'");
+            var focus = shell(instrumentation, "sh -c \"dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mShowingLockscreen'\"");
+            var task = shell(instrumentation, "sh -c \"dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'\"");
             throw new AssertionError("Diagnostic copy control is not visible and focused: "
                     + condition.get() + "\n" + focus + task);
         }

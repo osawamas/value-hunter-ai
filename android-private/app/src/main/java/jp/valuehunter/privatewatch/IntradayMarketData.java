@@ -44,7 +44,15 @@ final class IntradayMarketData {
         return java.net.URLEncoder.encode(value, "UTF-8");
     }
 
+    interface Transport { JSONObject request(String address, String id, String secret) throws Exception; }
+
+    // Package-local instrumentation seam. The release path always uses HTTPS.
+    static volatile Transport testTransport;
+
     private static JSONObject request(String address, String id, String secret) throws Exception {
+        var mock = testTransport;
+        if (mock != null) return mock.request(address, id, secret);
+
         var connection = MarketNetwork.open(new URL(address));
         try {
             connection.setInstanceFollowRedirects(false);

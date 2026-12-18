@@ -218,3 +218,10 @@ for f in pathlib.Path('brand-ui-artifacts').glob('*.png'):
     assert (w>h if '-landscape-' in f.name else h>w),(f,w,h)
     print(f, w,h)
 PY
+
+adb shell am force-stop "$app"
+adb shell pm clear "$app"
+adb install android-private/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -e alert_phase market_credentials \
+    "$app.test/jp.valuehunter.privatewatch.JpxPdfGeometryProbe" | tee brand-ui-artifacts/market-credentials.log
+grep -q VH_APPROVED_MARKET_CREDENTIALS_OK brand-ui-artifacts/market-credentials.log

@@ -645,6 +645,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     stockdio.setText(""); alpacaId.setText(""); alpacaSecret.setText("");
                     status.setText("保存済みキーを削除しました");
+                    render();
                     dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(true);
                 });
             });
@@ -677,7 +678,7 @@ public final class MainActivity extends Activity {
                 if (!jp.isEmpty() && saved) state.edit().remove("intraday-auth-blocked-japan").commit();
                 String result = saved ? testMarketData(context) : "キーの保存に失敗しました";
                 IntradayWatchWorker.schedule(context);
-                runOnUiThread(() -> { status.setText(result); view.setEnabled(true); });
+                runOnUiThread(() -> { status.setText(result); view.setEnabled(true); render(); });
             });
         });
     }
@@ -921,7 +922,11 @@ public final class MainActivity extends Activity {
                 .put("wifi", MarketNetwork.wifiOnly()).put("stop", !MarketNetwork.requested())
                 .put("motion", state.getBoolean("approved_ui_motion", true))
                 .put("keep", state.getBoolean("brand_signage_keep_awake", false))
-                .put("secConfigured", SecAccess.validEmail(SecAccess.contact(this)));
+                .put("secConfigured", SecAccess.validEmail(SecAccess.contact(this)))
+                .put("stockdioConfigured", EdinetCredentials.stored(this, IntradayMarketData.STOCKDIO))
+                .put("alpacaConfigured", EdinetCredentials.stored(this, IntradayMarketData.ALPACA_ID)
+                        && EdinetCredentials.stored(this, IntradayMarketData.ALPACA_SECRET))
+                .put("alpacaIntraday", state.getBoolean("alpaca-intraday-enabled", true));
     }
 
     private void showJpxIssuerReferences() {
@@ -958,6 +963,8 @@ public final class MainActivity extends Activity {
                 var edit = state.edit();
                 if (data.opt("motion") instanceof Boolean motion) edit.putBoolean("approved_ui_motion", motion);
                 if (data.opt("keep") instanceof Boolean keep) edit.putBoolean("brand_signage_keep_awake", keep);
+                if (data.opt("alpacaIntraday") instanceof Boolean enabled)
+                    edit.putBoolean("alpaca-intraday-enabled", enabled);
                 if (data.opt("wake") instanceof Boolean wake) wakeScreen.setChecked(wake);
                 if (name.equals("wizard") && !MarketNetwork.noticeRequired(this)) {
                     edit.putBoolean("brand_setup_confirmed", true);
@@ -996,6 +1003,7 @@ public final class MainActivity extends Activity {
             }
             case "notificationSettings" -> openAlertSettings();
             case "secContact" -> showSecContactSettings();
+            case "marketDataCredentials" -> marketDataCredentials();
             case "battery" -> {
                 try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
                 catch (android.content.ActivityNotFoundException unavailable) {

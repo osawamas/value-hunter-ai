@@ -110,6 +110,8 @@ function receive(data) {
   }
   Object.assign(prefs,data.prefs);
   document.querySelectorAll("[data-sec-status]").forEach(node=>node.textContent=secStatus());
+  document.querySelectorAll("[data-stockdio-status]").forEach(node=>node.textContent=marketDataStatus('Stockdio',prefs.stockdioConfigured));
+  document.querySelectorAll("[data-alpaca-status]").forEach(node=>node.textContent=marketDataStatus('Alpaca',prefs.alpacaConfigured));
   applyMotion();
   updateDashboard();
   if(route!=='home'&&(document.activeElement && document.activeElement.tagName)!=='INPUT'
