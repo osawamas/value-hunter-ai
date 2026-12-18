@@ -166,8 +166,8 @@ final class NotificationDeliveryProbe {
             require(ScanWorker.notificationSoundRequested(context), "Bell preference not saved");
             require(ScanWorker.testNotification(context), "Bell diagnostic notification failed");
             require(await(() -> {
-                var posted = active(manager, ScanWorker.TEST_NOTIFICATION_ID);
-                return posted != null && ScanWorker.COIN_CHANNEL.equals(posted.getChannelId());
+                var coinPost = active(manager, ScanWorker.TEST_NOTIFICATION_ID);
+                return coinPost != null && ScanWorker.COIN_CHANNEL.equals(coinPost.getChannelId());
             }), "Coin notification channel was not selected");
             var bellChannel = manager.getNotificationChannel(ScanWorker.COIN_CHANNEL);
             require(bellChannel != null && bellChannel.getSound() != null && !bellChannel.shouldVibrate()
