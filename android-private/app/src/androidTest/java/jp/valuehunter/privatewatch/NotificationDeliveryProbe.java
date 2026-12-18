@@ -794,7 +794,7 @@ final class NotificationDeliveryProbe {
         };
         var activity = startMainActivity(instrumentation);
         try {
-            require(await(() -> js(instrumentation, activity, "!!document.querySelector('.nav button')"), 15_000),
+            require(await(() -> js(instrumentation, activity, "typeof receive === 'function' && !!document.querySelectorAll('.nav button')[4]?.onclick"), 15_000),
                     "Approved settings navigation unavailable");
             require(js(instrumentation, activity,
                     "document.querySelectorAll('.nav button')[4].click();"

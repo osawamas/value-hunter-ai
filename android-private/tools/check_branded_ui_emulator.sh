@@ -4,6 +4,14 @@ app="jp.valuehunter.privatewatch.diagnostic19"
 apk="android-private/app/build/outputs/apk/debug/app-debug.apk"
 adb install "$apk"
 mkdir -p brand-ui-artifacts
+adb install android-private/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -e alert_phase market_credentials \
+    "$app.test/jp.valuehunter.privatewatch.JpxPdfGeometryProbe" | tee brand-ui-artifacts/market-credentials.log
+credentials_result=0
+grep -q VH_APPROVED_MARKET_CREDENTIALS_OK brand-ui-artifacts/market-credentials.log || credentials_result=$?
+adb shell am force-stop "$app"
+adb shell pm clear "$app"
+
 activity="$app/jp.valuehunter.privatewatch.SplashActivity"
 old_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')
 old_rotation=$(adb shell settings get system user_rotation | tr -d '\r')
@@ -219,9 +227,4 @@ for f in pathlib.Path('brand-ui-artifacts').glob('*.png'):
     print(f, w,h)
 PY
 
-adb shell am force-stop "$app"
-adb shell pm clear "$app"
-adb install android-private/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w -e alert_phase market_credentials \
-    "$app.test/jp.valuehunter.privatewatch.JpxPdfGeometryProbe" | tee brand-ui-artifacts/market-credentials.log
-grep -q VH_APPROVED_MARKET_CREDENTIALS_OK brand-ui-artifacts/market-credentials.log
+exit "$credentials_result"

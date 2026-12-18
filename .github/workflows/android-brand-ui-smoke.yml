@@ -60,6 +60,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: original-brand-ui-android-${{ matrix.api }}
-          path: brand-ui-artifacts/*.png
+          path: brand-ui-artifacts/
           if-no-files-found: warn
           retention-days: 14
