@@ -1,8 +1,8 @@
 {
   "schema_version": "value_hunter_history_v34",
   "note": "Daily snapshots without interpolated prices. Ranked rows are flagged individually.",
-  "retained_days": 15,
-  "latest_date_utc": "2026-12-17",
+  "retained_days": 16,
+  "latest_date_utc": "2026-12-18",
   "entries": [
     {
       "date_utc": "2026-11-13",
@@ -1490,6 +1490,109 @@
           "pbr_reference_unverified": 10.7991,
           "market_cap_sgd": 27793007443.08,
           "quote_timestamp_utc": "2026-12-17T09:04:28+00:00",
+          "quote_freshness": "RECENT",
+          "shares_as_of_date": "2026-06-30",
+          "quality_flags": []
+        },
+        {
+          "symbol": "D05",
+          "price_sgd": null,
+          "per_reference": null,
+          "pbr_reference_unverified": null,
+          "market_cap_sgd": null,
+          "quote_timestamp_utc": null,
+          "quote_freshness": "MISSING",
+          "shares_as_of_date": null,
+          "quality_flags": [
+            "QUOTE_NOT_AVAILABLE",
+            "QUOTE_TIMESTAMP_MISSING",
+            "SHARES_NOT_AVAILABLE",
+            "SHARES_DATE_MISSING",
+            "VALUATIONS_SUPPRESSED_STALE_OR_UNDATED_SOURCE"
+          ]
+        },
+        {
+          "symbol": "O39",
+          "price_sgd": null,
+          "per_reference": null,
+          "pbr_reference_unverified": null,
+          "market_cap_sgd": null,
+          "quote_timestamp_utc": null,
+          "quote_freshness": "MISSING",
+          "shares_as_of_date": null,
+          "quality_flags": [
+            "QUOTE_NOT_AVAILABLE",
+            "QUOTE_TIMESTAMP_MISSING",
+            "SHARES_NOT_AVAILABLE",
+            "SHARES_DATE_MISSING",
+            "VALUATIONS_SUPPRESSED_STALE_OR_UNDATED_SOURCE"
+          ]
+        },
+        {
+          "symbol": "U11",
+          "price_sgd": null,
+          "per_reference": null,
+          "pbr_reference_unverified": null,
+          "market_cap_sgd": null,
+          "quote_timestamp_utc": null,
+          "quote_freshness": "MISSING",
+          "shares_as_of_date": null,
+          "quality_flags": [
+            "QUOTE_NOT_AVAILABLE",
+            "QUOTE_TIMESTAMP_MISSING",
+            "SHARES_NOT_AVAILABLE",
+            "SHARES_DATE_MISSING",
+            "VALUATIONS_SUPPRESSED_STALE_OR_UNDATED_SOURCE"
+          ]
+        }
+      ],
+      "quote_count": 4,
+      "source": "VALUE_HUNTER_AI_PUBLIC_FEED_UNVERIFIED_QUOTES"
+    },
+    {
+      "date_utc": "2026-12-18",
+      "source_updated_at_utc": "2026-12-18T16:53:31.024310+00:00",
+      "records": [
+        {
+          "symbol": "S68",
+          "price_sgd": 20.05,
+          "per_reference": 30.7418,
+          "pbr_reference_unverified": 9.0862,
+          "market_cap_sgd": 21470411854.2,
+          "quote_timestamp_utc": "2026-12-18T09:04:25+00:00",
+          "quote_freshness": "RECENT",
+          "shares_as_of_date": "2026-09-01",
+          "quality_flags": []
+        },
+        {
+          "symbol": "G13",
+          "price_sgd": 0.535,
+          "per_reference": 16.5342,
+          "pbr_reference_unverified": 0.7866,
+          "market_cap_sgd": 6454048616.59,
+          "quote_timestamp_utc": "2026-12-18T09:12:13+00:00",
+          "quote_freshness": "RECENT",
+          "shares_as_of_date": "2026-06-30",
+          "quality_flags": []
+        },
+        {
+          "symbol": "S20",
+          "price_sgd": 1.42,
+          "per_reference": null,
+          "pbr_reference_unverified": 0.5515,
+          "market_cap_sgd": 688448412.92,
+          "quote_timestamp_utc": "2026-12-18T09:04:25+00:00",
+          "quote_freshness": "RECENT",
+          "shares_as_of_date": "2026-06-30",
+          "quality_flags": []
+        },
+        {
+          "symbol": "S63",
+          "price_sgd": 8.96,
+          "per_reference": 60.395,
+          "pbr_reference_unverified": 10.8597,
+          "market_cap_sgd": 27948972692.48,
+          "quote_timestamp_utc": "2026-12-18T09:07:16+00:00",
           "quote_freshness": "RECENT",
           "shares_as_of_date": "2026-06-30",
           "quality_flags": []
