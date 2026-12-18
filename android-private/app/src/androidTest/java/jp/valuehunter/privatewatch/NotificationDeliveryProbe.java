@@ -165,9 +165,10 @@ final class NotificationDeliveryProbe {
         try {
             require(ScanWorker.notificationSoundRequested(context), "Bell preference not saved");
             require(ScanWorker.testNotification(context), "Bell diagnostic notification failed");
-            require(await(() -> active(manager, ScanWorker.TEST_NOTIFICATION_ID) != null), "Bell notification missing");
-            var bellPost = active(manager, ScanWorker.TEST_NOTIFICATION_ID);
-            require(ScanWorker.COIN_CHANNEL.equals(bellPost.getChannelId()), "Bell channel not selected");
+            require(await(() -> {
+                var posted = active(manager, ScanWorker.TEST_NOTIFICATION_ID);
+                return posted != null && ScanWorker.COIN_CHANNEL.equals(posted.getChannelId());
+            }), "Coin notification channel was not selected");
             var bellChannel = manager.getNotificationChannel(ScanWorker.COIN_CHANNEL);
             require(bellChannel != null && bellChannel.getSound() != null && !bellChannel.shouldVibrate()
                     && bellChannel.getAudioAttributes().getUsage() == android.media.AudioAttributes.USAGE_NOTIFICATION,
@@ -947,7 +948,7 @@ final class NotificationDeliveryProbe {
             // WindowManager owns input focus. On API 34/35 the Activity focus callback
             // can disagree even while this is the OS-reported focused window.
             try {
-                return shell(instrumentation, "dumpsys window").lines().anyMatch(line ->
+                return java.util.Arrays.stream(shell(instrumentation, "dumpsys window").split("\n")).anyMatch(line ->
                         line.contains("mCurrentFocus=") && line.contains(context.getPackageName() + "/"
                                 + DebugDiagnosticsActivity.class.getName()));
             } catch (IOException failure) {
@@ -956,10 +957,10 @@ final class NotificationDeliveryProbe {
         });
         if (!ready) {
             // Capture before failing instrumentation can itself return to the launcher.
-            var focus = shell(instrumentation, "dumpsys window").lines()
+            var focus = java.util.Arrays.stream(shell(instrumentation, "dumpsys window").split("\n"))
                     .filter(line -> line.contains("mCurrentFocus=") || line.contains("mFocusedApp="))
                     .collect(java.util.stream.Collectors.joining("\n"));
-            var task = shell(instrumentation, "dumpsys activity activities").lines()
+            var task = java.util.Arrays.stream(shell(instrumentation, "dumpsys activity activities").split("\n"))
                     .filter(line -> line.contains("topResumedActivity") || line.contains("mResumedActivity"))
                     .collect(java.util.stream.Collectors.joining("\n"));
             throw new AssertionError("Diagnostic copy control is not visible and focused: "
@@ -968,15 +969,21 @@ final class NotificationDeliveryProbe {
         var button = hit.get();
         shell(instrumentation, "input tap " + button.centerX() + " " + button.centerY());
         var clipboard = context.getSystemService(android.content.ClipboardManager.class);
-        require(await(() -> {
+        var copyCheck = new java.util.concurrent.atomic.AtomicReference<>("empty");
+        boolean copied = await(() -> {
             var clip = clipboard.getPrimaryClip();
             if (clip == null) return false;
             var report = clip.getItemAt(0).getText().toString();
-            return report.contains("アプリ: ") && report.contains("（ビルド ")
-                    && report.contains("現在の通信状態: 相場通信オフ")
-                    && report.contains("テスト通知をAndroidに投稿") && report.contains("点灯を観測")
-                    && !report.contains(JP_DETAIL) && !report.contains(US_DETAIL);
-        }), "Offline diagnostic copy was missing stages or included notification details");
+            boolean build = report.contains("アプリ: ") && report.contains("（ビルド ");
+            boolean offline = report.contains("現在の通信状態: 相場通信オフ");
+            boolean posted = report.contains("テスト通知をAndroidに投稿");
+            boolean woke = report.contains("点灯を観測");
+            boolean privateDetails = report.contains(JP_DETAIL) || report.contains(US_DETAIL);
+            copyCheck.set("build=" + build + " offline=" + offline + " posted=" + posted
+                    + " woke=" + woke + " privateDetails=" + privateDetails);
+            return build && offline && posted && woke && !privateDetails;
+        });
+        require(copied, "Offline diagnostic copy failed: " + copyCheck.get());
     }
 
     private static android.widget.ImageView brandImage(View view) {
