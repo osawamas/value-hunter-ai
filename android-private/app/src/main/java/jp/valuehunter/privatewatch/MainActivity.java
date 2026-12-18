@@ -261,17 +261,13 @@ public final class MainActivity extends Activity {
             ScanWorker.setNotificationsRequested(state, checked);
             logSetting(DiagnosticLog.Area.ALERT, checked ? "設定で通知オン" : "設定で通知オフ");
         });
-        notificationSoundSwitch = optionSwitch(notifications, "通知音あり",
+        notificationSoundSwitch = optionSwitch(notifications, "賽銭箱の音",
                 ScanWorker.notificationSoundRequested(this));
         notificationSoundSwitch.setOnCheckedChangeListener((view, checked) -> {
             ScanWorker.setNotificationSoundRequested(state, checked);
             logSetting(DiagnosticLog.Area.ALERT, checked ? "通知音: あり" : "通知音: 無音");
             render();
         });
-        var oldBell = optionSwitch(notifications, "通知音を寺の鐘にする（標準は賽銭）",
-                state.getBoolean("use_old_bell", false));
-        oldBell.setOnCheckedChangeListener((view, checked) ->
-                state.edit().putBoolean("use_old_bell", checked).apply());
         label(notifications, "オフ：無音通知。マナーモード時は端末の設定に従い無音になります。",
                 13, MUTED, false, 5);
         wakeScreen = optionSwitch(notifications, "通知時に画面を点灯",
