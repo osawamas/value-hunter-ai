@@ -876,6 +876,9 @@ final class NotificationDeliveryProbe {
             field.set(credentialNode(instrumentation.getUiAutomation().getRootInActiveWindow(), hint));
             return field.get() != null;
         }), "Cannot find password field " + hint);
+        var args = new android.os.Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+        if (field.get().performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return;
         var bounds = new android.graphics.Rect();
         field.get().getBoundsInScreen(bounds);
         require(!bounds.isEmpty(), "Password field has no touch target: " + hint);

@@ -58,6 +58,13 @@ final class ApprovedUi {
         settings.setAllowContentAccess(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         view.setWebViewClient(new WebViewClient() {
+            @Override public boolean onRenderProcessGone(WebView web, android.webkit.RenderProcessGoneDetail detail) {
+                activity.approvedFallback();
+                if (web.getParent() instanceof android.view.ViewGroup parent) parent.removeView(web);
+                close();
+                return true;
+            }
+
             @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String path = uri.getPath();
@@ -160,6 +167,7 @@ final class ApprovedUi {
     }
 
     void close() {
+        if (closed) return;
         closed = true;
         view.removeCallbacks(pendingRefresh);
         view.removeCallbacks(startupCheck);
