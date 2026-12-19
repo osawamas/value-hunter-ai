@@ -242,6 +242,7 @@ final class MarketNetwork {
         if (restored && requested && allowed) events.post(() -> {
             if (!requested || !allowed()) return;
             UsSecFinanceWorker.ensureScheduled(application);
+            IntradayWatchWorker.resumeUs(application);
         });
         if (wasAllowed == allowed) return;
         events.post(() -> {

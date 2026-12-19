@@ -623,6 +623,7 @@ public final class UsDailyWorker extends Worker {
             boolean sameDay = previous != null && day.equals(previous.day());
             boolean alertsRequested = ScanWorker.notificationsRequested(context);
             var sent = sameDay ? new HashSet<>(state.getStringSet(PRIVATE_SENT, Set.of())) : new HashSet<String>();
+            sent.addAll(IntradayUsValuation.receipts(state, day));
             var queued = new java.util.HashMap<String, String>();
             long alertGeneration = state.getLong(ScanWorker.ALERT_GENERATION, 0);
             long financialGeneration = state.getLong(ScanWorker.FINANCIAL_ALERT_GENERATION, 0);
@@ -806,6 +807,11 @@ public final class UsDailyWorker extends Worker {
             if (AlertOutcomes.validSymbol(symbol)) signals.put(symbol, label);
         });
         return signals;
+    }
+
+    static Set<String> privateReceipts(SharedPreferences state, LocalDate day) {
+        var saved = readPrivateBaseline(state);
+        return saved != null && day.equals(saved.day()) ? state.getStringSet(PRIVATE_SENT, Set.of()) : Set.of();
     }
 
     private static UsReferenceAlerts.Screen readPrivateBaseline(SharedPreferences state) {

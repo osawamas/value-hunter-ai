@@ -16,6 +16,11 @@ import java.util.concurrent.TimeUnit;
 public final class IntradayWatchWorker extends Worker {
     private static final int JP_NOTICE = 6241;
     private static final int US_NOTICE = 6242;
+    private static final int US_VALUE_NOTICE = 6252;
+    static final String US_DIAGNOSTICS = "us-intraday-diagnostics.json";
+    private static final long US_INTERVAL = 55;
+    private static final java.util.concurrent.locks.ReentrantLock US_SCAN =
+            new java.util.concurrent.locks.ReentrantLock();
     private static final String JAPAN = "japan";
     private long generation;
 
@@ -26,7 +31,7 @@ public final class IntradayWatchWorker extends Worker {
     static void schedule(Context context) {
         if (!MarketNetwork.requested()) return;
         schedule(context, JAPAN, 15);
-        schedule(context, "us", 60);
+        schedule(context, "us", US_INTERVAL);
     }
 
     private static void schedule(Context context, String market, long minutes) {
@@ -35,7 +40,22 @@ public final class IntradayWatchWorker extends Worker {
                 .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build();
         WorkManager.getInstance(context).enqueueUniquePeriodicWork("intraday-" + market,
-                ExistingPeriodicWorkPolicy.KEEP, request);
+                JAPAN.equals(market) ? ExistingPeriodicWorkPolicy.KEEP : ExistingPeriodicWorkPolicy.UPDATE, request);
+    }
+
+    static void resumeUs(Context context) {
+        var now = Instant.now();
+        var state = ScanWorker.prefs(context);
+        if (!usWindow(now) || !state.getBoolean("alpaca-intraday-enabled", true)
+                || !EdinetCredentials.stored(context, IntradayMarketData.ALPACA_ID)
+                || !EdinetCredentials.stored(context, IntradayMarketData.ALPACA_SECRET)
+                || now.toEpochMilli() - state.getLong("intraday-us-last-complete", 0)
+                        < TimeUnit.MINUTES.toMillis(US_INTERVAL)) return;
+        var request = new OneTimeWorkRequest.Builder(IntradayWatchWorker.class)
+                .setInputData(new Data.Builder().putString("market", "us").build())
+                .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build();
+        WorkManager.getInstance(context).enqueueUniqueWork("intraday-us-recovery", ExistingWorkPolicy.KEEP, request);
     }
 
     private boolean stopped() {
@@ -62,6 +82,7 @@ public final class IntradayWatchWorker extends Worker {
         noteOnce(context, state, market, "接続キー登録済み");
         if (stopped() || state.getLong("intraday-backoff-" + market, 0) > System.currentTimeMillis()
                 || state.getBoolean("intraday-auth-blocked-" + market, false)) return Result.success();
+        if (!japan && !US_SCAN.tryLock()) return Result.success();
         var meter = new MarketNetwork.ResponseMeter();
         try {
             if (japan) runJapan(context, state, now);
@@ -82,9 +103,10 @@ public final class IntradayWatchWorker extends Worker {
             return MarketNetwork.requested() && !isStopped() ? Result.retry() : Result.success();
         } finally {
             meter.close();
+            if (!japan) US_SCAN.unlock();
             log(context, market, "取得終了UTC " + Instant.now() + " · 処理時間 " + Duration.between(now, Instant.now()).toMillis() + " ms · 受信本文 " + meter.bytes + " B");
             String next = japan ? "15分周期 · 取引日11:55〜12:29"
-                    : "60分周期 · 米国通常取引時間と引け後90分まで";
+                    : US_INTERVAL + "分周期 · 米国通常取引時間と引け後90分まで";
             log(context, market, "次回実行予定（WorkManagerの目安） " + next);
         }
     }
@@ -261,7 +283,9 @@ public final class IntradayWatchWorker extends Worker {
         var close = day.atTime(IntradayMarketData.usClose(day)).atZone(IntradayMarketData.NEW_YORK).toInstant();
         if (!UsDailyCloses.tradingDay(day) || !now.isAfter(open.plusSeconds(300))
                 || now.isAfter(close.plusSeconds(5400))) return;
-        if (!state.getBoolean("alpaca-intraday-enabled", true)) return;
+        if (!state.getBoolean("alpaca-intraday-enabled", true)
+                || now.toEpochMilli() - state.getLong("intraday-us-last-complete", 0)
+                        < TimeUnit.MINUTES.toMillis(US_INTERVAL - 5)) return;
         String id = EdinetCredentials.load(context, IntradayMarketData.ALPACA_ID);
         String secret = EdinetCredentials.load(context, IntradayMarketData.ALPACA_SECRET);
         if (id.isEmpty() || secret.isEmpty()) return;
@@ -274,77 +298,121 @@ public final class IntradayWatchWorker extends Worker {
         var session = day + "-" + scope.day() + "-" + Integer.toHexString(symbols.hashCode());
         if (!session.equals(state.getString("intraday-us-session", ""))) {
             var edit = state.edit().putString("intraday-us-session", session)
-                    .remove("intraday-us-sent").remove("intraday-us-pending").remove("intraday-us-next-batch");
+                    .remove("intraday-us-sent").remove("intraday-us-value-sent").remove("intraday-us-pending").remove("intraday-us-next-batch");
             for (String k : state.getAll().keySet()) if (k.startsWith("intraday-us-cursor-")) edit.remove(k);
             if (!edit.commit()) throw new java.io.IOException("Intraday checkpoint");
         }
-        int requests = 0, observed = 0, incomplete = 0;
+        int requests = 0, incomplete = 0, noBars = 0, invalidBars = 0;
+        var observed = new HashSet<String>();
+        var coverage = new JSONArray();
+        String failure = "";
         var pending = new JSONObject(state.getString("intraday-us-pending", "{}"));
         var sent = new HashSet<>(state.getStringSet("intraday-us-sent", Set.of()));
+        var valuations = new JSONObject(pending.toString());
         int batches = (symbols.size() + 99) / 100;
         int first = Math.floorMod(state.getInt("intraday-us-next-batch", 0), batches);
         long deadline = android.os.SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(7);
-        for (int processed = 0; processed < batches && requests < 110 && !stopped()
-                && android.os.SystemClock.elapsedRealtime() < deadline; processed++) {
-            int index = (first + processed) % batches;
-            int offset = index * 100;
-            var batch = symbols.subList(offset, Math.min(offset + 100, symbols.size()));
-            String cursor = "intraday-us-cursor-" + offset;
-            long previous = state.getLong(cursor, 0);
-            if (previous >= end.getEpochSecond()) continue;
-            var start = end.minusSeconds(7200);
-            if (previous > 0 && Instant.ofEpochSecond(previous).minusSeconds(300).isAfter(start))
-                start = Instant.ofEpochSecond(previous).minusSeconds(300);
-            if (start.isBefore(open)) start = open;
-            var page = "";
-            var peaks = new HashMap<String, Double>();
-            var sample = new HashSet<String>();
-            var group = new TreeMap<String, Move>();
-            do {
-                var payload = IntradayMarketData.bars(batch, start, end, page, id, secret);
-                requests++;
-                var bars = payload.getJSONObject("bars");
-                for (String symbol : batch) {
-                    var rows = bars.optJSONArray(symbol);
-                    if (rows == null) continue;
-                    for (int i = 0; i < rows.length(); i++) {
-                        var bar = rows.getJSONObject(i);
-                        var time = Instant.parse(bar.getString("t"));
-                        if (time.isBefore(start) || !time.isBefore(end)) continue;
-                        double opening = bar.optDouble("o"), high = bar.optDouble("h"), low = bar.optDouble("l");
-                        if (!Double.isFinite(opening) || !Double.isFinite(high) || !Double.isFinite(low)
-                                || low <= 0 || opening < low || high < opening) continue;
-                        sample.add(symbol);
-                        double peak = Math.max(opening, peaks.getOrDefault(symbol, opening));
-                        int level = dropLevel(peak, low);
-                        if (level > 0 && time.getEpochSecond() >= previous - 300) {
-                            var move = new Move(level, time, Duration.between(time, now).toMinutes());
-                            group.merge(symbol, move, (a,b) -> a.level >= b.level ? a : b);
+        try {
+            for (int processed = 0; processed < batches && requests < 110 && !stopped()
+                    && android.os.SystemClock.elapsedRealtime() < deadline; processed++) {
+                int index = (first + processed) % batches;
+                int offset = index * 100;
+                var batch = symbols.subList(offset, Math.min(offset + 100, symbols.size()));
+                String cursor = "intraday-us-cursor-" + offset;
+                long previous = state.getLong(cursor, 0);
+                if (previous >= end.getEpochSecond()) continue;
+                var start = end.minusSeconds(7200);
+                if (previous > 0 && Instant.ofEpochSecond(previous).minusSeconds(300).isAfter(start))
+                    start = Instant.ofEpochSecond(previous).minusSeconds(300);
+                if (start.isBefore(open)) start = open;
+                var expected = previous == 0 ? open : Instant.ofEpochSecond(previous);
+                if (start.isAfter(expected))
+                    coverage.put(coverageGap(offset, batch.size(), expected, start, "outside_backfill_window"));
+                var attempt = coverageGap(offset, batch.size(), start, end, "interrupted_or_incomplete");
+                coverage.put(attempt);
+                var page = "";
+                var peaks = new HashMap<String, Double>();
+                var sample = new HashSet<String>();
+                var returned = new HashSet<String>();
+                var group = new TreeMap<String, Move>();
+                do {
+                    var payload = IntradayMarketData.bars(batch, start, end, page, id, secret);
+                    requests++;
+                    var bars = payload.getJSONObject("bars");
+                    for (String symbol : batch) {
+                        var rows = bars.optJSONArray(symbol);
+                        if (rows == null || rows.length() == 0) continue;
+                        returned.add(symbol);
+                        for (int i = 0; i < rows.length(); i++) {
+                            var bar = rows.optJSONObject(i);
+                            if (bar == null) continue;
+                            Instant time;
+                            try {
+                                time = Instant.parse(bar.optString("t"));
+                            } catch (java.time.format.DateTimeParseException invalidTime) {
+                                continue;
+                            }
+                            if (time.isBefore(start) || !time.isBefore(end)) continue;
+                            double opening = bar.optDouble("o"), high = bar.optDouble("h"), low = bar.optDouble("l");
+                            if (!Double.isFinite(opening) || !Double.isFinite(high) || !Double.isFinite(low)
+                                    || low <= 0 || opening < low || high < opening) continue;
+                            sample.add(symbol);
+                            double peak = Math.max(opening, peaks.getOrDefault(symbol, opening));
+                            int level = dropLevel(peak, low);
+                            if (level > 0 && time.getEpochSecond() >= previous - 300) {
+                                double price = bar.optDouble("c");
+                                var move = new Move(level, time, Double.isFinite(price) && price >= low && price <= high
+                                        ? price : 0, opening);
+                                group.merge(symbol, move, (a,b) -> a.level >= b.level ? a : b);
+                            }
+                            peaks.put(symbol, Math.max(peak, high));
                         }
-                        peaks.put(symbol, Math.max(peak, high));
+                    }
+                    String token = payload.optString("next_page_token", "");
+                    page = "null".equals(token) ? "" : token;
+                } while (!page.isEmpty() && requests < 110 && !stopped()
+                        && android.os.SystemClock.elapsedRealtime() < deadline);
+                if (!page.isEmpty() || stopped()) { incomplete++; break; }
+                observed.addAll(sample);
+                noBars += batch.size() - returned.size();
+                invalidBars += returned.size() - sample.size();
+                if (ScanWorker.notificationsRequested(context)) {
+                    for (var item : group.entrySet()) {
+                        String symbol = item.getKey();
+                        var move = item.getValue();
+                        var event = new JSONArray().put(move.level).put(move.time.toString()).put(move.price)
+                                .put(move.opening).put(Instant.now().toString());
+                        valuations.put(symbol, event);
+                        boolean duplicate = false;
+                        for (int rank = move.level; rank <= 3; rank++)
+                            duplicate |= sent.contains(symbol + ":" + rank);
+                        var queued = pending.optJSONArray(symbol);
+                        if (!duplicate && (queued == null || queued.getInt(0) < move.level))
+                            pending.put(symbol, event);
                     }
                 }
-                String token = payload.optString("next_page_token", "");
-                page = "null".equals(token) ? "" : token;
-            } while (!page.isEmpty() && requests < 110 && !stopped()
-                    && android.os.SystemClock.elapsedRealtime() < deadline);
-            if (!page.isEmpty() || stopped()) { incomplete++; break; }
-            observed += sample.size();
-            if (ScanWorker.notificationsRequested(context)) {
-                for (var item : group.entrySet()) {
-                    String symbol = item.getKey();
-                    var move = item.getValue();
-                    boolean duplicate = false;
-                    for (int rank = move.level; rank <= 3; rank++)
-                        duplicate |= sent.contains(symbol + ":" + rank);
-                    var queued = pending.optJSONArray(symbol);
-                    if (!duplicate && (queued == null || queued.getInt(0) < move.level))
-                        pending.put(symbol, new JSONArray().put(move.level).put(move.time.toString()));
-                }
+                if (!state.edit().putString("intraday-us-pending", pending.toString())
+                        .putInt("intraday-us-next-batch", (index + 1) % batches)
+                        .putLong(cursor, end.getEpochSecond()).commit()) throw new java.io.IOException("Intraday checkpoint");
+                attempt.put("reason", "complete").put("observed", sample.size());
             }
-            if (!state.edit().putString("intraday-us-pending", pending.toString())
-                    .putInt("intraday-us-next-batch", (index + 1) % batches)
-                    .putLong(cursor, end.getEpochSecond()).commit()) throw new java.io.IOException("Intraday checkpoint");
+        } catch (Exception interrupted) {
+            failure = interrupted instanceof IntradayMarketData.HttpFailure http
+                    ? "http_" + http.code : interrupted.getClass().getSimpleName();
+            throw interrupted;
+        } finally {
+            // Cursor gaps include batches skipped because of the request/deadline limit.
+            var uncollected = new JSONArray();
+            for (int offset = 0; offset < symbols.size(); offset += 100) {
+                long cursor = state.getLong("intraday-us-cursor-" + offset, 0);
+                var from = cursor == 0 ? open : Instant.ofEpochSecond(cursor);
+                if (from.isBefore(end)) uncollected.put(coverageGap(offset, Math.min(100, symbols.size() - offset),
+                        from, end, "cursor_behind"));
+            }
+            publishUsDiagnostics(context, session, now, symbols.size(), observed, noBars, invalidBars,
+                    coverage, uncollected, pending, failure);
+            if (uncollected.length() == 0 && !stopped())
+                state.edit().putLong("intraday-us-last-complete", now.toEpochMilli()).apply();
         }
         long late = 0;
         var messages = new ArrayList<String>();
@@ -367,13 +435,68 @@ public final class IntradayWatchWorker extends Worker {
             if (!state.edit().putStringSet("intraday-us-sent", sent).remove("intraday-us-pending").commit())
                 throw new java.io.IOException("Intraday delivery receipt");
         }
-        log(context, "us", "Alpaca IEX · 取得処理完了 · 対象 " + symbols.size() + " · 観測 " + observed
-                + " · 急落判定 " + observed + "銘柄 · 通知対象 " + messages.size() + "銘柄 · Android投稿 " + (posted ? 1 : 0)
+        if (!stopped() && alerts && valuations.length() != 0) {
+            try {
+                IntradayUsValuation.notifyPromotions(context, state, day, valuations, this::stopped, US_VALUE_NOTICE);
+            } catch (Exception unavailable) {
+                log(context, "us", "財務再評価を保留 · " + unavailable.getClass().getSimpleName());
+            }
+        }
+        log(context, "us", "Alpaca IEX · 取得処理完了 · 対象 " + symbols.size() + " · 観測 " + observed.size()
+                + " · 急落判定 " + observed.size() + "銘柄 · 通知対象 " + messages.size() + "銘柄 · Android投稿 " + (posted ? 1 : 0)
                 + "件 · 取得対象末尾UTC " + end + " · 末尾から " + Duration.between(end, Instant.now()).toMinutes() + "分"
                 + " · 照会 " + requests + " · 未完了バッチ " + incomplete + " · 120分超 " + late);
     }
 
-    private record Move(int level, Instant time, long minutes) {}
+    private record Move(int level, Instant time, double price, double opening) {}
+
+    private static JSONObject coverageGap(int offset, int symbols, Instant from, Instant until, String reason)
+            throws org.json.JSONException {
+        return new JSONObject().put("batch_offset", offset).put("symbols", symbols)
+                .put("from_utc", from).put("until_utc", until).put("reason", reason);
+    }
+
+    private static void publishUsDiagnostics(Context context, String session, Instant now, int scoped,
+            Set<String> observed, int noBars, int invalidBars, JSONArray coverage, JSONArray uncollected,
+            JSONObject pending, String failure) {
+        try {
+            var file = new AtomicFile(new File(context.getNoBackupFilesDir(), US_DIAGNOSTICS));
+            var prior = DevelopmentDiagnostics.read(context.getNoBackupFilesDir(), US_DIAGNOSTICS, 2 * 1024 * 1024);
+            var unique = new TreeSet<>(observed);
+            var runs = new JSONArray();
+            if (prior != null) {
+                var old = prior.getJSONArray("runs");
+                for (int i = Math.max(0, old.length() - 7); i < old.length(); i++) runs.put(old.get(i));
+                if (session.equals(prior.optString("session"))) {
+                    var saved = prior.getJSONArray("session_observed_symbols");
+                    for (int i = 0; i < saved.length(); i++) unique.add(saved.getString(i));
+                }
+            }
+            var targets = new JSONArray();
+            Instant detected = Instant.now();
+            for (var it = pending.keys(); it.hasNext();) {
+                String symbol = it.next();
+                var bar = pending.getJSONArray(symbol);
+                var time = Instant.parse(bar.getString(1));
+                var firstDetected = Instant.parse(bar.optString(4, detected.toString()));
+                targets.put(new JSONObject().put("symbol", symbol).put("level", bar.getInt(0))
+                        .put("first_detected_utc", firstDetected)
+                        .put("detection_delay_seconds", Duration.between(time, firstDetected).getSeconds())
+                        .put("bar_utc", time).put("age_at_run_seconds", Duration.between(time, now).getSeconds())
+                        .put("delay_until_processing_seconds", Duration.between(time, detected).getSeconds()));
+            }
+            runs.put(new JSONObject().put("started_utc", now).put("processed_utc", detected)
+                    .put("scope", scoped).put("observed", observed.size())
+                    .put("provider_returned_no_bars", noBars).put("returned_without_usable_bar", invalidBars)
+                    .put("notification_targets", targets).put("batch_coverage", coverage)
+                    .put("uncollected", uncollected).put("failure", failure));
+            UsDailyWorker.writeSnapshot(file, new JSONObject().put("session", session)
+                    .put("session_observed_count", unique.size()).put("session_observed_symbols", new JSONArray(unique))
+                    .put("runs", runs));
+        } catch (Exception unavailable) {
+            log(context, "us", "監視診断の保存を保留 · " + unavailable.getClass().getSimpleName());
+        }
+    }
 
     private static boolean postRapid(Context context, int id, String title, List<String> rows) {
         return rows.isEmpty() || MarketNetwork.allowed() && ScanWorker.postNotification(context, id,

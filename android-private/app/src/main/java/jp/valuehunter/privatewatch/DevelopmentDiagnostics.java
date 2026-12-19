@@ -89,6 +89,8 @@ final class DevelopmentDiagnostics {
             } catch (JSONException | ClassCastException unavailable) {
                 issues.put("jpx_notification_queue_invalid");
             }
+            var intraday = optional(directory, IntradayWatchWorker.US_DIAGNOSTICS, 2 * 1024 * 1024, issues);
+            if (intraday != null) put(zip, IntradayWatchWorker.US_DIAGNOSTICS, intraday.toString());
             var scan = optional(directory, "us-sec-financials.json", CHECKPOINT_LIMIT, issues);
             if (scan != null) writeUs(zip, scan, UsCompanyNames.read(context), verifiedCloses(directory, scan, issues));
             var jp = optional(directory, "jpx-assessment.json", 4 * 1024 * 1024, issues);
@@ -154,7 +156,7 @@ final class DevelopmentDiagnostics {
         }
     }
 
-    private static Map<String, java.math.BigDecimal> verifiedCloses(File directory, JSONObject scan, JSONArray issues) {
+    static Map<String, java.math.BigDecimal> verifiedCloses(File directory, JSONObject scan, JSONArray issues) {
         try {
             byte[] bytes = UsDailyWorker.readQuote(new AtomicFile(new File(directory, "us-daily-closes.json")));
             if (!UsReferenceAlerts.sha256(bytes).equals(scan.optString("hash"))) return Map.of();
