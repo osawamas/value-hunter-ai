@@ -302,7 +302,9 @@ public final class IntradayWatchWorker extends Worker {
             for (String k : state.getAll().keySet()) if (k.startsWith("intraday-us-cursor-")) edit.remove(k);
             if (!edit.commit()) throw new java.io.IOException("Intraday checkpoint");
         }
-        int requests = 0, incomplete = 0, noBars = 0, invalidBars = 0;
+        int requests = 0, incomplete = 0;
+        var noBars = new TreeSet<String>();
+        var invalidBars = new TreeSet<String>();
         var observed = new HashSet<String>();
         var coverage = new JSONArray();
         String failure = "";
@@ -374,8 +376,10 @@ public final class IntradayWatchWorker extends Worker {
                         && android.os.SystemClock.elapsedRealtime() < deadline);
                 if (!page.isEmpty() || stopped()) { incomplete++; break; }
                 observed.addAll(sample);
-                noBars += batch.size() - returned.size();
-                invalidBars += returned.size() - sample.size();
+                for (String symbol : batch) {
+                    if (!returned.contains(symbol)) noBars.add(symbol);
+                    else if (!sample.contains(symbol)) invalidBars.add(symbol);
+                }
                 if (ScanWorker.notificationsRequested(context)) {
                     for (var item : group.entrySet()) {
                         String symbol = item.getKey();
@@ -409,7 +413,7 @@ public final class IntradayWatchWorker extends Worker {
                 if (from.isBefore(end)) uncollected.put(coverageGap(offset, Math.min(100, symbols.size() - offset),
                         from, end, "cursor_behind"));
             }
-            publishUsDiagnostics(context, session, now, symbols.size(), observed, noBars, invalidBars,
+            publishUsDiagnostics(context, session, now, symbols, observed, noBars, invalidBars,
                     coverage, uncollected, pending, failure);
             if (uncollected.length() == 0 && !stopped())
                 state.edit().putLong("intraday-us-last-complete", now.toEpochMilli()).apply();
@@ -456,8 +460,8 @@ public final class IntradayWatchWorker extends Worker {
                 .put("from_utc", from).put("until_utc", until).put("reason", reason);
     }
 
-    private static void publishUsDiagnostics(Context context, String session, Instant now, int scoped,
-            Set<String> observed, int noBars, int invalidBars, JSONArray coverage, JSONArray uncollected,
+    private static void publishUsDiagnostics(Context context, String session, Instant now, List<String> scope,
+            Set<String> observed, Set<String> noBars, Set<String> invalidBars, JSONArray coverage, JSONArray uncollected,
             JSONObject pending, String failure) {
         try {
             var file = new AtomicFile(new File(context.getNoBackupFilesDir(), US_DIAGNOSTICS));
@@ -466,8 +470,8 @@ public final class IntradayWatchWorker extends Worker {
             var runs = new JSONArray();
             if (prior != null) {
                 var old = prior.getJSONArray("runs");
-                for (int i = Math.max(0, old.length() - 7); i < old.length(); i++) runs.put(old.get(i));
                 if (session.equals(prior.optString("session"))) {
+                    for (int i = Math.max(0, old.length() - 7); i < old.length(); i++) runs.put(old.get(i));
                     var saved = prior.getJSONArray("session_observed_symbols");
                     for (int i = 0; i < saved.length(); i++) unique.add(saved.getString(i));
                 }
@@ -486,11 +490,15 @@ public final class IntradayWatchWorker extends Worker {
                         .put("delay_until_processing_seconds", Duration.between(time, detected).getSeconds()));
             }
             runs.put(new JSONObject().put("started_utc", now).put("processed_utc", detected)
-                    .put("scope", scoped).put("observed", observed.size())
-                    .put("provider_returned_no_bars", noBars).put("returned_without_usable_bar", invalidBars)
+                    .put("scope", scope.size()).put("observed", observed.size())
+                    .put("provider_returned_no_bars", noBars.size()).put("no_bar_symbols", new JSONArray(noBars))
+                    .put("returned_without_usable_bar", invalidBars.size())
+                    .put("unusable_bar_symbols", new JSONArray(invalidBars))
                     .put("notification_targets", targets).put("batch_coverage", coverage)
                     .put("uncollected", uncollected).put("failure", failure));
             UsDailyWorker.writeSnapshot(file, new JSONObject().put("session", session)
+                    .put("scope_symbols", new JSONArray(scope))
+                    .put("session_monitoring_percent", unique.size() * 100.0 / scope.size())
                     .put("session_observed_count", unique.size()).put("session_observed_symbols", new JSONArray(unique))
                     .put("runs", runs));
         } catch (Exception unavailable) {
