@@ -44,9 +44,11 @@ final class MarketNetwork {
     private static final Set<Runnable> LISTENERS = new CopyOnWriteArraySet<>();
     private static volatile boolean requested = true;
     private static volatile boolean wifiOnly;
+    private static volatile boolean savingNotice;
     private static ConnectivityManager connectivity;
     private static Context application;
     private static Handler events;
+    private static boolean internetValidated;
 
     private MarketNetwork() {}
 
@@ -96,8 +98,8 @@ final class MarketNetwork {
     }
 
     static boolean noticeRequired(Context context) {
-        return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-                .getInt(NOTICE, 0) < NOTICE_VERSION;
+        int version = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getInt(NOTICE, 0);
+        return savingNotice || version < NOTICE_VERSION;
     }
 
     static boolean allowed() {
@@ -136,18 +138,26 @@ final class MarketNetwork {
         return waitingForWifi() ? ListenableWorker.Result.retry() : ListenableWorker.Result.success();
     }
 
+    static synchronized void stopImmediately() {
+        requested = false;
+        refreshRoute(false);
+    }
+
     static synchronized boolean setAllowed(Context context, boolean allowed) {
-        if (!allowed) {
-            requested = false;
-            refreshRoute(false);
+        boolean firstChoice = noticeRequired(context);
+        if (firstChoice) savingNotice = true;
+        try {
+            if (!allowed) stopImmediately();
+            boolean saved = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+                    .putBoolean(ALLOWED, allowed).putInt(NOTICE, NOTICE_VERSION).commit();
+            if (allowed && saved) {
+                requested = true;
+                refreshRoute(false);
+            }
+            return saved;
+        } finally {
+            if (firstChoice) savingNotice = false;
         }
-        boolean saved = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
-                .putBoolean(ALLOWED, allowed).putInt(NOTICE, NOTICE_VERSION).commit();
-        if (allowed && saved) {
-            requested = true;
-            refreshRoute(false);
-        }
-        return saved;
     }
 
     static synchronized boolean setWifiOnly(Context context, boolean enabled) {
@@ -223,7 +233,17 @@ final class MarketNetwork {
                 }
             });
         }
-        if (!notify || events == null || wasAllowed == allowed) return;
+        Network current = connectivity == null ? null : connectivity.getActiveNetwork();
+        var caps = current == null ? null : connectivity.getNetworkCapabilities(current);
+        boolean validated = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        boolean restored = !internetValidated && validated;
+        internetValidated = validated;
+        if (!notify || events == null) return;
+        if (restored && requested && allowed) events.post(() -> {
+            if (!requested || !allowed()) return;
+            UsSecFinanceWorker.ensureScheduled(application);
+        });
+        if (wasAllowed == allowed) return;
         events.post(() -> {
             DiagnosticLog.record(application, DiagnosticLog.Area.NETWORK, "経路変更 · " + DiagnosticLog.route());
             LISTENERS.forEach(Runnable::run);
@@ -246,6 +266,11 @@ final class MarketNetwork {
 
     static synchronized HttpsURLConnection open(URL address) throws IOException {
         if (wifiOnly) refreshRoute(true);
+        var app = application;
+        var connectivity = app == null ? null : app.getSystemService(ConnectivityManager.class);
+        if (requested && connectivity != null && connectivity.getActiveNetwork() == null) {
+            throw new java.net.NoRouteToHostException("No active Android network");
+        }
         return GATE.open(address);
     }
 

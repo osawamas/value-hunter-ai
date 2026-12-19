@@ -82,7 +82,15 @@ record JpxShareRights(Set<String> coveredCodes, Set<YearMonth> months, List<Noti
     }
 
     static Selection refresh(Context context) {
-        return JpxIssuerArchive.extend(context, refresh(context, () -> UsScanWorker.get(ONLINE, null)));
+        var selected = refresh(context, () -> UsScanWorker.get(ONLINE, null));
+        try (var asset = context.getAssets().open("jpx-historical-rights.json")) {
+            var supplemental = read(asset).rights();
+            selected = new Selection(selected.rights().withHistoricalAdjustments(supplemental),
+                    selected.status(), selected.revision());
+        } catch (IOException | JSONException | DateTimeException ignored) {
+            // Historical supplements are optional; keep the normal rights sources.
+        }
+        return JpxIssuerArchive.extend(context, selected);
     }
 
     static synchronized Selection refresh(Context context, FetchSnapshot sourceLoader) {
@@ -210,6 +218,39 @@ record JpxShareRights(Set<String> coveredCodes, Set<YearMonth> months, List<Noti
         return number;
     }
 
+    JpxShareRights withHistoricalAdjustments(JpxShareRights supplemental) {
+        var merged = new ArrayList<>(adjustments);
+        for (var action : supplemental.adjustments()) {
+            if (merged.stream().noneMatch(existing -> sameAdjustment(existing, action))) merged.add(action);
+        }
+        // A historical ratio can corroborate an issuer event, but cannot clear an uncovered period.
+        return new JpxShareRights(coveredCodes, months, notices, issuerReviews, List.copyOf(merged));
+    }
+
+    private static boolean sameAdjustment(Adjustment left, Adjustment right) {
+        return left.code().equals(right.code()) && left.exDay().equals(right.exDay())
+                && left.recordDay().equals(right.recordDay())
+                && left.oldShares().multiply(right.newShares()).compareTo(
+                        right.oldShares().multiply(left.newShares())) == 0;
+    }
+
+    // Financial caches may encode the same official ratio with different decimal scales
+    // or equivalent share units. Compare the economic ratio, not BigDecimal.equals.
+    boolean confirmsAdjustments(List<Adjustment> applied) {
+        for (var wanted : applied) {
+            if (wanted.oldShares().signum() <= 0 || wanted.newShares().signum() <= 0) return false;
+            boolean found = false;
+            for (var official : adjustments) {
+                if (!official.code().equals(wanted.code()) || !official.exDay().equals(wanted.exDay())) continue;
+                if (official.oldShares().signum() <= 0 || official.newShares().signum() <= 0
+                        || !sameAdjustment(official, wanted)) return false;
+                found = true;
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
+
     Adjustment adjustment(String code, JpxIssuerArchive.Disclosure disclosure, LocalDate recordDay) {
         Adjustment match = null;
         boolean split = disclosure.title().contains("分割");
@@ -217,7 +258,7 @@ record JpxShareRights(Set<String> coveredCodes, Set<YearMonth> months, List<Noti
             if (!action.code().equals(code) || !action.recordDay().equals(recordDay)
                     || !disclosure.day().isBefore(action.exDay())
                     || split != (action.oldShares().compareTo(action.newShares()) < 0)) continue;
-            if (match != null && !match.equals(action)) return null;
+            if (match != null && !sameAdjustment(match, action)) return null;
             match = action;
         }
         return match;
@@ -237,7 +278,7 @@ record JpxShareRights(Set<String> coveredCodes, Set<YearMonth> months, List<Noti
     Notice firstUnadjustedChange(String code, LocalDate fromExclusive, LocalDate through, List<Adjustment> applied) {
         for (var action : adjustments) {
             if (action.code().equals(code) && action.exDay().isAfter(fromExclusive)
-                    && !action.exDay().isAfter(through) && !applied.contains(action)) {
+                    && !action.exDay().isAfter(through) && applied.stream().noneMatch(saved -> sameAdjustment(action, saved))) {
                 return new Notice(code, action.exDay(), JPX_MONTHLY);
             }
         }

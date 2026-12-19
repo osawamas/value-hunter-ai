@@ -15,6 +15,16 @@ public class JpxRapidPendingTest {
     private static final List<PriceOnlyScreen.RapidMove> MOVES =
             List.of(new PriceOnlyScreen.RapidMove("1001", new BigDecimal("12.5")));
 
+    @Test public void previousSessionCanDeliverOnlyAgainstLatestVerifiedClose() {
+        var friday = java.time.LocalDate.parse("2026-12-11");
+        var monday = java.time.LocalDate.parse("2026-12-14");
+        assertEquals(JpxWatchWorker.PendingDate.WAIT, JpxWatchWorker.pendingDate(friday, monday, null));
+        assertEquals(JpxWatchWorker.PendingDate.READY, JpxWatchWorker.pendingDate(friday, monday, friday));
+        assertEquals(JpxWatchWorker.PendingDate.SUPERSEDED, JpxWatchWorker.pendingDate(friday, monday, monday));
+        assertEquals(JpxWatchWorker.PendingDate.EXPIRED, JpxWatchWorker.pendingDate(friday.minusDays(1), monday, friday));
+        assertEquals(JpxWatchWorker.PendingDate.READY, JpxWatchWorker.pendingDate(monday, monday, null));
+    }
+
     @Test public void sameDaySameReasonDoesNotRepeat() {
         assertTrue(JpxWatchWorker.pendingRapid(PREVIOUS, CURRENT, CURRENT, MOVES,
                 Set.of("price-rapid:1001")).isEmpty());
