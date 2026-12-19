@@ -17,7 +17,8 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/brand_widget_info"/>
         </receiver>
         <activity android:name=".MainActivity" android:exported="false" />
-        <activity android:name=".SplashActivity" android:exported="true">
+        <activity android:name=".SplashActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

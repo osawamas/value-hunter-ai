@@ -32,8 +32,8 @@ import java.util.Locale;
 
 /** On-device, no-login diagnostic screens for the private APK. */
 public final class DebugDiagnosticsActivity extends Activity {
-    private static final int NAVY = 0xff091b2e, COPPER = 0xffb76e42;
-    private static final int INK = 0xff142336, CREAM = 0xfffffbf6, OUTLINE = 0xffdac8ba;
+    private static final int NAVY = 0xff091b2e, COPPER = 0xffefc760;
+    private static final int INK = 0xffedf1f7, CREAM = 0xff071320, OUTLINE = 0xff33465b;
     private static final int RED = 0xffad3434, AMBER = 0xffb16b24, GREEN = 0xff277052;
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("MM/dd HH:mm:ss", Locale.JAPAN)
             .withZone(ZoneId.of("Asia/Tokyo"));
@@ -46,7 +46,7 @@ public final class DebugDiagnosticsActivity extends Activity {
         super.onCreate(saved);
         getWindow().setStatusBarColor(NAVY);
         getWindow().setNavigationBarColor(CREAM);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().getDecorView().setSystemUiVisibility(0);
         showPage(0);
     }
 
@@ -96,7 +96,7 @@ public final class DebugDiagnosticsActivity extends Activity {
             Button b=new Button(this);
             b.setText(labels[i]);b.setAllCaps(false);b.setTextSize(12);
             b.setTextColor(i==page?0xffffe5c6:INK);
-            b.setBackground(shape(i==page?NAVY:0xfffffbf6,20,true));
+            b.setBackground(shape(i==page?NAVY:0xff071320,20,true));
             b.setOnClickListener(v->showPage(index));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);
             lp.setMargins(dp(3),0,dp(3),0);
@@ -182,7 +182,7 @@ public final class DebugDiagnosticsActivity extends Activity {
         log.setTextIsSelectable(true);
         log.setTypeface(Typeface.MONOSPACE);
         log.setPadding(dp(14),dp(12),dp(14),dp(12));
-        log.setBackground(shape(Color.WHITE,12,true));
+        log.setBackground(shape(0xff101f31,12,true));
         body.addView(log);
         action(body,"ログ全文をコピー",this::copyReport,true);
     }
@@ -193,7 +193,7 @@ public final class DebugDiagnosticsActivity extends Activity {
         TextView report=text(DiagnosticLog.detailedReport(this),12,INK,false);
         report.setTypeface(Typeface.MONOSPACE); report.setTextIsSelectable(true);
         report.setPadding(dp(12),dp(12),dp(12),dp(12));
-        report.setBackground(shape(Color.WHITE,12,true));
+        report.setBackground(shape(0xff101f31,12,true));
         body.addView(report);
         action(body,"診断レポートをコピー",this::copyReport,true);
         action(body,"共有シートを開く",() -> {
@@ -211,7 +211,7 @@ public final class DebugDiagnosticsActivity extends Activity {
         String tag="ERROR".equals(level)?"エラー":"RETRY".equals(level)?"再試行":"記録";
         LinearLayout card=column();
         card.setPadding(dp(16),dp(15),dp(16),dp(15));
-        card.setBackground(shape(Color.WHITE,18,true));
+        card.setBackground(shape(0xff101f31,18,true));
         card.setElevation(dp(2));
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);
         cp.topMargin=dp(14);root.addView(card,cp);
@@ -240,7 +240,7 @@ public final class DebugDiagnosticsActivity extends Activity {
         TextView operation=text(event.optString("operation"),14,INK,false);
         operation.setPadding(dp(2),dp(5),0,dp(5));card.addView(operation);
         String when=CLOCK.format(Instant.ofEpochMilli(event.optLong("time")));
-        card.addView(text("◷  "+when,12,0xff596878,false));
+        card.addView(text("◷  "+when,12,0xffa8b9cb,false));
         card.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle(event.optString("area")+"  ·  詳細")
                 .setMessage(event.optString("operation")+"\\n"+event.optString("exception")
@@ -253,7 +253,7 @@ public final class DebugDiagnosticsActivity extends Activity {
         LinearLayout box=column();
         box.setGravity(Gravity.CENTER);
         box.setPadding(dp(4),dp(10),dp(4),dp(10));
-        box.setBackground(shape(0xffffffff,11,true));
+        box.setBackground(shape(0xff101f31,11,true));
         LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(0,dp(96),1);
         bp.setMargins(dp(3),0,dp(3),0);
         root.addView(box,bp);
@@ -278,7 +278,7 @@ public final class DebugDiagnosticsActivity extends Activity {
         Button button=new Button(this);button.setText(title);button.setAllCaps(false);
         button.setTextSize(15);button.setMinimumHeight(dp(54));
         button.setTextColor(primary?Color.WHITE:INK);
-        button.setBackground(shape(primary?NAVY:Color.WHITE,12,true));
+        button.setBackground(shape(primary?NAVY:0xff101f31,12,true));
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(54));
         p.topMargin=dp(12);root.addView(button,p);
         button.setOnClickListener(v->run.run());

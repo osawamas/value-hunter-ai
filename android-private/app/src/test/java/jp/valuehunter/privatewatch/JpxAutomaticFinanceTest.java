@@ -21,6 +21,200 @@ public class JpxAutomaticFinanceTest {
     private static final LocalDate RELEASED = LocalDate.of(2026, 5, 11);
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
 
+    @Test public void simpleMonitoringRequiresAfternoonClosesAndVerifiedRights() throws Exception {
+        var full = new JpxCloseTable.Sessions(null, BigDecimal.TEN);
+        var morningOnly = new JpxCloseTable.Sessions(BigDecimal.TEN, null);
+        var before = new JpxDailyCheck.Report(DAY.minusDays(1), "",
+                Map.of("1301", full, "1302", full, "1303", full, "1304", full), Set.of());
+        var after = new JpxDailyCheck.Report(DAY, "",
+                Map.of("1301", full, "1302", morningOnly, "1303", full, "1304", full), Set.of("1304"));
+        var comparison = new JpxDailyCheck.Comparison(after, before);
+        assertEquals(Set.of(), JpxWatchWorker.verifiedPriceMonitoring(comparison, null));
+        assertEquals(Set.of("1301"), JpxWatchWorker.verifiedPriceMonitoring(comparison, Set.of("1303")));
+        var screening = new JpxDailyCheck.Screening(List.of(), List.of(), List.of(), Set.of("1301", "1302"));
+        var counted = JpxWatchWorker.assessmentCounts(after, screening, new org.json.JSONObject(),
+                Set.of("1301", "1303"), true);
+        assertEquals(2, counted.getInt("total_assessed"));
+        assertEquals(1, counted.getInt("simple_price_monitoring_only"));
+        assertEquals(3, counted.getInt("evaluation_including_simple"));
+    }
+
+    @Test public void operatingShareBasisHoldIsScheduledEvenWithoutAMatchedRatio() {
+        var operations = new JpxAnnualSummary.OperatingFacts(BigDecimal.TEN, BigDecimal.valueOf(100),
+                BigDecimal.valueOf(100), BigDecimal.valueOf(70), BigDecimal.ONE,
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN);
+        var annual = new JpxAnnualSummary.Annual(RELEASED.minusMonths(1), RELEASED, BigDecimal.ONE,
+                BigDecimal.TEN, "JPX", List.of(), "JGAAP", operations);
+        String hold = JpxAutomaticFinance.SHARE_BASIS_HOLD;
+        assertTrue(JpxAutomaticFinance.shareBasisReviewPending(
+                new JpxAutomaticFinance.Entry(DAY, annual, hold, null, List.of(), 4)));
+        assertFalse(JpxAutomaticFinance.shareBasisReviewPending(
+                new JpxAutomaticFinance.Entry(DAY, annual, hold, null)));
+    }
+
+    @Test public void newOfficialAdjustmentRetriesHeldIssuerOnceWithoutWaitingForBackoff() {
+        var prefs = preferences(new HashMap<>());
+        var html = archive("決算短信〔日本基準〕(連結)", PATH)
+                .replace("自己株式の取得状況",
+                        "<a href=\"/disc/14200/140120261112000000.pdf\">株式分割に関するお知らせ</a>");
+        var original = sources(html, filing());
+        var revision = new java.util.concurrent.atomic.AtomicReference<>("");
+        var network = new JpxAutomaticFinance.Sources() {
+            @Override public JpxIssuerArchive.Page archive(String code) throws IOException {
+                return original.archive(code);
+            }
+
+            @Override public String financial(JpxIssuerArchive.Disclosure disclosure) throws IOException {
+                return original.financial(disclosure);
+            }
+
+            @Override public JpxShareRights.Adjustment adjustment(String code, JpxIssuerArchive.Disclosure disclosure) {
+                if (!"matched-record-date".equals(revision.get()) || disclosure.pdfLink() == null) return null;
+                return new JpxShareRights.Adjustment(code, DAY.minusDays(1), DAY, BigDecimal.ONE, BigDecimal.valueOf(2));
+            }
+
+            @Override public String shareAdjustmentRevision(String code, LocalDate basisEnd) {
+                return revision.get();
+            }
+        };
+        var quote = report(DAY, "890");
+        var first = JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 1L);
+        assertEquals(1, first.fetched());
+        assertEquals(JpxAutomaticFinance.SHARE_BASIS_HOLD, first.entries().get(CODE).hold());
+        assertEquals(0, JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 2L).fetched());
+
+        revision.set("official-adjustment");
+        var reviewed = JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 3L);
+        assertEquals(1, reviewed.fetched());
+        // The unmatched disclosure remains held even when a source revision arrives.
+        assertEquals(JpxAutomaticFinance.SHARE_BASIS_HOLD, reviewed.entries().get(CODE).hold());
+        assertEquals(0, JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 4L).fetched());
+        revision.set("matched-record-date");
+        var recovered = JpxAutomaticFinance.refresh(prefs, quote, DAY, network, () -> false, () -> 5L);
+        assertEquals(1, recovered.fetched());
+        assertEquals("", recovered.entries().get(CODE).hold());
+        assertEquals(1, recovered.entries().get(CODE).annual().adjustments().size());
+    }
+
+    @Test public void independentPriceHistoryRequiresEveryPostHistoryTdnetDay() throws Exception {
+        var last = LocalDate.of(2026, 10, 30);
+        var day = last.plusDays(2);
+        var history = JpxHistoryReference.parse("""
+                {"by_code":{"1420":{"status":"split_adjusted","first_session":"2021-11-30",
+                "last_session":"2026-10-30","months_with_close":60,"range_position":"0.10",
+                "range_low":"100","range_high":"200"}}}""");
+        var rights = new JpxShareRights(Set.of(), Set.of(), List.of());
+        var empty = new JpxDisclosureCalendar.Day(Set.of(), Set.of(), Set.of());
+        var split = new JpxDisclosureCalendar.Day(Set.of(CODE), Set.of(), Set.of());
+        var close = BigDecimal.valueOf(120);
+        assertNull(history.recoveryCheckpoint(CODE, last));
+        assertEquals(last, history.recoveryCheckpoint(CODE, day));
+        assertFalse(history.supportsIndependentRecovery(CODE, day, close, rights, Map.of(day, empty)));
+        assertFalse(history.supportsIndependentRecovery(CODE, day, close, rights,
+                Map.of(last.plusDays(1), empty, day, split)));
+        assertTrue(history.supportsIndependentRecovery(CODE, day, close, rights,
+                Map.of(last.plusDays(1), empty, day, empty)));
+    }
+
+    @Test public void supplementalJpxRatiosPreserveCoverageAndRejectConflictingRatios() {
+        var exDay = LocalDate.of(2026, 5, 27);
+        var recordDay = exDay.plusDays(2);
+        var announced = new JpxIssuerArchive.Disclosure(RELEASED, "株式分割のお知らせ", null, null, false);
+        var original = new JpxShareRights(Set.of(), Set.of(), List.of());
+        var ratio = new JpxShareRights.Adjustment(CODE, exDay, recordDay, BigDecimal.ONE, BigDecimal.valueOf(2));
+        var archive = new JpxShareRights(Set.of(CODE), Set.of(java.time.YearMonth.from(exDay)),
+                List.of(), Map.of(), List.of(ratio));
+        var merged = original.withHistoricalAdjustments(archive);
+        assertEquals(ratio, merged.adjustment(CODE, announced, recordDay));
+        assertFalse(merged.splitMonthsCovered(RELEASED, exDay));
+        assertNotNull(merged.firstUnadjustedChange(CODE, RELEASED, exDay, List.of()));
+        var differing = new JpxShareRights.Adjustment(CODE, exDay, recordDay, BigDecimal.ONE, BigDecimal.TEN);
+        var conflict = new JpxShareRights(Set.of(), Set.of(), List.of(), Map.of(), List.of(differing));
+        assertNull(merged.withHistoricalAdjustments(conflict).adjustment(CODE, announced, recordDay));
+    }
+
+    @Test public void nonPerPeerGradeNeedsSeparateHistoryAndOperatingImprovementForUltra() {
+        var facts = new JpxAnnualSummary.OperatingFacts(BigDecimal.valueOf(30), BigDecimal.valueOf(200),
+                BigDecimal.valueOf(100), BigDecimal.valueOf(70), BigDecimal.TEN,
+                BigDecimal.valueOf(15), BigDecimal.TEN, BigDecimal.valueOf(25));
+        var yield = new BigDecimal("0.30");
+        assertEquals(1, JpxDailyCheck.Comparison.operatingPeerGrade(facts, yield, false)
+                .level(ValueAlertMeter.DEFAULT));
+        assertEquals(2, JpxDailyCheck.Comparison.operatingPeerGrade(facts, new BigDecimal("0.12"), true)
+                .level(ValueAlertMeter.DEFAULT));
+        assertEquals(3, JpxDailyCheck.Comparison.operatingPeerGrade(facts, yield, true)
+                .level(ValueAlertMeter.DEFAULT));
+    }
+
+    @Test public void sameIndustryPeerComparisonRecoversOnlyWithEnoughPeers() throws Exception {
+        var entries = new HashMap<String, JpxAutomaticFinance.Entry>();
+        var quotes = new HashMap<String, JpxCloseTable.Sessions>();
+        var sectors = new org.json.JSONObject();
+        var end = LocalDate.of(2026, 3, 31);
+        for (int i = 0; i < 9; i++) {
+            String code = i == 0 ? CODE : Integer.toString(1500 + i);
+            var annual = new JpxAnnualSummary.Annual(end, RELEASED, BigDecimal.TEN,
+                    i == 0 ? null : BigDecimal.valueOf(120), "JPX", List.of(), "JGAAP");
+            entries.put(code, new JpxAutomaticFinance.Entry(DAY, annual, ""));
+            quotes.put(code, new JpxCloseTable.Sessions(null, BigDecimal.valueOf(i == 0 ? 80 : 160)));
+            sectors.put(code, "3050");
+        }
+        var report = new JpxDailyCheck.Report(DAY, "https://www.jpx.co.jp/", quotes, Set.of());
+        var comparison = new JpxDailyCheck.Comparison(report, null);
+        var batch = new JpxAutomaticFinance.Batch(entries, Map.of(), 9, 9);
+        var rights = new JpxShareRights(Set.of(), Set.of(), List.of());
+        var screen = comparison.screen(rights, batch);
+        var history = new org.json.JSONObject().put("by_code", new org.json.JSONObject())
+                .put("sector_date", DAY.minusDays(1).toString()).put("sectors", sectors);
+        assertFalse(comparison.meterRows(screen, batch, rights).has(CODE));
+        assertTrue(comparison.meterRows(screen, batch, rights, JpxHistoryReference.parse(history.toString())).has(CODE));
+        sectors.put("1501", "3100");
+        assertFalse(comparison.meterRows(screen, batch, rights, JpxHistoryReference.parse(history.toString())).has(CODE));
+    }
+
+    @Test public void fiveYearHistoryRequiresAReboundPositiveEarningsAndRights() throws Exception {
+        var history = JpxHistoryReference.parse("""
+                {"by_code":{"1420":{"status":"split_adjusted","first_session":"2021-11-30",
+                "last_session":"2026-10-30","months_with_close":60,
+                "range_position":"0.1000","range_low":"100","range_high":"1000"}}}
+                """);
+        var rights = new JpxShareRights(Set.of(CODE), Set.of(java.time.YearMonth.of(2026, 10),
+                java.time.YearMonth.of(2026, 11)), List.of());
+        assertEquals(1, history.corroborateEarnings(CODE, DAY, new BigDecimal("250"),
+                new BigDecimal("30"), rights).level(ValueAlertMeter.DEFAULT));
+        assertNull(history.corroborateEarnings(CODE, DAY, new BigDecimal("180"), new BigDecimal("30"), rights));
+        assertNull(history.corroborateEarnings(CODE, DAY, new BigDecimal("250"), BigDecimal.ZERO, rights));
+        assertNull(history.corroborateEarnings(CODE, DAY, new BigDecimal("250"), new BigDecimal("30"),
+                new JpxShareRights(Set.of(), Set.of(), List.of())));
+    }
+
+    @Test public void flatOperatingProfitAndDeepBookDiscountCanReplaceMissingCashFlow() {
+        var operations = new JpxAnnualSummary.OperatingFacts(null, BigDecimal.valueOf(100),
+                BigDecimal.valueOf(100), BigDecimal.valueOf(70), BigDecimal.TEN,
+                BigDecimal.TEN, BigDecimal.TEN, null);
+        var annual = new JpxAnnualSummary.Annual(RELEASED.minusMonths(1), RELEASED, BigDecimal.ZERO,
+                BigDecimal.TEN, "JPX", List.of(), "JGAAP", operations);
+        assertEquals(1, JpxOperatingValuation.assess(annual, DAY, BigDecimal.valueOf(4))
+                .level(ValueAlertMeter.DEFAULT));
+        assertNull(JpxOperatingValuation.assess(annual, DAY, BigDecimal.valueOf(5)));
+    }
+
+    @Test public void bookDiscountRequiresNarrowingLossAndPreservedEquity() {
+        var close = new BigDecimal("400");
+        var book = new BigDecimal("1000");
+        var priorBook = new BigDecimal("1100");
+        var loss = new BigDecimal("-30");
+        var priorLoss = new BigDecimal("-60");
+        assertEquals(1, JpxOperatingValuation.assessRecoverableBook(close, book, priorBook, loss, priorLoss)
+                .level(ValueAlertMeter.DEFAULT));
+        assertEquals(0, JpxOperatingValuation.assessRecoverableBook(new BigDecimal("600"),
+                book, priorBook, loss, priorLoss).level(ValueAlertMeter.DEFAULT));
+        assertNull(JpxOperatingValuation.assessRecoverableBook(close, book, priorBook, priorLoss, loss));
+        assertNull(JpxOperatingValuation.assessRecoverableBook(close, book, new BigDecimal("1200"), loss, priorLoss));
+        assertNull(JpxOperatingValuation.assessRecoverableBook(close, book, priorBook,
+                new BigDecimal("-51"), new BigDecimal("-80")));
+    }
+
     @Test public void correctedTdnetRowsUseTheCurrentTitleAndKeepTheWholePage() throws Exception {
         String day = """
                 <div id="kaiji-date-1">2026年11月17日</div>
@@ -60,6 +254,26 @@ public class JpxAutomaticFinanceTest {
         assertEquals(valid.annual(), retried.annual());
         assertEquals("", retried.hold());
         assertNull(retried.previousAnnual());
+    }
+
+    @Test public void cachedOfficialFilingCanBeReconciledWithoutIssuerAcquisition() throws Exception {
+        var store = new HashMap<String, Object>();
+        var state = preferences(store);
+        var pair = new JpxDailyCheck.Comparison(report(DAY, "600"), report(DAY.minusDays(1), "950"));
+        var rights = new JpxShareRights(Set.of(), Set.of(), List.of());
+        JpxAutomaticFinance.refresh(state, report(DAY.minusDays(1), "950"), DAY.minusDays(1),
+                sources(archive("決算短信〔日本基準〕(連結)", PATH), filing()), () -> false);
+        var cached = JpxAutomaticFinance.refresh(state, pair.latest(), DAY, null, () -> true);
+        assertEquals(1, cached.entries().size());
+        assertFalse(pair.screen(rights, cached).assessedCodes().contains(CODE));
+
+        String empty = "<div id=\"kaiji-date-1\">"
+                + DAY.format(java.time.format.DateTimeFormatter.ofPattern("uuuu年M月d日"))
+                + "</div>に開示された情報はありません";
+        var verified = JpxAutomaticFinance.refresh(state, pair.latest(), DAY, null, () -> false,
+                () -> 1L, System::nanoTime, url -> empty, null);
+        assertEquals(0, verified.fetched());
+        assertTrue(pair.screen(rights, verified).assessedCodes().contains(CODE));
     }
 
     @Test public void tdnetRepairsOtherDaysWhenOneDateIsUnavailable() throws Exception {
@@ -105,6 +319,118 @@ public class JpxAutomaticFinanceTest {
         var gap = new JpxDailyCheck.Comparison(report(DAY, "600"), report(priorDay.minusDays(3), "950"));
         var noPrior = JpxWatchWorker.saveMeter(state, state.edit(), gap, gap.screen(rights, finance), finance, rights);
         assertNull(noPrior.prior());
+    }
+
+    @Test public void missingBookValueDoesNotPreventFlexibleAssessment() throws Exception {
+        var latest=new JpxAnnualSummary.Annual(LocalDate.of(2026,3,31),RELEASED,new BigDecimal("60"),null,"current");
+        var previous=new JpxAnnualSummary.Annual(LocalDate.of(2025,3,31),LocalDate.of(2025,5,12),
+                new BigDecimal("50"),new BigDecimal("940"),"prior");
+        var entry=new JpxAutomaticFinance.Entry(DAY,latest,"",previous);
+        var batch=new JpxAutomaticFinance.Batch(Map.of(CODE,entry),Map.of(),1,1);
+        var rights=new JpxShareRights(Set.of(),Set.of(),List.of());
+        var comparison=new JpxDailyCheck.Comparison(report(DAY,"300"),report(DAY.minusDays(1),"1000"));
+        var screen=comparison.screen(rights,batch);
+        assertFalse(screen.assessedCodes().contains(CODE));
+        var row=comparison.meterRows(screen,batch,rights).getJSONArray(CODE);
+        assertEquals(1,row.getInt(1));
+        assertEquals(2,row.getInt(2));
+        assertEquals(100,row.getInt(3));
+    }
+
+    @Test public void verifiedPriorBookCanSupportSecondFlexibleTier() throws Exception {
+        var latest = new JpxAnnualSummary.Annual(LocalDate.of(2026, 3, 31), RELEASED,
+                new BigDecimal("60"), null, "current", List.of(), "ConsolidatedMember/NetIncomePerShare");
+        var prior = new JpxAnnualSummary.Annual(LocalDate.of(2025, 3, 31), LocalDate.of(2025, 5, 12),
+                new BigDecimal("50"), new BigDecimal("940"), "prior", List.of(), latest.reportingBasis());
+        var entry = new JpxAutomaticFinance.Entry(DAY, latest, "", prior);
+        var batch = new JpxAutomaticFinance.Batch(Map.of(CODE, entry), Map.of(), 1, 1);
+        var rights = new JpxShareRights(Set.of(), Set.of(), List.of());
+        var comparison = new JpxDailyCheck.Comparison(report(DAY, "300"), null);
+        var screen = comparison.screen(rights, batch);
+        assertFalse(screen.assessedCodes().contains(CODE));
+        var row = comparison.meterRows(screen, batch, rights).getJSONArray(CODE);
+        assertEquals(2, row.getInt(1));
+        assertEquals(3, row.getInt(2));
+    }
+
+    @Test public void operatingFactsRescueALossAndKeepWeakBalanceOutOfCheapTiers() throws Exception {
+        String source = "https://www2.jpx.co.jp/disc/14200/100920260511000001.html";
+        String instant = "CurrentYearInstant_ConsolidatedMember_ResultMember";
+        String duration = "CurrentYearDuration_ConsolidatedMember_ResultMember";
+        String shares = "CurrentYearInstant_NonConsolidatedMember_ResultMember";
+        String prior = "PriorYearDuration_ConsolidatedMember_ResultMember";
+        String details = """
+                <xbrli:unit id="JPY"><xbrli:measure>iso4217:JPY</xbrli:measure></xbrli:unit>
+                <xbrli:unit id="Shares"><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unit>
+                """ + context("Instant", "<xbrli:instant>2026-03-31</xbrli:instant>")
+                        .replace("ConsolidatedMember", "NonConsolidatedMember")
+                + context("Duration", "<xbrli:startDate>2024-04-01</xbrli:startDate>"
+                        + "<xbrli:endDate>2025-03-31</xbrli:endDate>").replace("CurrentYear", "PriorYear")
+                + operatingFact(duration, "CashFlowsFromOperatingActivities", "JPY", 6, 25)
+                + operatingFact(duration, "NetSales", "JPY", 6, 300)
+                + operatingFact(instant, "TotalAssets", "JPY", 6, 500)
+                + operatingFact(instant, "NetAssets", "JPY", 6, 300)
+                + operatingFact(duration, "OperatingIncome", "JPY", 6, 20)
+                + operatingFact(prior, "OperatingIncome", "JPY", 6, 15)
+                + operatingFact(shares, "NumberOfIssuedAndOutstandingSharesAtTheEndOfFiscalYearIncludingTreasuryStock",
+                        "Shares", 0, 1_000_000);
+        String xml = filing().replace(">60.00</ix:nonFraction>", " sign=\"-\">60.00</ix:nonFraction>")
+                .replace("</html>", details + "</html>");
+        var annual = JpxAnnualSummary.read(xml, CODE, RELEASED, source, false);
+        assertNotNull(annual);
+        assertNotNull(annual.operating());
+        assertEquals(25_000_000, annual.operating().cashFlow().intValueExact());
+        String cashFact = operatingFact(duration, "CashFlowsFromOperatingActivities", "JPY", 6, 25);
+        var withoutCash = JpxAnnualSummary.read(xml.replace(cashFact, ""), CODE, RELEASED, source, false);
+        assertNotNull(withoutCash.operating());
+        assertNull(withoutCash.operating().cashFlow());
+        assertEquals(1, JpxOperatingValuation.assess(withoutCash, DAY, new BigDecimal("110")).ceiling());
+        assertNull(JpxOperatingValuation.assess(withoutCash, DAY, new BigDecimal("150")));
+        assertEquals(2, JpxOperatingValuation.assess(withoutCash, DAY, new BigDecimal("50"))
+                .level(ValueAlertMeter.DEFAULT));
+
+        var malformedCash = JpxAnnualSummary.read(xml.replace(cashFact, cashFact.replace("JPY", "Shares")),
+                CODE, RELEASED, source, false);
+        assertNull(malformedCash.operating());
+
+        String stable = xml.replace(operatingFact(duration, "OperatingIncome", "JPY", 6, 20),
+                operatingFact(duration, "OperatingIncome", "JPY", 6, 35))
+                .replace(operatingFact(prior, "OperatingIncome", "JPY", 6, 15),
+                        operatingFact(prior, "OperatingIncome", "JPY", 6, 36));
+        String priorCash = operatingFact(prior, "CashFlowsFromOperatingActivities", "JPY", 6, 24);
+        var established = JpxAnnualSummary.read(stable.replace("</html>", priorCash + "</html>"),
+                CODE, RELEASED, source, false);
+        assertEquals(3, JpxOperatingValuation.assess(established, DAY, new BigDecimal("100")).ceiling());
+        var unknownHistory = JpxAnnualSummary.read(stable, CODE, RELEASED, source, false);
+        assertEquals(1, JpxOperatingValuation.assess(unknownHistory, DAY, new BigDecimal("100")).ceiling());
+
+        var tier3 = JpxOperatingValuation.assess(annual, DAY, new BigDecimal("100"));
+        assertEquals(3, tier3.level(ValueAlertMeter.DEFAULT));
+        assertEquals(2, JpxOperatingValuation.assess(annual, DAY, new BigDecimal("150")).ceiling());
+        assertEquals(1, JpxOperatingValuation.assess(annual, DAY, new BigDecimal("220")).ceiling());
+        var weak = JpxAnnualSummary.read(xml.replace(">300</ix:nonFraction>", ">20</ix:nonFraction>"),
+                CODE, RELEASED, source, false);
+        assertEquals(0, JpxOperatingValuation.assess(weak, DAY, new BigDecimal("100")).ceiling());
+
+        var comparison = new JpxDailyCheck.Comparison(report(DAY, "100"), null);
+        var entry = new JpxAutomaticFinance.Entry(DAY, annual, "");
+        var batch = new JpxAutomaticFinance.Batch(Map.of(CODE, entry), Map.of(), 1, 1);
+        var rights = new JpxShareRights(Set.of(), Set.of(), List.of());
+        var screen = comparison.screen(rights, batch);
+        assertFalse(screen.assessedCodes().contains(CODE));
+        assertEquals(3, comparison.meterRows(screen, batch, rights).getJSONArray(CODE).getInt(1));
+        var dilution = new JpxDisclosureCalendar.Day(Set.of(), Set.of(), Set.of(CODE));
+        var dated = new JpxAutomaticFinance.Entry(DAY.minusDays(1), annual, "");
+        var held = new JpxAutomaticFinance.Batch(Map.of(CODE, dated), Map.of(DAY, dilution), 1, 1);
+        assertFalse(comparison.meterRows(comparison.screen(rights, held), held, rights).has(CODE));
+        assertNull(JpxAnnualSummary.read(xml.replace("iso4217:JPY</xbrli:measure></xbrli:unit>",
+                "iso4217:USD</xbrli:measure></xbrli:unit>"), CODE, RELEASED, source, false).operating());
+    }
+
+    private static String operatingFact(String context, String tag, String unit, int scale, long value) {
+        return """
+                <ix:nonFraction contextRef="%s" name="tse-ed-t:%s" unitRef="%s" scale="%d">%d</ix:nonFraction>
+                """.formatted(context, tag, unit, scale, value);
     }
 
     @Test public void twoComparableAnnualFilingsEnableRealJpxUltraValueMeterAndPromotion() throws Exception {
@@ -197,7 +523,8 @@ public class JpxAutomaticFinanceTest {
                         filing().replace(">60.00<", ">20.00<")), () -> false);
         var old = initial.entries().get(CODE);
         cache.put("disclosure-days", """
-                {"2026-11-16":{"rights":[],"annual":["1420"]},"2026-11-17":{"rights":[],"annual":[]}}
+                {"2026-11-16":{"rights":[],"annual":["1420"],"dilution":[]},
+                 "2026-11-17":{"rights":[],"annual":[],"dilution":[]}}
                 """);
         var latestSources = sources(archive("決算短信〔日本基準〕(連結)", PATH)
                 .replace("2026/05/11", "2026/11/16"), filing().replace("2026年５月11日", "2026年11月16日"));
@@ -245,6 +572,43 @@ public class JpxAutomaticFinanceTest {
         assertEquals(budget.entered(), JpxWatchWorker.pendingBudget(before, DAY, DAY, budget.entered(), Set.of()));
         assertTrue(JpxWatchWorker.pendingBudget(before, DAY, DAY, budget.entered(),
                 Set.of("price-budget:" + CODE)).isEmpty());
+    }
+
+    @Test public void missingBookValueCanUseVerifiedPriorAnnualFromTheArchive() throws Exception {
+        String source = "https://www2.jpx.co.jp" + PATH;
+        String earlierSource = source.replace("/140120", "/140119");
+        var earlierDay = RELEASED.minusYears(1);
+        var page = new JpxIssuerArchive.Page(List.of(
+                new JpxIssuerArchive.Disclosure(RELEASED, "2026年3月期決算短信", java.net.URI.create(source), null, true),
+                new JpxIssuerArchive.Disclosure(earlierDay, "2025年3月期決算短信", java.net.URI.create(earlierSource), null, true)));
+        String current = filing().replace("name=\"tse-ed-t:NetAssetsPerShare\"", "name=\"tse-ed-t:AbsentBookValue\"");
+        String prior = filing().replace("2026年５月11日", "2025年5月11日")
+                .replace("2025-04-01", "2024-04-01").replace("2026-03-31", "2025-03-31");
+        var entry = JpxAutomaticFinance.acquire(CODE, DAY, null, new JpxAutomaticFinance.Sources() {
+            @Override public JpxIssuerArchive.Page archive(String code) { return page; }
+            @Override public String financial(JpxIssuerArchive.Disclosure disclosure) {
+                return disclosure.day().equals(RELEASED) ? current : prior;
+            }
+        });
+        assertNotNull(entry.annual());
+        assertNull(entry.annual().bps());
+        assertNotNull(entry.previousAnnual());
+        assertEquals(earlierDay, entry.previousAnnual().released());
+    }
+
+    @Test public void retriesSameDayParserHoldsAfterAnUpgrade() throws Exception {
+        var data = new HashMap<String, Object>();
+        data.put("annual-" + CODE, new org.json.JSONObject().put("checked", DAY.toString())
+                .put("hold", "通期EPS・BPSを照合できなかった").toString());
+        data.put("repair-after-" + CODE, 100L);
+        var state = preferences(data);
+        var report = new JpxDailyCheck.Report(DAY, "", Map.of(CODE,
+                new JpxCloseTable.Sessions(BigDecimal.valueOf(100), null)), Set.of());
+        var source = sources(archive("決算短信〔日本基準〕(連結)", PATH), filing());
+        var recovered = JpxAutomaticFinance.refresh(state, report, DAY, source, () -> false, () -> 1L);
+        assertEquals(1, recovered.fetched());
+        assertNotNull(recovered.entries().get(CODE).annual());
+        assertEquals(0, JpxAutomaticFinance.refresh(state, report, DAY, source, () -> false, () -> 2L).fetched());
     }
 
     @Test public void rejectsExternalXmlEntitiesInPublicAnnualFilings() throws Exception {
@@ -443,11 +807,13 @@ public class JpxAutomaticFinanceTest {
         var first = JpxAutomaticFinance.refresh(preferences(cache), report, DAY, network, () -> false, clock::get);
         assertEquals(9, first.fetched());
         assertTrue(first.status().contains("初回確認待ち 3677銘柄"));
-        assertEquals(0, JpxWatchWorker.nextFinanceStart(clock.get(), true, true, first));
+        long resumeAt = clock.get() + java.util.concurrent.TimeUnit.HOURS.toMillis(1);
+        assertEquals(resumeAt, JpxWatchWorker.nextFinanceStart(clock.get(), true, true, first));
+        assertEquals(0, JpxWatchWorker.nextFinanceStart(clock.get(), true, false, first));
         clock.addAndGet(java.util.concurrent.TimeUnit.MINUTES.toMillis(30));
         var pause = JpxAutomaticFinance.refresh(preferences(cache), report, DAY, network, () -> false, clock::get);
         assertEquals(0, pause.fetched());
-        assertEquals(0, JpxWatchWorker.nextFinanceStart(clock.get(), true, true, pause));
+        assertEquals(resumeAt, JpxWatchWorker.nextFinanceStart(clock.get(), true, true, pause));
         assertEquals(10, calls.get());
         clock.addAndGet(java.util.concurrent.TimeUnit.MINUTES.toMillis(30));
         int passes = 1;
@@ -583,6 +949,15 @@ public class JpxAutomaticFinanceTest {
         };
         assertEquals(2, JpxAutomaticFinance.refresh(prefs, quotes, DAY, network, () -> false).fetched());
         assertEquals(List.of("1421", CODE), order);
+    }
+
+    @Test public void laterAnnouncementsDoNotChangeHistoricalShareBasis() throws Exception {
+        String html = archive("決算短信〔日本基準〕(連結)", PATH).replace("2026/11/12", "2026/11/18")
+                .replace("自己株式の取得状況",
+                        "<a href=\"/disc/14200/140120261118000000.pdf\">株式分割の中止に関するお知らせ</a>");
+        assertEquals("", acquire(html, filing()).hold());
+        String alreadyPublic = html.replace("2026/11/18", "2026/11/12");
+        assertEquals(JpxAutomaticFinance.SHARE_BASIS_HOLD, acquire(alreadyPublic, filing()).hold());
     }
 
     @Test public void verifiedHistoricSplitCanBeScreenedAndLaterOrUncertainActionsStayHeld() throws Exception {
@@ -795,5 +1170,18 @@ public class JpxAutomaticFinanceTest {
                    </xbrli:scenario>
                 </xbrli:context>
                 """.formatted(period, dates);
+    }
+    @Test public void explorationKeepsTheRequestSetAndProtectsPriorityEntries() {
+        var ordinary = java.util.stream.IntStream.range(0, 101).mapToObj(Integer::toString).toList();
+        var day = java.time.LocalDate.of(2026, 11, 26);
+        var selected = new java.util.HashSet<String>();
+        var ordered = JpxAutomaticFinance.explorationOrder(ordinary, day, code -> !Set.of("3", "99").contains(code), selected);
+        assertEquals(Set.of(ordered.get(3), ordered.get(8), ordered.get(15), ordered.get(49)), selected);
+        org.junit.Assert.assertEquals(ordinary.subList(0, 3), ordered.subList(0, 3));
+        org.junit.Assert.assertNotEquals("3", ordered.get(3));
+        org.junit.Assert.assertNotEquals("49", ordered.get(49));
+        org.junit.Assert.assertEquals("99", ordered.get(99));
+        org.junit.Assert.assertEquals(new java.util.HashSet<>(ordinary), new java.util.HashSet<>(ordered));
+        org.junit.Assert.assertEquals(ordered, JpxAutomaticFinance.explorationOrder(ordinary, day, code -> !Set.of("3", "99").contains(code)));
     }
 }

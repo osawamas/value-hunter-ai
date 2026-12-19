@@ -82,7 +82,15 @@ record JpxShareRights(Set<String> coveredCodes, Set<YearMonth> months, List<Noti
     }
 
     static Selection refresh(Context context) {
-        return JpxIssuerArchive.extend(context, refresh(context, () -> UsScanWorker.get(ONLINE, null)));
+        var selected = refresh(context, () -> UsScanWorker.get(ONLINE, null));
+        try (var asset = context.getAssets().open("jpx-historical-rights.json")) {
+            var supplemental = read(asset).rights();
+            selected = new Selection(selected.rights().withHistoricalAdjustments(supplemental),
+                    selected.status(), selected.revision());
+        } catch (IOException | JSONException | DateTimeException ignored) {
+            // Historical supplements are optional; keep the normal rights sources.
+        }
+        return JpxIssuerArchive.extend(context, selected);
     }
 
     static synchronized Selection refresh(Context context, FetchSnapshot sourceLoader) {
@@ -210,6 +218,22 @@ record JpxShareRights(Set<String> coveredCodes, Set<YearMonth> months, List<Noti
         return number;
     }
 
+    JpxShareRights withHistoricalAdjustments(JpxShareRights supplemental) {
+        var merged = new ArrayList<>(adjustments);
+        for (var action : supplemental.adjustments()) {
+            if (merged.stream().noneMatch(existing -> sameAdjustment(existing, action))) merged.add(action);
+        }
+        // A historical ratio can corroborate an issuer event, but cannot clear an uncovered period.
+        return new JpxShareRights(coveredCodes, months, notices, issuerReviews, List.copyOf(merged));
+    }
+
+    private static boolean sameAdjustment(Adjustment left, Adjustment right) {
+        return left.code().equals(right.code()) && left.exDay().equals(right.exDay())
+                && left.recordDay().equals(right.recordDay())
+                && left.oldShares().multiply(right.newShares()).compareTo(
+                        right.oldShares().multiply(left.newShares())) == 0;
+    }
+
     Adjustment adjustment(String code, JpxIssuerArchive.Disclosure disclosure, LocalDate recordDay) {
         Adjustment match = null;
         boolean split = disclosure.title().contains("分割");
@@ -217,7 +241,7 @@ record JpxShareRights(Set<String> coveredCodes, Set<YearMonth> months, List<Noti
             if (!action.code().equals(code) || !action.recordDay().equals(recordDay)
                     || !disclosure.day().isBefore(action.exDay())
                     || split != (action.oldShares().compareTo(action.newShares()) < 0)) continue;
-            if (match != null && !match.equals(action)) return null;
+            if (match != null && !sameAdjustment(match, action)) return null;
             match = action;
         }
         return match;

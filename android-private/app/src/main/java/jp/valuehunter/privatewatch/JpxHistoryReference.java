@@ -19,17 +19,42 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class JpxHistoryReference {
     private static final String ASSET = "jpx-history.json";
-    private static final int MAX_BYTES = 65_536;
-    private static final JpxHistoryReference EMPTY = new JpxHistoryReference(Map.of());
+    private static final int MAX_BYTES = 2_097_152;
+    private static final JpxHistoryReference EMPTY = new JpxHistoryReference(Map.of(), null, Map.of(), true);
 
     private record Bounds(BigDecimal low, BigDecimal high) {}
 
-    private record Range(LocalDate first, LocalDate last, int months, BigDecimal position, Bounds bounds) {}
+    private record Range(LocalDate first, LocalDate last, int months, BigDecimal position, Bounds bounds,
+                         BigDecimal marketClose, MarketActivityAssessment.Price marketPath) {}
 
     private final Map<String, Range> byCode;
 
-    private JpxHistoryReference(Map<String, Range> byCode) {
+    private final LocalDate sectorDate;
+    private final Map<String, String> sectors;
+    private final boolean operatingPeers;
+
+    private JpxHistoryReference(Map<String, Range> byCode, LocalDate sectorDate, Map<String, String> sectors, boolean operatingPeers) {
         this.byCode = byCode;
+        this.sectorDate = sectorDate;
+        this.sectors = sectors;
+        this.operatingPeers = operatingPeers;
+    }
+
+    String sector(String code, LocalDate session) {
+        return sectorDate == null || sectorDate.isAfter(session) || sectorDate.isBefore(session.minusDays(45))
+                ? null : sectors.get(code);
+    }
+
+    JpxHistoryReference pricesOnly() {
+        return new JpxHistoryReference(byCode, null, Map.of(), false);
+    }
+
+    JpxHistoryReference withoutOperatingPeers() {
+        return new JpxHistoryReference(byCode, sectorDate, sectors, false);
+    }
+
+    boolean operatingPeersEnabled() {
+        return operatingPeers && !sectors.isEmpty();
     }
 
     static JpxHistoryReference empty() {
@@ -46,7 +71,8 @@ final class JpxHistoryReference {
     }
 
     static JpxHistoryReference parse(String json) throws JSONException {
-        var records = new JSONObject(json).getJSONObject("by_code");
+        var input = new JSONObject(json);
+        var records = input.getJSONObject("by_code");
         var ranges = new HashMap<String, Range>();
         var codes = records.keys();
         while (codes.hasNext()) {
@@ -64,13 +90,58 @@ final class JpxHistoryReference {
                 long calendarMonths = ChronoUnit.MONTHS.between(YearMonth.from(first), YearMonth.from(last)) + 1;
                 if (first.isBefore(last) && months >= 2 && months <= calendarMonths && calendarMonths <= 60
                         && position.signum() >= 0 && position.compareTo(BigDecimal.ONE) <= 0) {
-                    ranges.put(code, new Range(first, last, months, position, bounds(row)));
+                    var market = row.optJSONArray("market_path");
+                    var path = MarketActivityAssessment.parse(market, 1);
+                    var marketClose = path == null ? null : new BigDecimal(market.getString(0));
+                    ranges.put(code, new Range(first, last, months, position, bounds(row), marketClose, path));
                 }
             } catch (JSONException | DateTimeException | NumberFormatException error) {
                 // A malformed series leaves the other symbols and the daily screen usable.
             }
         }
-        return new JpxHistoryReference(Map.copyOf(ranges));
+        var sectors = new HashMap<String, String>();
+        LocalDate sectorDate = null;
+        var source = input.optJSONObject("sectors");
+        if (source != null) {
+            try {
+                sectorDate = LocalDate.parse(input.getString("sector_date"));
+                for (var names = source.keys(); names.hasNext();) {
+                    var code = names.next();
+                    var sector = source.optString(code);
+                    if (code.matches("[0-9][0-9A-Z]{3}") && sector.matches("[0-9]{4}") && !sector.equals("9999"))
+                        sectors.put(code, sector);
+                }
+            } catch (JSONException | DateTimeException invalid) {
+                sectors.clear();
+            }
+        }
+        return new JpxHistoryReference(Map.copyOf(ranges), sectorDate, Map.copyOf(sectors), true);
+    }
+
+    Map<String, MarketActivityAssessment.Price> marketPaths(LocalDate session, java.util.Set<String> symbols) {
+        var paths = new HashMap<String, MarketActivityAssessment.Price>();
+        for (String code : symbols) {
+            var range = byCode.get(code);
+            if (range != null && range.marketPath() != null && range.marketClose().signum() > 0
+                    && !range.last().isAfter(session) && !range.last().isBefore(session.minusDays(45)))
+                paths.put(code, range.marketPath());
+        }
+        return paths;
+    }
+
+    boolean marketBasisVerified(String code, LocalDate session, BigDecimal close, JpxShareRights rights,
+                                Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
+        var range = byCode.get(code);
+        if (range == null || range.marketClose() == null || close.signum() <= 0
+                || close.compareTo(range.marketClose().multiply(new BigDecimal("0.90"))) < 0
+                || close.compareTo(range.marketClose().multiply(new BigDecimal("1.10"))) > 0
+                || rights.firstUnadjustedChange(code, range.last(), session, java.util.List.of()) != null) return false;
+        for (var day = range.last().plusDays(1); !day.isAfter(session); day = day.plusDays(1)) {
+            var update = updates.get(day);
+            if (update == null || update.dilution() == null || update.dilution().contains(code)
+                    || update.rights().contains(code)) return false;
+        }
+        return true;
     }
 
     private static Bounds bounds(JSONObject row) {
@@ -81,6 +152,53 @@ final class JpxHistoryReference {
         var low = new BigDecimal(lowText);
         var high = new BigDecimal(highText);
         return low.signum() > 0 && low.compareTo(high) < 0 ? new Bounds(low, high) : null;
+    }
+
+    ValueAlertMeter.Score corroborateEarnings(String code, LocalDate session, BigDecimal close,
+            BigDecimal earningsPerShare, JpxShareRights rights) {
+        return earningsPerShare.signum() > 0
+                && close.compareTo(earningsPerShare.multiply(BigDecimal.TEN)) <= 0
+                && supportsRecovery(code, session, close, rights)
+                ? new ValueAlertMeter.Score(65, 1, 2) : null;
+    }
+
+    boolean supportsRecovery(String code, LocalDate session, BigDecimal close, JpxShareRights rights) {
+        var range = recoveryRange(code, session);
+        return range != null && rights.holdReason(code, range.last(), session).isEmpty()
+                && reboundingInLowerThird(range, close);
+    }
+
+    LocalDate recoveryCheckpoint(String code, LocalDate session) {
+        var range = recoveryRange(code, session);
+        return range == null ? null : range.last();
+    }
+
+    boolean supportsIndependentRecovery(String code, LocalDate session, BigDecimal close, JpxShareRights rights,
+                                         Map<LocalDate, JpxDisclosureCalendar.Day> updates) {
+        var range = recoveryRange(code, session);
+        if (range == null || !reboundingInLowerThird(range, close)
+                || rights.firstUnadjustedChange(code, range.last(), session, java.util.List.of()) != null) return false;
+        for (var day = range.last().plusDays(1); !day.isAfter(session); day = day.plusDays(1)) {
+            var review = updates.get(day);
+            if (review == null || review.dilution() == null || review.dilution().contains(code)
+                    || review.rights().contains(code)) return false;
+        }
+        return true;
+    }
+
+    private Range recoveryRange(String code, LocalDate session) {
+        var range = byCode.get(code);
+        return range != null && range.bounds() != null && range.months() == 60 && range.last().isBefore(session)
+                && !range.last().isBefore(session.minusDays(45)) ? range : null;
+    }
+
+    private static boolean reboundingInLowerThird(Range range, BigDecimal close) {
+        if (close.signum() <= 0) return false;
+        var bounds = range.bounds();
+        var span = bounds.high().subtract(bounds.low());
+        var reboundFloor = bounds.low().add(span.multiply(range.position().add(new BigDecimal("0.02"))));
+        var lowerThird = bounds.low().add(span.multiply(new BigDecimal("0.33")));
+        return close.compareTo(reboundFloor) >= 0 && close.compareTo(lowerThird) <= 0;
     }
 
     void appendHtml(StringBuilder message, String code, LocalDate session,

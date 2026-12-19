@@ -4,14 +4,130 @@ app="jp.valuehunter.privatewatch.diagnostic19"
 apk="android-private/app/build/outputs/apk/debug/app-debug.apk"
 adb install "$apk"
 mkdir -p brand-ui-artifacts
-adb shell am force-stop "$app" || true
-adb shell am start -n "$app/jp.valuehunter.privatewatch.SplashActivity"
-sleep 1
-adb shell screencap -p /sdcard/vh-splash.png
-adb pull /sdcard/vh-splash.png "brand-ui-artifacts/splash-${PROBE_API}.png"
-sleep 3
-adb shell screencap -p /sdcard/vh-home.png
-adb pull /sdcard/vh-home.png "brand-ui-artifacts/home-${PROBE_API}.png"
+activity="$app/jp.valuehunter.privatewatch.SplashActivity"
+old_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')
+old_rotation=$(adb shell settings get system user_rotation | tr -d '\r')
+set_rotation() {
+    local rotation=$1
+    if (( PROBE_API >= 35 )); then
+        adb shell wm user-rotation lock "$rotation"
+    else
+        adb shell settings put system user_rotation "$rotation"
+    fi
+}
+restore_rotation() {
+    if (( PROBE_API >= 35 )); then
+        adb shell wm fixed-to-user-rotation default >/dev/null || true
+        adb shell wm user-rotation free >/dev/null || true
+    fi
+    for key in user_rotation accelerometer_rotation; do
+        local value=$old_rotation
+        [[ "$key" != accelerometer_rotation ]] || value=$old_auto
+        if [[ "$value" == null ]]; then
+            adb shell settings delete system "$key" >/dev/null
+        else
+            adb shell settings put system "$key" "$value" >/dev/null
+        fi
+    done
+}
+trap restore_rotation EXIT
+adb shell settings put system accelerometer_rotation 0
+if (( PROBE_API >= 35 )); then
+    adb shell wm fixed-to-user-rotation enabled
+fi
+
+wait_for_phase() {
+    local phase=$1
+    for ((attempt=0; attempt<50; attempt++)); do
+        local log
+        log=$(adb logcat -d -s 'VhCinematic:I')
+        if [[ "$log" == *VH_SPLASH_FALLBACK* ]]; then
+            printf "%s\n" "$log" >&2
+            echo "Opening fell back to the legacy artwork" >&2
+            return 1
+        fi
+        if [[ "$log" == *"$phase"* ]]; then return; fi
+        sleep 0.2
+    done
+    echo "Opening did not reach $phase" >&2
+    adb logcat -d -s 'VhCinematic:I' 'AndroidRuntime:E' 'chromium:E'
+    adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity' || true
+    return 1
+}
+
+capture_opening() {
+    local orientation=$1 rotation=$2
+    adb shell am force-stop "$app"
+    set_rotation "$rotation"
+    sleep 1
+    adb logcat -c
+    adb shell am start -W -n "$activity"
+    wait_for_phase VH_SPLASH_OPENING
+    adb exec-out screencap -p > "brand-ui-artifacts/opening-$orientation-${PROBE_API}.png"
+    wait_for_phase VH_SPLASH_COMPLETE
+    adb exec-out screencap -p > "brand-ui-artifacts/complete-$orientation-${PROBE_API}.png"
+    wait_for_phase VH_SPLASH_DONE
+    if cmp -s "brand-ui-artifacts/opening-$orientation-${PROBE_API}.png" \
+            "brand-ui-artifacts/complete-$orientation-${PROBE_API}.png"; then
+        echo "Opening and completed frames are identical ($orientation)" >&2
+        return 1
+    fi
+}
+
+capture_opening portrait 0
+capture_opening landscape 1
+set_rotation 0
+# Wait for the actual home screen, including the first-run communication choice.
+home_ready=false
+for attempt in {1..15}; do
+    remote=/data/local/tmp/vh-window.xml
+    adb shell rm -f "$remote"
+    if ! timeout 8 adb shell uiautomator dump "$remote" >/dev/null ||
+            ! adb exec-out cat "$remote" >brand-ui-artifacts/window.xml 2>/dev/null ||
+            ! grep -q '</hierarchy>' brand-ui-artifacts/window.xml; then
+        sleep 1
+        continue
+    fi
+    screen=$(python3 - <<'PY_SCREEN'
+import re
+import xml.etree.ElementTree as ET
+
+nodes = ET.parse("brand-ui-artifacts/window.xml").iter("node")
+app_nodes = [node for node in nodes if node.get("package") == "jp.valuehunter.privatewatch.diagnostic19"]
+for node in app_nodes:
+    if {node.get("text"), node.get("content-desc")} & {"通信オフで使う", "閉じる"}:
+        bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+        if bounds:
+            x1, y1, x2, y2 = map(int, bounds.groups())
+            print(f"notice {(x1 + x2) // 2} {(y1 + y2) // 2}")
+            break
+else:
+    texts = {node.get("text", "") for node in app_nodes}
+    descriptions = {node.get("content-desc", "") for node in app_nodes}
+    if any("この項目を確認済みにする" in item for item in texts | descriptions):
+        print("wizard")
+    elif any("銘柄分析" in item for item in texts | descriptions) and any("割安判定" in item for item in texts | descriptions):
+        print("home")
+PY_SCREEN
+    )
+    read -r state x y <<< "$screen"
+    case "$state" in
+        home) home_ready=true; break ;;
+        notice) adb shell input tap "$x" "$y" ;;
+        wizard) adb shell input keyevent KEYCODE_BACK ;;
+    esac
+    sleep 1
+done
+if [[ "$home_ready" != true ]]; then
+    echo "Home navigation did not appear after launch" >&2
+    adb exec-out screencap -p > "brand-ui-artifacts/home-unverified-${PROBE_API}.png"
+    adb logcat -d -s 'AndroidRuntime:E' 'chromium:E' 'VhCinematic:I'
+    exit 1
+fi
+adb exec-out screencap -p > "brand-ui-artifacts/home-${PROBE_API}.png"
+set_rotation 1
+sleep 2
+adb exec-out screencap -p > "brand-ui-artifacts/home-landscape-${PROBE_API}.png"
 # ImageView test and bundle hashes run separately in the notification emulator suite.
 python3 - <<'PY'
 import struct,pathlib
@@ -19,6 +135,7 @@ for f in pathlib.Path('brand-ui-artifacts').glob('*.png'):
     data=f.read_bytes()
     assert data[:8]==bytes([137,80,78,71,13,10,26,10])
     w,h=struct.unpack('>II',data[16:24])
-    assert w>=300 and h>=600,(f,w,h)
+    assert min(w,h)>=300 and max(w,h)>=600,(f,w,h)
+    assert (w>h if '-landscape-' in f.name else h>w),(f,w,h)
     print(f, w,h)
 PY
