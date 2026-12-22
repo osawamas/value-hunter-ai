@@ -38,6 +38,23 @@ public class IntradayMarketDataTest {
         assertEquals(0, IntradayWatchWorker.dropLevel(100, 95));
     }
 
+    @Test public void stockdioAfternoonRejectsMorningAndOtherTradingDays() throws Exception {
+        var day = LocalDate.of(2026, 12, 17);
+        var payload = new JSONObject("""
+            {"status":{"code":0},"data":{"prices":{"columns":["symbol","date","price"],"values":[
+            ["7203","2026-12-17T06:30:00Z",110],
+            ["9984","2026-12-17T02:30:00Z",120],
+            ["8306","2026-12-16T06:30:00Z",130],
+            ["6758","2026-12-17T06:31:00Z",140]
+            ]}}}""");
+        var result = IntradayMarketData.stockdio(payload, day, Set.of("7203", "9984", "8306", "6758"), true);
+        assertEquals(Set.of("7203"), result.quotes().keySet());
+        assertEquals(2, result.outsideSession());
+        assertEquals(1, result.stale());
+        assertTrue(IntradayWatchWorker.afternoonWindow(day.atTime(16, 0).atZone(IntradayMarketData.TOKYO)));
+        assertFalse(IntradayWatchWorker.afternoonWindow(day.atTime(16, 40).atZone(IntradayMarketData.TOKYO)));
+    }
+
     @Test public void morningFallbackIsNotAnOfficialAfternoonPrice() {
         var report = new JpxDailyCheck.Report(LocalDate.of(2026,12,18), "JPX",
                 java.util.Map.of("7203", new JpxCloseTable.Sessions(new java.math.BigDecimal("100"), null)), Set.of());

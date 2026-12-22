@@ -89,7 +89,12 @@ final class DevelopmentDiagnostics {
             } catch (JSONException | ClassCastException unavailable) {
                 issues.put("jpx_notification_queue_invalid");
             }
-            var intraday = optional(directory, IntradayWatchWorker.US_DIAGNOSTICS, 2 * 1024 * 1024, issues);
+            for (String name : java.util.List.of(IntradayWatchWorker.JP_MORNING,
+                    IntradayWatchWorker.JP_AFTERNOON, "jpx-intraday-pm-reconciliation.json")) {
+                var bulletin = optional(directory, name, 2 * 1024 * 1024, issues);
+                if (bulletin != null) put(zip, name, bulletin.toString());
+            }
+            var intraday = optional(directory, IntradayWatchWorker.US_DIAGNOSTICS, IntradayWatchWorker.US_DIAGNOSTICS_LIMIT, issues);
             if (intraday != null) put(zip, IntradayWatchWorker.US_DIAGNOSTICS, intraday.toString());
             var scan = optional(directory, "us-sec-financials.json", CHECKPOINT_LIMIT, issues);
             if (scan != null) writeUs(zip, scan, UsCompanyNames.read(context), verifiedCloses(directory, scan, issues));
@@ -98,6 +103,20 @@ final class DevelopmentDiagnostics {
                     "total_assessed", "strict_financial_assessed", "formal_flexible_assessed",
                     "financial_hold_counts", "financial_reason_by_issuer", "unassessed_reasons",
                     "close_source", "report_edition", "quote_snapshot_sha256", "security_details")).toString());
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    var manager = context.getSystemService(android.app.ActivityManager.class);
+                    var exits = new JSONArray();
+                    for (var exit : manager.getHistoricalProcessExitReasons(context.getPackageName(), 0, 16)) {
+                        if (exit.getReason() == android.app.ApplicationExitInfo.REASON_ANR)
+                            exits.put(new JSONObject().put("at_utc", Instant.ofEpochMilli(exit.getTimestamp()).toString())
+                                    .put("importance", exit.getImportance()).put("pss_kb", exit.getPss()));
+                    }
+                    put(zip, "android-process-anr.json", exits.toString());
+                } catch (RuntimeException unavailable) {
+                    issues.put("android_process_anr_unavailable");
+                }
+            }
             var runtime = Runtime.getRuntime();
             put(zip, "manifest.json", new JSONObject().put("schema", "vh-development-diagnostics-v1")
                     .put("captured_at", Instant.now().toString()).put("build_revision", context.getString(R.string.build_revision))

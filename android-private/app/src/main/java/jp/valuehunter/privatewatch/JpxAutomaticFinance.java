@@ -362,6 +362,27 @@ final class JpxAutomaticFinance {
         return refresh(state, report, LocalDate.now(TOKYO).minusDays(2), null, () -> true);
     }
 
+    static Batch intradayFinanceCache(SharedPreferences state, JpxDailyCheck.Report report) {
+        return refresh(state, report, report.date(), null, () -> true);
+    }
+
+    static Batch cachedIntraday(Context context, JpxDailyCheck.Report report, BooleanSupplier stopped) {
+        var state = context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE);
+        var day = report.date();
+        var batch = intradayFinanceCache(state, report);
+        if (stopped.getAsBoolean()) return batch;
+        // Today's listing is an intraday snapshot. Do not persist it as a completed
+        // disclosure day or use it to bypass the official after-hours refresh.
+        var updates = new HashMap<>(JpxDisclosureCalendar.refresh(state, day.minusDays(1),
+                day.minusDays(4), stopped, JpxIssuerArchive::publicPage, null));
+        try {
+            updates.put(day, JpxDisclosureCalendar.read(day, JpxIssuerArchive::publicPage, stopped));
+        } catch (IOException unavailable) {
+            // A missing disclosure day remains a hold in the existing valuation.
+        }
+        return new Batch(batch.entries(), Map.copyOf(updates), batch.budget(), 0);
+    }
+
     /** Check dated amendments for downloaded rows before starting issuer-by-issuer acquisition. */
     static Batch reconcileCached(Context context, JpxDailyCheck.Report report, BooleanSupplier stopped) {
         var state = context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE);

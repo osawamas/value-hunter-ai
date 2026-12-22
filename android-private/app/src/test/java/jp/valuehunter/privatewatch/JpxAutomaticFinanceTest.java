@@ -1,6 +1,7 @@
 package jp.valuehunter.privatewatch;
 
 import android.content.SharedPreferences;
+import org.json.JSONObject;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -1222,6 +1223,23 @@ public class JpxAutomaticFinanceTest {
                 new JpxAutomaticFinance.Batch(Map.of(CODE, new JpxAutomaticFinance.Entry(DAY,
                         new JpxAnnualSummary.Annual(annual.end(), annual.released(), annual.eps(), annual.bps(),
                                 annual.source()), "")), Map.of(), 1, 1)).assessed());
+    }
+
+    @Test public void intradayCacheUsesPriorSessionFilingButRequiresCurrentDisclosureCheck() throws Exception {
+        var prior = DAY.minusDays(1);
+        var saved = new java.util.HashMap<String, Object>();
+        saved.put("annual-" + CODE, new JSONObject().put("checked", prior.toString()).put("hold", "")
+                .put("end", "2026-03-31").put("released", RELEASED.toString()).put("eps", "30").put("bps", "250")
+                .put("source", "https://www2.jpx.co.jp/disc/" + CODE + "0/140120261111500000_tse-ace-test-ixbrl.htm")
+                .toString());
+        var price = new JpxDailyCheck.Report(DAY, "Stockdio",
+                Map.of(CODE, new JpxCloseTable.Sessions(new BigDecimal("100"), null)), Set.of());
+        var cached = JpxAutomaticFinance.intradayFinanceCache(preferences(saved), price);
+        assertTrue(cached.entries().containsKey(CODE));
+        var current = cached.entries().get(CODE);
+        assertEquals("TDnet日次開示の確認待ち", current.evidenceFailure(CODE, DAY, cached.updates()));
+        assertEquals("", current.evidenceFailure(CODE, DAY, Map.of(DAY,
+                new JpxDisclosureCalendar.Day(Set.of(), Set.of(), Set.of()))));
     }
 
     private static JpxAutomaticFinance.Sources sources(String archive, String filing) {

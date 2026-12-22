@@ -31,7 +31,12 @@ final class IntradayMarketData {
     record JapanQuotes(Map<String,Quote> quotes, int stale, int outsideSession, int invalid, int duplicate) {}
 
     static JapanQuotes japan(Context context, LocalDate day, Set<String> universe, String key) throws Exception {
-        return stockdio(request(JAPAN + key, "", ""), day, universe);
+        return japan(context, day, universe, key, false);
+    }
+
+    static JapanQuotes japan(Context context, LocalDate day, Set<String> universe, String key, boolean afternoon)
+            throws Exception {
+        return stockdio(request(JAPAN + key, "", ""), day, universe, afternoon);
     }
 
     static JSONObject bars(List<String> symbols, Instant start, Instant end, String page, String id, String secret)
@@ -88,6 +93,13 @@ final class IntradayMarketData {
     }
 
     static JapanQuotes stockdio(JSONObject payload, LocalDate day, Set<String> universe) throws Exception {
+        return stockdio(payload, day, universe, false);
+    }
+
+    static JapanQuotes stockdio(JSONObject payload, LocalDate day, Set<String> universe, boolean afternoon)
+            throws Exception {
+        var first = afternoon ? LocalTime.of(12, 30) : LocalTime.of(9, 0);
+        var last = afternoon ? LocalTime.of(15, 30) : LocalTime.of(11, 30);
         if (payload.getJSONObject("status").getInt("code") != 0) throw new IOException("Stockdio status");
         var data = payload.getJSONObject("data").getJSONObject("prices");
         var columns = data.getJSONArray("columns");
@@ -108,8 +120,7 @@ final class IntradayMarketData {
                 var timestamp = Instant.parse(row.getString(fields.get("date")));
                 var local = timestamp.atZone(TOKYO);
                 if (!day.equals(local.toLocalDate())) { stale++; continue; }
-                if (local.toLocalTime().isBefore(LocalTime.of(9,0))
-                        || local.toLocalTime().isAfter(LocalTime.of(11,30))) { outside++; continue; }
+                if (local.toLocalTime().isBefore(first) || local.toLocalTime().isAfter(last)) { outside++; continue; }
                 var price = new BigDecimal(String.valueOf(row.get(fields.get("price"))));
                 if (price.signum() <= 0) { invalid++; continue; }
                 if (!observed.add(code)) {

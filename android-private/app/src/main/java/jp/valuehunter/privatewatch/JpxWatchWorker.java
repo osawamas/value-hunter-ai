@@ -329,7 +329,7 @@ public final class JpxWatchWorker extends Worker {
                         comparison.comparisonFailed());
             }
             if (automaticFinance && comparison != null) {
-                stage("日報確認 " + comparison.latest().date() + " · 価格行 "
+                stage("日報確認 " + comparison.latest().date() + " · 確認対象 " + expected + " · 価格行 "
                         + comparison.latest().quotes().size() + "件", started);
             }
             if (networkStopped()) return paused();
