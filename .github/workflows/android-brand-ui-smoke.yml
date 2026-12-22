@@ -2,6 +2,15 @@ name: Android original branded UI screenshot smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      upgrade_from_run:
+        description: "GitHub Actions run ID for the previous fixed-signature APK"
+        type: string
+        default: ''
+      upgrade_to_run:
+        description: "GitHub Actions run ID for the new fixed-signature APK"
+        type: string
+        default: ''
   pull_request:
     branches: [main]
     paths:
@@ -18,9 +27,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   brand-screenshots:
+    if: inputs.upgrade_from_run == '' && inputs.upgrade_to_run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 22
     strategy:
@@ -63,3 +74,37 @@ jobs:
           path: brand-ui-artifacts/
           if-no-files-found: warn
           retention-days: 14
+  fixed-signature-upgrade:
+    if: inputs.upgrade_from_run != '' && inputs.upgrade_to_run != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.upgrade_from_run }}
+          pattern: tarikihonganji-build*-update-wp100trial4
+          merge-multiple: true
+          path: previous-signed
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.upgrade_to_run }}
+          pattern: tarikihonganji-build*-update-wp100trial4
+          merge-multiple: true
+          path: next-signed
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify signed APK update and retained private storage
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader -noaudio -no-boot-anim -no-snapshot
+          script: |
+            set -euo pipefail; pkg=jp.valuehunter.privatewatch.wp100trial4; before=$(find previous-signed -name app-debug.apk -print -quit); after=$(find next-signed -name app-debug.apk -print -quit); test -f "$before" && test -f "$after"; adb install "$before"; adb shell dumpsys package "$pkg" | grep 'versionCode='; adb shell "run-as $pkg mkdir -p no_backup shared_prefs"; adb shell "run-as $pkg sh -c 'printf upgrade-data > no_backup/vh-upgrade-probe; printf upgrade-prefs > shared_prefs/vh-upgrade-probe'"; adb install -r "$after"; adb shell dumpsys package "$pkg" | grep 'versionCode='; test "$(adb shell run-as "$pkg" cat no_backup/vh-upgrade-probe | tr -d '\r')" = upgrade-data; test "$(adb shell run-as "$pkg" cat shared_prefs/vh-upgrade-probe | tr -d '\r')" = upgrade-prefs; echo VH_FIXED_SIGNED_UPGRADE_STORAGE_OK
