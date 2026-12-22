@@ -1,6 +1,6 @@
 {
   "schema_version": "sgx-first-issuer-evidence-gate-v137",
-  "feed_updated_at_utc": "2026-12-21T20:23:31.863391+00:00",
+  "feed_updated_at_utc": "2026-12-22T18:08:23.121906+00:00",
   "checked_issuers": 2,
   "required_evidence_fields": [
     "fy2025_external_auditor_opinion",
