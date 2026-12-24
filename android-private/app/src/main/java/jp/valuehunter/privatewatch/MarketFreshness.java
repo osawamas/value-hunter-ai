@@ -12,6 +12,7 @@ enum MarketFreshness {
 
     enum Phase {
         PUBLICATION("終値の公開待ち"),
+        PARTIAL("株価の部分取得 · 前回の確定データを表示中"),
         COMPARISON("比較日の終値待ち"),
         FINANCE("財務・株数などの照合待ち"),
         ERROR("取得に失敗 · 再試行待ち"),

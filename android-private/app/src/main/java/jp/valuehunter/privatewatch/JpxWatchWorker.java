@@ -331,6 +331,13 @@ public final class JpxWatchWorker extends Worker {
             if (automaticFinance && comparison != null) {
                 stage("日報確認 " + comparison.latest().date() + " · 確認対象 " + expected + " · 価格行 "
                         + comparison.latest().quotes().size() + "件", started);
+                if (expected != null && comparison.latest().date().isBefore(expected))
+                    stage("対象日の公式日報が未確認 · 提供元の初回公開時刻は不明", started);
+                if (comparison.latest().date().equals(expected) && reportBytes > 0
+                        && !expected.toString().equals(state.getString("jpx-first-body-day", ""))) {
+                    state.edit().putString("jpx-first-body-day", expected.toString()).apply();
+                    stage("対象日公式日報の本文取得を端末で確認 · " + collected, started);
+                }
             }
             if (networkStopped()) return paused();
             if (comparison != null) {

@@ -19,6 +19,38 @@ public class UsDoltClosesTest {
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
     private static final String REVISION = "0123456789abcdefghijklmnopqrstuv";
 
+    @Test public void dailySeparatesPinnedCountFromRevisionAndRejectsPartialSnapshot() throws Exception {
+        var calls = new AtomicInteger();
+        var failure = assertThrows(UsDoltCloses.PartialClose.class, () -> UsDoltCloses.fetchVerifiedSession(DAY, address -> {
+            int call = calls.getAndIncrement();
+            var sql = URLDecoder.decode(address, StandardCharsets.UTF_8);
+            if (call == 0) {
+                assertTrue(sql.endsWith("SELECT DOLT_HASHOF('HEAD') AS revision"));
+                return response(new JSONArray().put(new JSONObject().put("revision", REVISION)));
+            }
+            assertTrue(sql.contains("AS OF '" + REVISION + "'"));
+            if (call == 1) {
+                assertTrue(sql.contains("COUNT(*)"));
+                return response(new JSONArray().put(new JSONObject().put("n", "2")));
+            }
+            return response(new JSONArray().put(row("AAPL", DAY)));
+        }));
+        assertEquals(3, calls.get());
+        assertTrue(failure.getMessage().contains("verified_rows=0 declared_total=2"));
+    }
+
+    @Test public void providerErrorIsDistinctFromAnExplicitlyEmptyDate() throws Exception {
+        var failure = assertThrows(UsDoltCloses.QueryFailure.class, () -> UsDoltCloses.fetchVerifiedSession(DAY,
+                address -> new JSONObject().put("query_execution_status", "Error").put("error", "private text")));
+        assertEquals("query_error", failure.getMessage());
+        var calls = new AtomicInteger();
+        var result = UsDoltCloses.fetchVerifiedSession(DAY, address -> response(new JSONArray().put(
+                calls.getAndIncrement() == 0 ? new JSONObject().put("revision", REVISION)
+                        : new JSONObject().put("n", "0"))));
+        assertEquals(0, result.length());
+        assertEquals(2, calls.get());
+    }
+
     @Test public void scopedFallbackPinsRevisionAndQueriesEveryListingBatch() throws Exception {
         var calls = new AtomicInteger();
         var scope = new java.util.TreeSet<String>();

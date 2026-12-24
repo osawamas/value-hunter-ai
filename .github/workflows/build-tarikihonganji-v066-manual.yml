@@ -76,7 +76,7 @@ jobs:
           done
           grep -Fq 'BrandNav.create(this' android-private/app/src/main/java/jp/valuehunter/privatewatch/MainActivity.java
           grep -Fq "applicationIdSuffix '.diagnostic19'" android-private/app/build.gradle
-          grep -Fq "versionCode 66" android-private/app/build.gradle
+          grep -Fq "versionCode 67" android-private/app/build.gradle
           grep -Fq '他力本願寺' android-private/app/src/main/java/jp/valuehunter/privatewatch/BrandHeader.java
           grep -Fq 'brand_cinematic.html' android-private/app/src/main/java/jp/valuehunter/privatewatch/LegacySplashActivity.java
           grep -Fq 'android:name=".SplashActivity"' android-private/app/src/main/AndroidManifest.xml
@@ -191,7 +191,7 @@ jobs:
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
           suffix=diagnostic19
           if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=wp100trial4; fi
-          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='66'" /tmp/build30-badging.txt
+          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='67'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
         run: |
@@ -208,7 +208,7 @@ jobs:
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build66-update-wp100trial4' || 'tarikihonganji-build66-DEBUG-clean-install-only' }}
+          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build67-update-wp100trial4' || 'tarikihonganji-build67-DEBUG-clean-install-only' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt

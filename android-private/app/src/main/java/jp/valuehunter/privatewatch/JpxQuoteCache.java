@@ -77,28 +77,49 @@ final class JpxQuoteCache {
 
     static JpxDailyCheck.Report restore(JSONObject saved, LocalDate day, String source,
                                         JpxStockUniverse universe, JpxDailyCheck.Edition edition) {
+        return restore(saved, day, source, universe, edition, false);
+    }
+
+    static JpxDailyCheck.Report restoreHistorical(JSONObject saved, LocalDate day, JpxStockUniverse scope) {
+        if (saved == null) return null;
+        try {
+            var data = new JSONObject(saved.getString("payload"));
+            return restore(saved, day, "JPX", scope,
+                    new JpxDailyCheck.Edition(true, data.getString("edition")), true);
+        } catch (JSONException invalid) {
+            return null;
+        }
+    }
+
+    private static JpxDailyCheck.Report restore(JSONObject saved, LocalDate day, String source,
+                            JpxStockUniverse universe, JpxDailyCheck.Edition edition, boolean historical) {
         if (saved == null || !edition.exists() || edition.version().isEmpty()) return null;
         try {
             String payload = saved.getString("payload");
             if (!sha(payload).equals(saved.optString("sha256"))) return null;
             var data = new JSONObject(payload);
             if (!day.toString().equals(data.getString("day")) || !edition.version().equals(data.getString("edition"))
-                    || !universeKey(universe).equals(data.getString("universe"))) return null;
+                    || (!historical && !universeKey(universe).equals(data.getString("universe")))) return null;
             var rows = data.getJSONArray("rows");
             var conflicts = data.getJSONArray("ambiguous");
-            if (rows.length() + conflicts.length() > universe.codes().size()) return null;
+            if (rows.length() + conflicts.length() > (historical ? 5000 : universe.codes().size())) return null;
             var quotes = new HashMap<String, JpxCloseTable.Sessions>();
             for (int i = 0; i < rows.length(); i++) {
                 var row = rows.getJSONArray(i);
                 if (row.length() != 3) return null;
                 String code = row.getString(0);
-                if (!universe.codes().contains(code) || quotes.put(code,
+                if (!code.matches("[0-9][0-9A-Z]{3}") || (!historical && !universe.codes().contains(code)) || quotes.put(code,
                         new JpxCloseTable.Sessions(value(row, 1), value(row, 2))) != null) return null;
             }
             var ambiguous = new HashSet<String>();
             for (int i = 0; i < conflicts.length(); i++) {
                 String code = conflicts.getString(i);
-                if (!universe.codes().contains(code) || quotes.containsKey(code) || !ambiguous.add(code)) return null;
+                if (!code.matches("[0-9][0-9A-Z]{3}") || (!historical && !universe.codes().contains(code))
+                        || quotes.containsKey(code) || !ambiguous.add(code)) return null;
+            }
+            if (historical) {
+                quotes.keySet().retainAll(universe.codes());
+                ambiguous.retainAll(universe.codes());
             }
             if (!JpxDailyCheck.hasUsableClose(quotes, ambiguous)) return null;
             return new JpxDailyCheck.Report(day, source, Map.copyOf(quotes), Set.copyOf(ambiguous),

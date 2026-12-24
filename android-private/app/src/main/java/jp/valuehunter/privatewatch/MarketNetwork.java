@@ -237,12 +237,18 @@ final class MarketNetwork {
         var caps = current == null ? null : connectivity.getNetworkCapabilities(current);
         boolean validated = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
         boolean restored = !internetValidated && validated;
+        boolean lostInternet = internetValidated && !validated;
         internetValidated = validated;
         if (!notify || events == null) return;
+        if (lostInternet) events.post(() -> DiagnosticLog.record(application, DiagnosticLog.Area.NETWORK,
+                "Androidのインターネット疎通検証を喪失"));
         if (restored && requested && allowed) events.post(() -> {
             if (!requested || !allowed()) return;
+            DiagnosticLog.record(application, DiagnosticLog.Area.NETWORK, "Androidのインターネット疎通検証が復帰");
             UsSecFinanceWorker.ensureScheduled(application);
             IntradayWatchWorker.resumeUs(application);
+            IntradayWatchWorker.resumeJapan(application);
+            UsDailyWorker.resumeAfterNetwork(application);
         });
         if (wasAllowed == allowed) return;
         events.post(() -> {

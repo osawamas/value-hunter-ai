@@ -52,7 +52,24 @@ public class IntradayMarketDataTest {
         assertEquals(2, result.outsideSession());
         assertEquals(1, result.stale());
         assertTrue(IntradayWatchWorker.afternoonWindow(day.atTime(16, 0).atZone(IntradayMarketData.TOKYO)));
-        assertFalse(IntradayWatchWorker.afternoonWindow(day.atTime(16, 40).atZone(IntradayMarketData.TOKYO)));
+        assertTrue(IntradayWatchWorker.afternoonWindow(day.atTime(16, 40).atZone(IntradayMarketData.TOKYO)));
+    }
+
+    @Test public void historicalCloseSurvivesListingChangeButNeverPassesOffOldDate() throws Exception {
+        var day = LocalDate.of(2026, 12, 23);
+        var price = new java.math.BigDecimal("100");
+        var original = new JpxStockUniverse(day, Set.of("7203", "8306"));
+        var later = new JpxStockUniverse(day.plusDays(1), Set.of("7203", "9984"));
+        var report = new JpxDailyCheck.Report(day, "JPX",
+                java.util.Map.of("7203", new JpxCloseTable.Sessions(null, price),
+                        "8306", new JpxCloseTable.Sessions(null, price)), Set.of(), "official", original);
+        var encoded = JpxQuoteCache.encode(report);
+        var earlier = JpxQuoteCache.restoreHistorical(encoded, day, later);
+        assertEquals(Set.of("7203"), earlier.quotes().keySet());
+        assertNull(JpxQuoteCache.restoreHistorical(encoded, day.plusDays(1), later));
+        assertNull(JpxQuoteCache.restoreHistorical(encoded.put("sha256", "bad"), day, later));
+        assertTrue(IntradayWatchWorker.afternoonWindow(day.atTime(22, 20).atZone(IntradayMarketData.TOKYO)));
+        assertFalse(IntradayWatchWorker.afternoonWindow(day.plusDays(1).atStartOfDay(IntradayMarketData.TOKYO)));
     }
 
     @Test public void morningFallbackIsNotAnOfficialAfternoonPrice() {

@@ -101,6 +101,13 @@ public final class UsDailyWorker extends Worker {
         DiagnosticLog.requested(context, DiagnosticLog.Area.US_CLOSE, "定期更新");
     }
 
+    static void resumeAfterNetwork(Context context) {
+        var state = ScanWorker.prefs(context);
+        if (MarketFreshness.US_CLOSE.phase(state) != MarketFreshness.Phase.ERROR
+                && MarketFreshness.US_CLOSE.phase(state) != MarketFreshness.Phase.PARTIAL) return;
+        checkNow(context);
+    }
+
     static void checkNow(Context context) {
         if (!MarketNetwork.allowed()) return;
         var request = new OneTimeWorkRequest.Builder(UsDailyWorker.class)
@@ -356,11 +363,14 @@ public final class UsDailyWorker extends Worker {
             return Result.retry();
         } catch (JSONException e) {
             if (networkStopped()) return paused();
-            DiagnosticLog.recordError(context, DiagnosticLog.Area.US_CLOSE,
-                    "終値の配信形式・保存データ", e);
-            var phase = archived == null ? MarketFreshness.Phase.NEXT_CHECK : MarketFreshness.Phase.ERROR;
+            DiagnosticLog.recordError(context, DiagnosticLog.Area.US_CLOSE, "終値の配信形式・保存データ", e);
+            if (e instanceof UsDoltCloses.PartialClose || e instanceof UsDoltCloses.QueryFailure)
+                DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE, "DoltHub " + e.getMessage());
+            boolean retry = getRunAttemptCount() < 2;
+            var phase = e instanceof UsDoltCloses.PartialClose ? MarketFreshness.Phase.PARTIAL
+                    : retry ? MarketFreshness.Phase.ERROR : MarketFreshness.Phase.NEXT_CHECK;
             report(state, "終値を取得できず（配信形式を要確認）", phase, target);
-            return archived == null ? Result.success() : Result.retry();
+            return retry ? Result.retry() : Result.success();
         }
     }
 
@@ -374,26 +384,12 @@ public final class UsDailyWorker extends Worker {
         if (!key.isEmpty()) {
             return UsDailyCloses.parse(fetch(ENDPOINT + day + "?adjusted=false&include_otc=false", key), day);
         }
-        return UsDoltCloses.fetch(day, address -> {
+        var started = android.os.SystemClock.elapsedRealtime();
+        return UsDoltCloses.fetchVerifiedSession(day, address -> {
             if (networkStopped()) throw new IOException("Worker stopped");
-            try {
-                return fetch(address, "");
-            } catch (IOException first) {
-                // One bounded retry for transient socket/handshake drops. A provider's
-                // HTTP status must still be handled by the existing HTTP policy.
-                if (first instanceof HttpStatus || networkStopped()) throw first;
-                DiagnosticLog.record(getApplicationContext(), DiagnosticLog.Area.US_CLOSE,
-                        "DoltHub通信の一時失敗 · " + first.getClass().getSimpleName()
-                                + " · 1回だけ再接続");
-                try {
-                    Thread.sleep(1500);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException("DoltHub retry interrupted", interrupted);
-                }
-                if (networkStopped()) throw first;
-                return fetch(address, "");
-            }
+            if (android.os.SystemClock.elapsedRealtime() - started > 105_000)
+                throw new java.net.SocketTimeoutException("Dolt daily work budget elapsed");
+            return new JSONObject(fetchText(address, "", getApplicationContext(), true));
         });
     }
 
@@ -459,26 +455,32 @@ public final class UsDailyWorker extends Worker {
         if (networkStopped()) return;
         var priorDay = UsPriceOnlyBudget.previousSession(day);
         var priorFile = new AtomicFile(new File(context.getNoBackupFilesDir(), PREVIOUS_QUOTE_FILE));
+        LocalDate missingDay = priorDay;
         try {
             var saved = new JSONObject(new String(readQuote(priorFile), StandardCharsets.UTF_8));
             if (matchesPriorSnapshot(saved, priorDay, provider)) {
                 synchronized (QUOTE_LOCK) { if (!networkStopped()) retainHistory(context, saved); }
-                return;
+                var earlier = UsPriceOnlyBudget.previousSession(priorDay);
+                var store = new UsDailyHistoryStore(new File(context.getNoBackupFilesDir(), PRIVATE_HISTORY_DIR).toPath());
+                if (store.read(earlier) != null) return;
+                missingDay = earlier;
             }
         } catch (IOException | JSONException unavailable) {
             // A missing prior close can be filled independently of the current close.
         }
         try {
-            var closes = fetchCloses(priorDay, key);
+            var closes = fetchCloses(missingDay, key);
             if (closes.length() == 0 || networkStopped()) return;
-            var snapshot = quoteSnapshot(priorDay, provider, key, closes);
+            var snapshot = quoteSnapshot(missingDay, provider, key, closes);
             synchronized (QUOTE_LOCK) {
                 if (networkStopped()) return;
-                writeSnapshot(priorFile, snapshot);
+                // Never overwrite the immediate comparison snapshot with an older history-only fill.
+                if (missingDay.equals(priorDay)) writeSnapshot(priorFile, snapshot);
                 retainHistory(context, snapshot);
             }
         } catch (IOException | JSONException unavailable) {
-            // Keep the current session available for financial screening and retry the prior close next run.
+            DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                    "米国終値の履歴補完保留 " + missingDay + " · " + unavailable.getClass().getSimpleName());
         }
     }
 
@@ -1007,6 +1009,11 @@ public final class UsDailyWorker extends Worker {
     }
 
     static String fetchText(String address, String key, Context owner) throws IOException, JSONException {
+        return fetchText(address, key, owner, false);
+    }
+
+    private static String fetchText(String address, String key, Context owner, boolean dailyDolt)
+            throws IOException, JSONException {
         var url = new URL(address);
         boolean sec = SecAccess.isSecHost(url.getHost());
         // Never impersonate a generic bot or send an invented address to EDGAR.
@@ -1014,9 +1021,9 @@ public final class UsDailyWorker extends Worker {
                 ? "" : SecAccess.contact(owner)) : "";
         var connection = MarketNetwork.open(url);
         try {
-            connection.setConnectTimeout(15_000);
-            connection.setReadTimeout("www.dolthub.com".equalsIgnoreCase(url.getHost())
-                    ? 60_000 : 30_000);
+            connection.setConnectTimeout(dailyDolt ? 9_000 : 15_000);
+            connection.setReadTimeout(dailyDolt ? 18_000
+                    : "www.dolthub.com".equalsIgnoreCase(url.getHost()) ? 60_000 : 30_000);
             connection.setInstanceFollowRedirects(false);
             if (!key.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + key);
             if (sec) {
@@ -1034,9 +1041,19 @@ public final class UsDailyWorker extends Worker {
                 connection.setRequestProperty("Accept", "application/json, text/plain, */*");
             }
             int code = MarketNetwork.response(connection);
-            if (code != 200) throw new HttpStatus(code);
+            String type = dailyDolt ? MarketNetwork.header(connection, "Content-Type") : null;
+            String format = type == null ? "missing" : type.toLowerCase(java.util.Locale.ROOT).contains("json")
+                    ? "json" : type.toLowerCase(java.util.Locale.ROOT).contains("html") ? "html" : "other";
+            if (code != 200) {
+                if (dailyDolt) DiagnosticLog.record(owner, DiagnosticLog.Area.US_CLOSE,
+                        "DoltHub日次 HTTP " + code + " · MIME " + format);
+                throw new HttpStatus(code);
+            }
             try (var input = MarketNetwork.input(connection)) {
-                return readText(input);
+                var body = readText(input);
+                if (dailyDolt) DiagnosticLog.record(owner, DiagnosticLog.Area.US_CLOSE, "DoltHub日次 HTTP "
+                        + code + " · MIME " + format + " · 本文 " + body.getBytes(StandardCharsets.UTF_8).length + " B");
+                return body;
             } catch (java.net.SocketTimeoutException timeout) {
                 if (sec) throw new SecPayloadTimeout(timeout);
                 throw timeout;

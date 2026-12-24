@@ -28,20 +28,35 @@ final class UsDoltCloses {
     }
 
     static JSONArray fetch(LocalDate day, Download download) throws IOException, JSONException {
+        return fetch(day, download, false);
+    }
+
+    static JSONArray fetchVerifiedSession(LocalDate day, Download download) throws IOException, JSONException {
+        return fetch(day, download, true);
+    }
+
+    private static JSONArray fetch(LocalDate day, Download download, boolean boundedSession)
+            throws IOException, JSONException {
         String filter = " FROM ohlcv WHERE date = '" + day + "' AND close > 0";
-        String manifestQuery = "SELECT DOLT_HASHOF('HEAD') AS revision, COUNT(*) AS n" + filter;
-        JSONArray manifest;
-        try {
-            manifest = query(download, manifestQuery);
-        } catch (SocketTimeoutException timeout) {
-            manifest = query(download, manifestQuery);
+        String revision;
+        String countText;
+        if (boundedSession) {
+            revision = query(download, "SELECT DOLT_HASHOF('HEAD') AS revision").getJSONObject(0).getString("revision");
+            if (!revision.matches("[0-9a-v]{32}")) throw new JSONException("Invalid Dolt revision");
+            var count = query(download, "SELECT COUNT(*) AS n FROM ohlcv AS OF '" + revision
+                    + "' WHERE date = '" + day + "' AND close > 0");
+            if (count.length() != 1) throw new JSONException("Unexpected Dolt close count");
+            countText = count.getJSONObject(0).getString("n");
+        } else {
+            String manifestQuery = "SELECT DOLT_HASHOF('HEAD') AS revision, COUNT(*) AS n" + filter;
+            JSONArray manifest;
+            try { manifest = query(download, manifestQuery); }
+            catch (SocketTimeoutException timeout) { manifest = query(download, manifestQuery); }
+            if (manifest.length() != 1) throw new JSONException("Unexpected Dolt close manifest");
+            JSONObject summary = manifest.getJSONObject(0);
+            revision = summary.getString("revision");
+            countText = summary.getString("n");
         }
-        if (manifest.length() != 1) {
-            throw new JSONException("Unexpected Dolt close manifest");
-        }
-        JSONObject summary = manifest.getJSONObject(0);
-        String revision = summary.getString("revision");
-        String countText = summary.getString("n");
         if (!revision.matches("[0-9a-v]{32}") || !countText.matches("[0-9]{1,5}")) {
             throw new JSONException("Invalid Dolt revision or row count");
         }
@@ -54,7 +69,7 @@ final class UsDoltCloses {
         String select = "SELECT act_symbol AS symbol, date AS trading_date, close" + pinnedFilter;
         int pageSize = PAGE_SIZE;
         String lastSymbol = null;
-        boolean useCursor = false;
+        boolean useCursor = boundedSession;
         for (int offset = 0; offset < total;) {
             int expected = Math.min(pageSize, total - offset);
             JSONArray rows;
@@ -79,7 +94,7 @@ final class UsDoltCloses {
                 }
             }
             if (rows.length() != expected) {
-                throw new JSONException("Incomplete Dolt close page");
+                throw new PartialClose(expected, rows.length(), offset, total);
             }
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.getJSONObject(i);
@@ -271,6 +286,17 @@ final class UsDoltCloses {
         return result;
     }
 
+    static final class PartialClose extends JSONException {
+        PartialClose(int expected, int received, int verified, int total) {
+            super("expected_page=" + expected + " received_page=" + received
+                    + " verified_rows=" + verified + " declared_total=" + total);
+        }
+    }
+
+    static final class QueryFailure extends JSONException {
+        QueryFailure(String kind) { super(kind); }
+    }
+
     private static JSONArray query(Download download, String sql)
             throws IOException, JSONException {
         var data = download.get(URL + "?q=" + URLEncoder.encode(sql, StandardCharsets.UTF_8.name()));
@@ -278,7 +304,9 @@ final class UsDoltCloses {
             if ("Timeout".equals(data.optString("query_execution_status"))) {
                 throw new SocketTimeoutException("Dolt close query timed out");
             }
-            throw new JSONException("Dolt close query did not succeed");
+            String status = data.optString("query_execution_status");
+            throw new QueryFailure(status.isEmpty() ? "query_status_missing"
+                    : "Error".equalsIgnoreCase(status) ? "query_error" : "query_status_unexpected");
         }
         return data.getJSONArray("rows");
     }
