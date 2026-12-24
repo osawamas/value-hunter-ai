@@ -85,11 +85,12 @@ public final class IntradayWatchWorker extends Worker {
 
     static void resumeJapan(Context context) {
         var local = Instant.now().atZone(IntradayMarketData.TOKYO);
-        if ((!lunchWindow(local) && !afternoonWindow(local)) || !JpxWatchWorker.enabled(context)
-                || !EdinetCredentials.stored(context, IntradayMarketData.STOCKDIO)) return;
         var state = ScanWorker.prefs(context);
+        boolean retryLunch = lunchRecheckDue(state, local);
+        if ((!lunchWindow(local) && !afternoonWindow(local) && !retryLunch)
+                || !JpxWatchWorker.enabled(context) || !EdinetCredentials.stored(context, IntradayMarketData.STOCKDIO)) return;
         String checkpoint = afternoonWindow(local) ? "intraday-jpx-stockdio-pm-day" : "intraday-jpx-day";
-        if (local.toLocalDate().toString().equals(state.getString(checkpoint, ""))) return;
+        if (!retryLunch && local.toLocalDate().toString().equals(state.getString(checkpoint, ""))) return;
         var request = new OneTimeWorkRequest.Builder(IntradayWatchWorker.class)
                 .setInputData(new Data.Builder().putString("market", JAPAN).build())
                 .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
@@ -114,7 +115,9 @@ public final class IntradayWatchWorker extends Worker {
         boolean japan = JAPAN.equals(market);
         var now = Instant.now();
         if (!japan) scheduleUsOpening(context, now);
-        if (japan && (!JpxWatchWorker.enabled(context) || !(lunchWindow(now.atZone(IntradayMarketData.TOKYO)) || afternoonWindow(now.atZone(IntradayMarketData.TOKYO)))))
+        var local = now.atZone(IntradayMarketData.TOKYO);
+        if (japan && (!JpxWatchWorker.enabled(context)
+                || !(lunchWindow(local) || afternoonWindow(local) || lunchRecheckDue(state, local))))
             return Result.success();
         if (!japan && (!state.getBoolean("alpaca-intraday-enabled", true) || !usWindow(now))) return Result.success();
         boolean configured = japan ? EdinetCredentials.stored(context, IntradayMarketData.STOCKDIO)
@@ -161,7 +164,7 @@ public final class IntradayWatchWorker extends Worker {
             meter.close();
             lock.unlock();
             log(context, market, "取得終了UTC " + Instant.now() + " · 処理時間 " + Duration.between(now, Instant.now()).toMillis() + " ms · 受信本文 " + meter.bytes + " B");
-            String next = japan ? "15分周期 · 取引日11:55〜12:29・15:50〜23:59"
+            String next = japan ? "15分周期 · 取引日11:55〜12:29・15:50〜23:59 · 前場の確認待ちは午後に再照合"
                     : US_INTERVAL + "分周期 · 米国通常取引時間と引け後90分まで";
             log(context, market, "次回実行予定（WorkManagerの目安） " + next);
         }
@@ -186,10 +189,26 @@ public final class IntradayWatchWorker extends Worker {
                 && !time.toLocalTime().isBefore(LocalTime.of(15, 50));
     }
 
+    private static boolean lunchRecheckDue(SharedPreferences state, ZonedDateTime local) {
+        return lunchRecheckDue(local, state.getString("intraday-jpx-day", ""),
+                state.getString("intraday-jpx-am-price-complete", ""), state.getLong("intraday-jpx-am-recheck-at", 0));
+    }
+
+    static boolean lunchRecheckDue(ZonedDateTime local, String savedDay, String verifiedDay, long lastAttempt) {
+        String day = local.toLocalDate().toString();
+        return !local.toLocalTime().isBefore(LocalTime.of(14, 40))
+                && day.equals(savedDay) && !day.equals(verifiedDay)
+                && local.toInstant().toEpochMilli() - lastAttempt >= TimeUnit.HOURS.toMillis(1);
+    }
+
     private void runJapan(Context context, SharedPreferences state, Instant now) throws Exception {
         var local = now.atZone(IntradayMarketData.TOKYO);
         boolean afternoon = afternoonWindow(local);
-        if (!JpxWatchWorker.enabled(context) || (!afternoon && !lunchWindow(local))) return;
+        if (!JpxWatchWorker.enabled(context)) return;
+        if (!afternoon && !lunchWindow(local)) {
+            recheckJapanLunch(context, state, local);
+            return;
+        }
         var day = local.toLocalDate();
         var finish = day.atTime(afternoon ? LocalTime.of(15, 30) : LocalTime.of(11, 30))
                 .atZone(IntradayMarketData.TOKYO).toInstant();
@@ -197,9 +216,11 @@ public final class IntradayWatchWorker extends Worker {
         String label = afternoon ? "後場速報" : "前場速報";
         String last = afternoon ? "intraday-jpx-stockdio-pm-day" : "intraday-jpx-day";
         String key = EdinetCredentials.load(context, IntradayMarketData.STOCKDIO);
-        if (key.isEmpty() || day.toString().equals(state.getString(last, ""))) return;
-
-
+        if (key.isEmpty()) return;
+        if (day.toString().equals(state.getString(last, ""))) {
+            if (afternoon) recheckJapanLunch(context, state, local);
+            return;
+        }
         var universe = JpxStockUniverse.load(context).forTradingDay(day,
                 JpxStockUniverse.listings(), JpxStockUniverse.delistings());
         if (stopped()) return;
@@ -240,12 +261,12 @@ public final class IntradayWatchWorker extends Worker {
         try {
             priceAlerts = priceBulletin(context, latest, previous, rights, afternoon);
         } catch (java.io.IOException | org.json.JSONException | NumberFormatException invalidBaseline) {
-            priceAlerts = new PriceBulletin(0, 0, 0, false);
+            priceAlerts = new PriceBulletin(0, 0, 0, false, false);
             log(context, JAPAN, label + " 株価比較の基準を確認できず");
         }
-        snapshot.put("price_compared", priceAlerts.compared()).put("prior_close_compared", priceAlerts.priorCompared())
-                .put("price_candidates", priceAlerts.candidates())
-                .put("price_posted", priceAlerts.posted());
+        writePriceBulletin(snapshot, priceAlerts);
+        if (!afternoon && priceAlerts.priorReady() && !stopped())
+            edit.putString("intraday-jpx-am-price-complete", day.toString());
         if (priceAlerts.posted() && afternoon)
             edit.putString("intraday-jpx-pm-rapid", day.toString());
         if (!edit.commit()) throw new java.io.IOException("Intraday state write");
@@ -289,7 +310,46 @@ public final class IntradayWatchWorker extends Worker {
                 + "銘柄／投稿 " + (priceAlerts.posted() ? 1 : 0) + "件");
     }
 
-    private record PriceBulletin(int compared, int priorCompared, int candidates, boolean posted) {}
+    private void recheckJapanLunch(Context context, SharedPreferences state, ZonedDateTime local) throws Exception {
+        if (stopped() || !lunchRecheckDue(state, local)) return;
+        var day = local.toLocalDate();
+        var snapshot = DevelopmentDiagnostics.read(context.getNoBackupFilesDir(), JP_MORNING, 2 * 1024 * 1024);
+        if (snapshot == null || !day.toString().equals(snapshot.optString("day"))) return;
+        if (snapshot.optBoolean("price_posted") || snapshot.optBoolean("prior_close_ready")) {
+            state.edit().putString("intraday-jpx-am-price-complete", day.toString()).apply();
+            return;
+        }
+        state.edit().putLong("intraday-jpx-am-recheck-at", local.toInstant().toEpochMilli()).apply();
+        var universe = JpxStockUniverse.load(context).forTradingDay(day,
+                JpxStockUniverse.listings(), JpxStockUniverse.delistings());
+        var values = snapshot.getJSONObject("quotes");
+        var quotes = new HashMap<String, JpxCloseTable.Sessions>();
+        for (var codes = values.keys(); codes.hasNext();) {
+            String code = codes.next();
+            if (!universe.codes().contains(code)) continue;
+            var price = new BigDecimal(values.getJSONArray(code).getString(0));
+            if (price.signum() > 0) quotes.put(code, new JpxCloseTable.Sessions(price, null));
+        }
+        if (quotes.isEmpty()) return;
+        var previous = cachedOfficial(context, JpxTradingDays.onOrBefore(day.minusDays(1)), universe);
+        var report = new JpxDailyCheck.Report(day, "Stockdio", quotes, Set.of(), "stockdio-AM", universe);
+        var result = priceBulletin(context, report, previous, JpxShareRights.cached(context), false);
+        if (stopped() && !result.posted()) return;
+        writePriceBulletin(snapshot, result);
+        snapshot.put("price_rechecked_at", Instant.now().toString());
+        UsDailyWorker.writeSnapshot(japanFile(context), snapshot);
+        if (result.priorReady()) state.edit().putString("intraday-jpx-am-price-complete", day.toString()).apply();
+        log(context, JAPAN, "前場速報の再照合 · 前日比 " + result.priorCompared()
+                + "銘柄 · 投稿 " + (result.posted() ? 1 : 0) + "件");
+    }
+
+    private record PriceBulletin(int compared, int priorCompared, int candidates, boolean posted, boolean priorReady) {}
+
+    private static void writePriceBulletin(JSONObject snapshot, PriceBulletin bulletin) throws org.json.JSONException {
+        snapshot.put("price_compared", bulletin.compared()).put("prior_close_compared", bulletin.priorCompared())
+                .put("price_candidates", bulletin.candidates()).put("price_posted", bulletin.posted())
+                .put("prior_close_ready", bulletin.priorReady());
+    }
 
     private PriceBulletin priceBulletin(Context context, JpxDailyCheck.Report latest, JpxDailyCheck.Report previous,
                                         JpxShareRights rights, boolean afternoon) throws Exception {
@@ -332,9 +392,9 @@ public final class IntradayWatchWorker extends Worker {
                     + (versusPrior ? " · 前日後場比 −8%以上" : ""));
         }
         boolean posted = !stopped() && !rapid.isEmpty()
-                && !(afternoon && latest.date().equals(MarketFreshness.JPX.day(ScanWorker.prefs(context)))) && postRapid(context, afternoon ? 6244 : 6243,
+                && !latest.date().equals(MarketFreshness.JPX.day(ScanWorker.prefs(context))) && postRapid(context, afternoon ? 6244 : 6243,
                 "東証 " + (afternoon ? "後場速報" : "前場速報") + "の株価急落", rapid);
-        return new PriceBulletin(afternoon ? compared : priorCompared, priorCompared, rapid.size(), posted);
+        return new PriceBulletin(afternoon ? compared : priorCompared, priorCompared, rapid.size(), posted, scope != null);
     }
 
     static void compareJapanAfternoon(Context context, JpxDailyCheck.Report report) {

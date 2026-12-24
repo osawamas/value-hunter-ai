@@ -72,6 +72,21 @@ public class IntradayMarketDataTest {
         assertFalse(IntradayWatchWorker.afternoonWindow(day.plusDays(1).atStartOfDay(IntradayMarketData.TOKYO)));
     }
 
+    @Test public void rechecksSavedMorningAfterRightsPublicationWithoutReusingYesterday() {
+        var day = LocalDate.of(2026, 12, 24);
+        var noon = day.atTime(12, 20).atZone(IntradayMarketData.TOKYO);
+        var afternoon = day.atTime(14, 45).atZone(IntradayMarketData.TOKYO);
+        var date = day.toString();
+        assertFalse(IntradayWatchWorker.lunchRecheckDue(noon, date, "", 0));
+        assertTrue(IntradayWatchWorker.lunchRecheckDue(afternoon, date, "", 0));
+        assertFalse(IntradayWatchWorker.lunchRecheckDue(afternoon, date, date, 0));
+        assertFalse(IntradayWatchWorker.lunchRecheckDue(afternoon.plusDays(1), date, "", 0));
+        assertFalse(IntradayWatchWorker.lunchRecheckDue(afternoon.plusMinutes(59), date, "",
+                afternoon.toInstant().toEpochMilli()));
+        assertTrue(IntradayWatchWorker.lunchRecheckDue(afternoon.plusHours(1), date, "",
+                afternoon.toInstant().toEpochMilli()));
+    }
+
     @Test public void morningFallbackIsNotAnOfficialAfternoonPrice() {
         var report = new JpxDailyCheck.Report(LocalDate.of(2026,12,18), "JPX",
                 java.util.Map.of("7203", new JpxCloseTable.Sessions(new java.math.BigDecimal("100"), null)), Set.of());
