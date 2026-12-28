@@ -809,9 +809,19 @@ final class NotificationDeliveryProbe {
             setCredential(instrumentation, "Stockdio App Key", stockdio);
             setCredential(instrumentation, "Alpaca Key ID", id);
             setCredential(instrumentation, "Alpaca Secret", secret);
+            if (shell(instrumentation, "dumpsys input_method").contains("mInputShown=true"))
+                shell(instrumentation, "input keyevent KEYCODE_BACK");
+            instrumentation.waitForIdleSync();
             clickText(instrumentation, "保存・接続テスト");
-            require(await(() -> findDialogText(instrumentation, "Stockdio 応答確認済み · Alpaca IEX応答確認済み") != null),
-                    "Mock connection test did not confirm both providers");
+            boolean confirmed = await(() -> findDialogText(instrumentation, "Stockdio 応答確認済み · Alpaca IEX応答確認済み") != null);
+            if (!confirmed) {
+                // Report only known status labels, never the credential dialog or editable fields.
+                var states = java.util.List.of("保存・接続を確認中", "キーの形式を確認してください", "キーの保存に失敗しました",
+                        "通信を許可すると接続試験できます", "応答を確認できず", "未設定", "保存済み");
+                var visibleStatus = states.stream().filter(label -> findDialogText(instrumentation, label) != null)
+                        .collect(java.util.stream.Collectors.toList());
+                throw new AssertionError("Mock connection test did not confirm both providers: " + visibleStatus);
+            }
             String log = DiagnosticLog.read(context);
             require(!log.contains(stockdio) && !log.contains(id) && !log.contains(secret),
                     "Diagnostics contain credential material");

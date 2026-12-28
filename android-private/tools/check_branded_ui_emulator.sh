@@ -99,23 +99,36 @@ if (( PROBE_API >= 35 )); then
     }
     original_task=$(current_task)
     test -n "$original_task" || { adb shell dumpsys activity activities; exit 1; }
-    adb shell input keyevent KEYCODE_HOME
-    sleep 1
-    size=$(adb shell wm size | tail -1 | awk '{print $NF}' | tr -d '\r')
-    width=${size%x*}
-    height=${size#*x}
-    adb shell input swipe "$(( width / 2 ))" "$(( height * 9 / 10 ))" "$(( width / 2 ))" "$(( height / 5 ))" 350
-    adb shell uiautomator dump /sdcard/vh-launcher.xml >/dev/null
-    read -r icon_x icon_y < <(adb exec-out cat /sdcard/vh-launcher.xml | python3 -c '
+    launcher_xml=/sdcard/vh-launcher.xml
+    icon=
+    for attempt in {1..3}; do
+        adb shell input keyevent KEYCODE_HOME
+        sleep 1
+        read -r width height < <(adb exec-out screencap -p | python3 -c '
+import struct, sys
+data = sys.stdin.buffer.read()
+assert data[:8] == b"\x89PNG\r\n\x1a\n"
+print(*struct.unpack(">II", data[16:24]))
+')
+        adb shell input swipe "$(( width / 2 ))" "$(( height * 9 / 10 ))" "$(( width / 2 ))" "$(( height / 5 ))" 350
+        adb shell rm -f "$launcher_xml"
+        if ! timeout 12 adb shell uiautomator dump "$launcher_xml" >/dev/null ||
+                ! adb exec-out cat "$launcher_xml" >brand-ui-artifacts/launcher-drawer.xml; then
+            continue
+        fi
+        if icon=$(python3 -c '
 import re, sys, xml.etree.ElementTree as ET
-for n in ET.parse(sys.stdin).iter("node"):
+for n in ET.parse(sys.argv[1]).iter("node"):
     if n.get("text") == "他力本願寺VH" or n.get("content-desc") == "他力本願寺VH":
         x1,y1,x2,y2=map(int,re.findall(r"\d+", n.attrib["bounds"]))
-        print((x1+x2)//2, (y1+y2)//2)
-        break
-else:
-    sys.exit("Launcher icon missing from app drawer")
-')
+        if x2 > x1 and y2 > y1:
+            print((x1+x2)//2, (y1+y2)//2)
+            sys.exit(0)
+sys.exit(1)
+' brand-ui-artifacts/launcher-drawer.xml); then break; fi
+    done
+    test -n "$icon" || { echo 'Launcher icon missing from app drawer' >&2; exit 1; }
+    read -r icon_x icon_y <<< "$icon"
     before=$(adb logcat -d -s 'VhCinematic:I' | grep -c 'MainActivity task=.* open ')
     adb shell input tap "$icon_x" "$icon_y"
     sleep 7
