@@ -47,9 +47,42 @@ final class UsDailyCloses {
     static LocalDate mostRecentEligibleDay(Instant now) {
         var eastern = now.atZone(NEW_YORK);
         LocalDate today = eastern.toLocalDate();
-        // Use the regular close as a conservative boundary on shortened sessions too.
-        return onOrBeforeTradingDay(eastern.toLocalTime().isBefore(LocalTime.of(16, 0))
+        return onOrBeforeTradingDay(eastern.toLocalTime().isBefore(regularClose(today))
                 ? today.minusDays(1) : today);
+    }
+
+    static LocalTime regularClose(LocalDate day) {
+        boolean afterThanksgiving = day.getMonthValue() == 11 && day.getDayOfWeek() == DayOfWeek.FRIDAY
+                && day.getDayOfMonth() >= 23 && day.getDayOfMonth() <= 29;
+        boolean early = afterThanksgiving || day.getMonthValue() == 7 && day.getDayOfMonth() == 3
+                || day.getMonthValue() == 12 && day.getDayOfMonth() == 24;
+        return LocalTime.of(early ? 13 : 16, 0);
+    }
+
+    static java.util.List<LocalDate> backfillSessions(LocalDate target) {
+        var sessions = new java.util.TreeSet<LocalDate>(java.util.Comparator.reverseOrder());
+        var previous = target;
+        for (int offset = 0; offset < 7; offset++) {
+            previous = onOrBeforeTradingDay(previous.minusDays(1));
+            sessions.add(previous);
+        }
+        for (int number = 22; number <= 24; number++) {
+            var missing = LocalDate.of(2026, 12, number);
+            if (missing.isBefore(target) && !missing.isBefore(target.minusDays(45))) sessions.add(missing);
+        }
+        return java.util.List.copyOf(sessions);
+    }
+
+    static Instant massiveBasicPublishedAt(LocalDate session) {
+        return session.atTime(20, 15).atZone(NEW_YORK).toInstant();
+    }
+
+    static boolean knownSource(String source, Object adjusted) {
+        return UsDoltCloses.SOURCE.equals(source) || MASSIVE_SOURCE.equals(source) && Boolean.FALSE.equals(adjusted);
+    }
+
+    static String priceDefinition(String source) {
+        return MASSIVE_SOURCE.equals(source) ? "unadjusted_grouped_daily_aggregate" : "dolthub_ohlcv_close";
     }
 
     static JSONArray parse(JSONObject payload, LocalDate day) throws JSONException {

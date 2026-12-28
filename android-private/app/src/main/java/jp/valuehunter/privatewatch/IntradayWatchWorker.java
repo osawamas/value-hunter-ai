@@ -63,7 +63,8 @@ public final class IntradayWatchWorker extends Worker {
         var request = new OneTimeWorkRequest.Builder(IntradayWatchWorker.class)
                 .setInitialDelay(Duration.between(now, proposed).toMillis(), TimeUnit.MILLISECONDS)
                 .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
-                .setInputData(new Data.Builder().putString("market", "us").build()).build();
+                .setInputData(new Data.Builder().putString("market", "us")
+                        .putLong("not_before_ms", proposed.toEpochMilli()).build()).build();
         WorkManager.getInstance(context).enqueueUniqueWork("intraday-us-open-" + day, ExistingWorkPolicy.KEEP, request);
     }
 
@@ -138,9 +139,12 @@ public final class IntradayWatchWorker extends Worker {
         var power = context.getSystemService(android.os.PowerManager.class);
         var usage = context.getSystemService(android.app.usage.UsageStatsManager.class);
         int bucket = android.os.Build.VERSION.SDK_INT >= 28 && usage != null ? usage.getAppStandbyBucket() : -1;
+        long notBefore = getInputData().getLong("not_before_ms", 0);
         log(context, market, "日中監視開始 " + now + " · 前回開始から "
                 + (lastStart == 0 ? "未記録" : Duration.between(Instant.ofEpochMilli(lastStart), now).toMinutes() + "分")
                 + " · 再試行 " + getRunAttemptCount() + " · 接続制約 " + constraintsLabel()
+                + (notBefore == 0 ? "" : " · 補助予約 " + Instant.ofEpochMilli(notBefore)
+                    + " · 遅延 " + Math.max(0, now.toEpochMilli() - notBefore) / 1000 + "秒")
                 + " · Doze " + (power != null && power.isDeviceIdleMode()) + " · Standby bucket " + bucket);
         var meter = new MarketNetwork.ResponseMeter();
         try {
@@ -203,12 +207,22 @@ public final class IntradayWatchWorker extends Worker {
 
     private void runJapan(Context context, SharedPreferences state, Instant now) throws Exception {
         var local = now.atZone(IntradayMarketData.TOKYO);
-        boolean afternoon = afternoonWindow(local);
-        if (!JpxWatchWorker.enabled(context)) return;
-        if (!afternoon && !lunchWindow(local)) {
-            recheckJapanLunch(context, state, local);
-            return;
+        try {
+            runJapanSession(context, state, local);
+        } finally {
+            if (lunchRecheckDue(state, local) && !stopped()) {
+                try {
+                    recheckJapanLunch(context, state, local);
+                } catch (Exception unavailable) {
+                    log(context, JAPAN, "前場速報再照合を保留 · " + unavailable.getClass().getSimpleName());
+                }
+            }
         }
+    }
+
+    private void runJapanSession(Context context, SharedPreferences state, ZonedDateTime local) throws Exception {
+        boolean afternoon = afternoonWindow(local);
+        if (!JpxWatchWorker.enabled(context) || !afternoon && !lunchWindow(local)) return;
         var day = local.toLocalDate();
         var finish = day.atTime(afternoon ? LocalTime.of(15, 30) : LocalTime.of(11, 30))
                 .atZone(IntradayMarketData.TOKYO).toInstant();
@@ -217,10 +231,7 @@ public final class IntradayWatchWorker extends Worker {
         String last = afternoon ? "intraday-jpx-stockdio-pm-day" : "intraday-jpx-day";
         String key = EdinetCredentials.load(context, IntradayMarketData.STOCKDIO);
         if (key.isEmpty()) return;
-        if (day.toString().equals(state.getString(last, ""))) {
-            if (afternoon) recheckJapanLunch(context, state, local);
-            return;
-        }
+        if (day.toString().equals(state.getString(last, ""))) return;
         var universe = JpxStockUniverse.load(context).forTradingDay(day,
                 JpxStockUniverse.listings(), JpxStockUniverse.delistings());
         if (stopped()) return;
@@ -261,7 +272,7 @@ public final class IntradayWatchWorker extends Worker {
         try {
             priceAlerts = priceBulletin(context, latest, previous, rights, afternoon);
         } catch (java.io.IOException | org.json.JSONException | NumberFormatException invalidBaseline) {
-            priceAlerts = new PriceBulletin(0, 0, 0, false, false);
+            priceAlerts = new PriceBulletin(0, 0, 0, false, false, 0, 0);
             log(context, JAPAN, label + " 株価比較の基準を確認できず");
         }
         writePriceBulletin(snapshot, priceAlerts);
@@ -343,12 +354,14 @@ public final class IntradayWatchWorker extends Worker {
                 + "銘柄 · 投稿 " + (result.posted() ? 1 : 0) + "件");
     }
 
-    private record PriceBulletin(int compared, int priorCompared, int candidates, boolean posted, boolean priorReady) {}
+    private record PriceBulletin(int compared, int priorCompared, int candidates, boolean posted, boolean priorReady,
+                                 int rightsPending, int rightsExcluded) {}
 
     private static void writePriceBulletin(JSONObject snapshot, PriceBulletin bulletin) throws org.json.JSONException {
         snapshot.put("price_compared", bulletin.compared()).put("prior_close_compared", bulletin.priorCompared())
                 .put("price_candidates", bulletin.candidates()).put("price_posted", bulletin.posted())
-                .put("prior_close_ready", bulletin.priorReady());
+                .put("prior_close_ready", bulletin.priorReady()).put("prior_close_rights_pending", bulletin.rightsPending())
+                .put("prior_close_rights_excluded", bulletin.rightsExcluded());
     }
 
     private PriceBulletin priceBulletin(Context context, JpxDailyCheck.Report latest, JpxDailyCheck.Report previous,
@@ -358,6 +371,7 @@ public final class IntradayWatchWorker extends Worker {
         var rapid = new ArrayList<String>();
         int compared = 0;
         int priorCompared = 0;
+        int rightsPending = 0, rightsExcluded = 0;
         var scope = previous == null || stopped() ? null
                 : JpxRapidEvidence.refresh().excluded(previous.date(), latest.date());
         log(context, JAPAN, "速報比較の資料 · 前取引日公式終値 "
@@ -379,12 +393,13 @@ public final class IntradayWatchWorker extends Worker {
                 }
             }
             boolean versusPrior = false;
-            if (scope != null && !scope.contains(code)
-                    && rights.firstChange(code, previous.date(), latest.date()) == null) {
-                var base = previous.close(code);
-                if (base != null) {
+            if (previous != null && previous.close(code) != null) {
+                if (rights.firstUnadjustedChange(code, previous.date(), latest.date(), List.of()) != null
+                        || scope != null && scope.contains(code)) rightsExcluded++;
+                else if (scope == null) rightsPending++;
+                else {
                     priorCompared++;
-                    versusPrior = price.compareTo(base.multiply(new BigDecimal("0.92"))) <= 0;
+                    versusPrior = price.compareTo(previous.close(code).multiply(new BigDecimal("0.92"))) <= 0;
                 }
             }
             if (versusMorning || versusPrior) rapid.add(code
@@ -394,7 +409,8 @@ public final class IntradayWatchWorker extends Worker {
         boolean posted = !stopped() && !rapid.isEmpty()
                 && !latest.date().equals(MarketFreshness.JPX.day(ScanWorker.prefs(context))) && postRapid(context, afternoon ? 6244 : 6243,
                 "東証 " + (afternoon ? "後場速報" : "前場速報") + "の株価急落", rapid);
-        return new PriceBulletin(afternoon ? compared : priorCompared, priorCompared, rapid.size(), posted, scope != null);
+        return new PriceBulletin(afternoon ? compared : priorCompared, priorCompared, rapid.size(), posted,
+                scope != null, rightsPending, rightsExcluded);
     }
 
     static void compareJapanAfternoon(Context context, JpxDailyCheck.Report report) {
@@ -447,32 +463,46 @@ public final class IntradayWatchWorker extends Worker {
             var preview = DevelopmentDiagnostics.read(directory, JP_AFTERNOON, 2 * 1024 * 1024);
             if (preview == null || !official.date().toString().equals(preview.optString("day"))) return;
             var quotes = preview.getJSONObject("quotes");
-            int matched = 0, different = 0;
+            int matched = 0, different = 0, early = 0, numeric = 0;
             var discrepancies = new JSONArray();
             for (var symbol = quotes.keys(); symbol.hasNext();) {
                 String code = symbol.next();
                 var sessions = official.quotes().get(code);
                 if (sessions == null || sessions.afternoon() == null || official.ambiguous().contains(code)) continue;
                 var sample = quotes.getJSONArray(code);
-                if (sessions.afternoon().compareTo(new BigDecimal(sample.getString(0))) == 0) {
+                var price = new BigDecimal(sample.getString(0));
+                if (sessions.afternoon().compareTo(price) == 0) {
                     matched++;
                 } else {
                     different++;
                     var when = Instant.parse(sample.getString(1)).atZone(IntradayMarketData.TOKYO);
+                    String reason = jpxPriceDifference(when.toLocalTime(), price, sessions.afternoon());
+                    if ("trade_before_close".equals(reason)) early++;
+                    if ("numeric_representation_candidate".equals(reason)) numeric++;
                     discrepancies.put(new JSONObject().put("code", code).put("stockdio_jpy", sample.getString(0))
                             .put("last_trade_utc", sample.getString(1)).put("official_jpy", sessions.afternoon().toPlainString())
-                            .put("observation", when.toLocalTime().isBefore(LocalTime.of(15, 30))
-                                    ? "trade_before_close" : "closing_timestamp_price_difference"));
+                            .put("difference_jpy", price.subtract(sessions.afternoon()).toPlainString())
+                            .put("observation", reason));
                 }
             }
             var audit = new JSONObject().put("day", official.date().toString()).put("edition", official.edition())
                     .put("preview_count", quotes.length()).put("matched", matched).put("different", different)
+                    .put("trade_before_close", early).put("numeric_representation_candidates", numeric)
                     .put("official_unavailable", quotes.length() - matched - different).put("discrepancies", discrepancies);
             UsDailyWorker.writeSnapshot(new AtomicFile(new File(directory, "jpx-intraday-pm-reconciliation.json")), audit);
             log(context, JAPAN, "Stockdio後場速報とJPX公式照合 · 一致 " + matched + " · 差異 " + different);
         } catch (Exception unavailable) {
             log(context, JAPAN, "後場速報の照合保留 · " + unavailable.getClass().getSimpleName());
         }
+    }
+
+    static String jpxPriceDifference(LocalTime time, BigDecimal sample, BigDecimal official) {
+        if (time.isBefore(LocalTime.of(15, 30))) return "trade_before_close";
+        double value = official.doubleValue();
+        if (Double.isFinite(value) && value > 0 && sample.subtract(official).abs()
+                .compareTo(BigDecimal.valueOf(2 * Math.ulp(value))) <= 0)
+            return "numeric_representation_candidate";
+        return "closing_timestamp_price_difference";
     }
 
     static Set<String> jpReceipts(SharedPreferences state, LocalDate day) {
@@ -713,9 +743,19 @@ public final class IntradayWatchWorker extends Worker {
             var unique = new TreeSet<>(observed.keySet());
             var lastSeen = new JSONObject();
             var runs = new JSONArray();
+            long maxRunGap = 0, maxBarGap = 0;
             if (prior != null) {
                 var old = prior.getJSONArray("runs");
                 if (session.equals(prior.optString("session"))) {
+                    maxRunGap = prior.optLong("max_run_start_interval_seconds");
+                    maxBarGap = prior.optLong("max_symbol_bar_interval_seconds");
+                    Instant lastStart = null;
+                    for (int i = 0; i < old.length(); i++) {
+                        var start = Instant.parse(old.getJSONObject(i).getString("started_utc"));
+                        if (lastStart != null) maxRunGap = Math.max(maxRunGap, Duration.between(lastStart, start).getSeconds());
+                        lastStart = start;
+                    }
+                    if (lastStart != null) maxRunGap = Math.max(maxRunGap, Duration.between(lastStart, now).getSeconds());
                     for (int i = Math.max(0, old.length() - 7); i < old.length(); i++) runs.put(old.get(i));
                     var savedTimes = prior.optJSONObject("observation_by_symbol");
                     if (savedTimes != null) lastSeen = savedTimes;
@@ -732,7 +772,11 @@ public final class IntradayWatchWorker extends Worker {
                 if (before != null) {
                     var old = Instant.parse(before.getString("last_bar_utc"));
                     if (!time.isAfter(old)) continue;
-                    stats.put("prior_observation_interval_seconds", Duration.between(old, time).getSeconds());
+                    long gap = Duration.between(old, time).getSeconds();
+                    long maximum = Math.max(gap, before.optLong("max_observation_interval_seconds",
+                            before.optLong("prior_observation_interval_seconds")));
+                    stats.put("prior_observation_interval_seconds", gap).put("max_observation_interval_seconds", maximum);
+                    maxBarGap = Math.max(maxBarGap, maximum);
                 }
                 lastSeen.put(symbol, stats);
             }
@@ -765,6 +809,8 @@ public final class IntradayWatchWorker extends Worker {
                     .put("uncollected", uncollected).put("failure", failure));
             UsDailyWorker.writeSnapshot(file, new JSONObject().put("session", session)
                     .put("scope_symbols", new JSONArray(scope)).put("observation_by_symbol", lastSeen)
+                    .put("feed", "iex").put("measurement_utc", measuredAt)
+                    .put("max_run_start_interval_seconds", maxRunGap).put("max_symbol_bar_interval_seconds", maxBarGap)
                     .put("observed_within_120_minutes", within120)
                     .put("observed_within_120_minutes_percent", within120 * 100.0 / scope.size())
                     .put("session_monitoring_percent", unique.size() * 100.0 / scope.size())

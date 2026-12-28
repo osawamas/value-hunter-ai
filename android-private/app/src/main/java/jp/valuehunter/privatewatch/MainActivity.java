@@ -674,6 +674,9 @@ public final class MainActivity extends Activity {
                 if (!jp.isEmpty() && saved) state.edit().remove("intraday-auth-blocked-japan").commit();
                 String result = saved ? testMarketData(context) : "キーの保存に失敗しました";
                 IntradayWatchWorker.schedule(context);
+                if (saved && EdinetCredentials.stored(context, IntradayMarketData.ALPACA_ID)
+                        && EdinetCredentials.stored(context, IntradayMarketData.ALPACA_SECRET))
+                    UsDailyWorker.scheduleProviderAudit(context);
                 runOnUiThread(() -> { status.setText(result); view.setEnabled(true); render(); });
             });
         });

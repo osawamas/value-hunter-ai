@@ -52,8 +52,11 @@ public final class UsDailyWorker extends Worker {
     private static final String STATUS = "us_massive_daily_status";
     private static final String PROVIDER = "us_daily_close_provider";
     private static final String MASSIVE = UsDailyCloses.MASSIVE_SOURCE;
-    private static final Object CHECK_LOCK = new Object();
+    private static final java.util.concurrent.locks.ReentrantLock CHECK_LOCK = new java.util.concurrent.locks.ReentrantLock();
     private static final String ARCHIVE_RECHECK_DAY = "listing_recheck_date";
+    private static final String HISTORY_BACKFILL = "us-daily-backfill";
+    private static final String DAILY_PROVIDER_AUDIT = "us-daily-provider-audit";
+    private static final String DAILY_HTTP_BACKOFF = "us_daily_http_backoff_until";
     static final String ON_WIFI = "us-daily-closes-wifi-resume";
     static final Object QUOTE_LOCK = new Object();
     static final String PRIVATE_STATUS = "us_private_sec_status";
@@ -111,9 +114,18 @@ public final class UsDailyWorker extends Worker {
     static void checkNow(Context context) {
         if (!MarketNetwork.allowed()) return;
         var request = new OneTimeWorkRequest.Builder(UsDailyWorker.class)
-                .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED)).build();
+                .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build();
         WorkManager.getInstance(context).enqueueUniqueWork(ON_WIFI, ExistingWorkPolicy.KEEP, request);
         DiagnosticLog.requested(context, DiagnosticLog.Area.US_CLOSE, "追加の更新");
+    }
+
+    static void scheduleProviderAudit(Context context) {
+        if (!MarketNetwork.allowed()) return;
+        var request = new OneTimeWorkRequest.Builder(UsDailyWorker.class)
+                .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
+                .setInputData(new androidx.work.Data.Builder().putBoolean(DAILY_PROVIDER_AUDIT, true).build()).build();
+        WorkManager.getInstance(context).enqueueUniqueWork(DAILY_PROVIDER_AUDIT, ExistingWorkPolicy.KEEP, request);
     }
 
     static void recheckSingleSessionBudget(Context context, LocalDate day) {
@@ -214,9 +226,16 @@ public final class UsDailyWorker extends Worker {
     }
 
     private Result runUpdate() {
-        synchronized (CHECK_LOCK) {
+        if (getInputData().getBoolean(DAILY_PROVIDER_AUDIT, false)) return auditDailyProvider();
+        if (!CHECK_LOCK.tryLock()) {
+            DiagnosticLog.record(getApplicationContext(), DiagnosticLog.Area.US_CLOSE,
+                    "終値の実行枠が使用中 · 待機スレッドを作らず再予約");
+            return Result.retry();
+        }
+        try {
             networkGeneration = MarketNetwork.generation();
             if (networkStopped()) return paused();
+            if (getInputData().getBoolean(HISTORY_BACKFILL, false)) return backfill();
             String singleSession = getInputData().getString("single_session_budget_day");
             if (singleSession != null) {
                 try {
@@ -234,8 +253,21 @@ public final class UsDailyWorker extends Worker {
                 return check();
             } finally {
                 MarketUpdate.US_CLOSE.finished();
+                if (getInputData().getString(ARCHIVE_RECHECK_DAY) == null && !networkStopped())
+                    scheduleBackfill(getApplicationContext());
             }
+        } finally {
+            CHECK_LOCK.unlock();
         }
+    }
+
+    private static void scheduleBackfill(Context context) {
+        var request = new OneTimeWorkRequest.Builder(UsDailyWorker.class)
+                .setInputData(new androidx.work.Data.Builder().putBoolean(HISTORY_BACKFILL, true).build())
+                .setInitialDelay(5, TimeUnit.MINUTES)
+                .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build();
+        WorkManager.getInstance(context).enqueueUniqueWork(HISTORY_BACKFILL, ExistingWorkPolicy.KEEP, request);
     }
 
     private void updateAlertOutcomes(Context context, LocalDate day) {
@@ -251,14 +283,15 @@ public final class UsDailyWorker extends Worker {
         LocalDate target = targetDay(archived, Instant.now());
         try {
             String key = readKey(context);
-            String provider = key.isEmpty() ? UsDoltCloses.SOURCE : MASSIVE;
             var file = new AtomicFile(new File(context.getNoBackupFilesDir(), "us-daily-closes.json"));
-            LocalDate previous = cachedDate(file, state, provider);
+            var retained = cachedClose(file, state);
+            LocalDate previous = retained == null ? null : retained.day();
+            if (retained != null) UsSecFinanceWorker.ensureScheduled(context);
             if (archived == null) DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
                     "終値の取得対象取引日: " + target + " · 保存済み取引日: "
                             + (previous == null ? "未確認" : previous));
             if (archived != null) {
-                if (key.isEmpty() && previous != null && archived.equals(previous.toString())) {
+                if (previous != null && UsDoltCloses.SOURCE.equals(retained.provider()) && archived.equals(previous.toString())) {
                     supplementCloses(state, file, previous);
                     UsSecFinanceWorker.ensureScheduled(context);
                 }
@@ -268,6 +301,7 @@ public final class UsDailyWorker extends Worker {
                 if (networkStopped()) return paused();
                 LocalDate day = target.minusDays(offset);
                 if (previous != null && !day.isAfter(previous)) {
+                    String provider = retained.provider();
                     boolean assess = needsValuation(state, previous, provider);
                     boolean count = needsCoverage(state, previous, provider);
                     if (assess || count) {
@@ -278,12 +312,11 @@ public final class UsDailyWorker extends Worker {
                     }
                     if (previous.equals(target)) {
                         try {
-                            if (key.isEmpty()) supplementCloses(state, file, previous);
+                            if (UsDoltCloses.SOURCE.equals(provider)) supplementCloses(state, file, previous);
                         } catch (IOException | JSONException unavailable) {
                             if (!networkStopped()) UsSecFinanceWorker.ensureScheduled(context);
                             throw unavailable;
                         }
-                        backfillPrevious(context, previous, provider, key);
                     }
                     synchronized (QUOTE_LOCK) {
                         if (!networkStopped()) {
@@ -305,7 +338,8 @@ public final class UsDailyWorker extends Worker {
                 }
                 if (!UsDailyCloses.tradingDay(day)) continue;
 
-                var closes = fetchCloses(day, key);
+                var fetched = fetchDaily(day, key, false);
+                var closes = fetched.closes();
                 if (closes.length() == 0) {
                     if (day.equals(target)) DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
                             "提供元未公開: " + day + " · 次回の定期更新で再確認");
@@ -313,7 +347,8 @@ public final class UsDailyWorker extends Worker {
                 }
                 DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
                         "提供元の終値取得: " + day + " · " + closes.length() + "銘柄");
-                var snapshot = quoteSnapshot(day, provider, key, closes);
+                String provider = fetched.provider();
+                var snapshot = quoteSnapshot(day, provider, closes);
                 if (networkStopped()) return paused();
                 synchronized (QUOTE_LOCK) {
                     if (UsPriceOnlyBudget.previousSession(day).equals(previous)) {
@@ -330,7 +365,6 @@ public final class UsDailyWorker extends Worker {
                     MarketFreshness.US_FINANCE.waiting(update, MarketFreshness.Phase.FINANCE, day);
                     markQuoteFreshness(update, day, target).apply();
                 }
-                if (day.equals(target)) backfillPrevious(context, day, provider, key);
                 UsSecFinanceWorker.ensureScheduled(context);
                 updateCoverage(state, closes, day, provider);
                 assess(state, closes, day, provider);
@@ -347,10 +381,13 @@ public final class UsDailyWorker extends Worker {
             // Preserve the HTTP status without recording an address or private key.
             DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
                     "終値の取得先がHTTP " + e.code + "を返した");
-            boolean retry = e.code == 429 || e.code >= 500;
+            boolean retry = (e.code == 429 || e.code >= 500) && getRunAttemptCount() < 2;
             report(state, "終値を取得できず（HTTP " + e.code + "）",
                     retry ? MarketFreshness.Phase.ERROR : MarketFreshness.Phase.NEXT_CHECK, target);
             return retry ? Result.retry() : Result.success();
+        } catch (DailyBackoff waiting) {
+            report(state, "終値の取得先が応答制限中 · 既存の終値を表示中", MarketFreshness.Phase.ERROR, target);
+            return Result.success();
         } catch (IOException e) {
             if (networkStopped()) return paused();
             // A retry status alone obscures the real failing method. Keep the
@@ -360,14 +397,14 @@ public final class UsDailyWorker extends Worker {
             report(state, e instanceof java.net.SocketTimeoutException
                             ? "終値の通信がタイムアウト · 再試行待ち"
                             : "終値を取得できず（通信または保存エラー）", MarketFreshness.Phase.ERROR, target);
-            return Result.retry();
+            return getRunAttemptCount() < 2 ? Result.retry() : Result.success();
         } catch (JSONException e) {
             if (networkStopped()) return paused();
             DiagnosticLog.recordError(context, DiagnosticLog.Area.US_CLOSE, "終値の配信形式・保存データ", e);
             if (e instanceof UsDoltCloses.PartialClose || e instanceof UsDoltCloses.QueryFailure)
                 DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE, "DoltHub " + e.getMessage());
             boolean retry = getRunAttemptCount() < 2;
-            var phase = e instanceof UsDoltCloses.PartialClose ? MarketFreshness.Phase.PARTIAL
+            var phase = e instanceof UsDoltCloses.PartialClose || e instanceof SmallDailySnapshot ? MarketFreshness.Phase.PARTIAL
                     : retry ? MarketFreshness.Phase.ERROR : MarketFreshness.Phase.NEXT_CHECK;
             report(state, "終値を取得できず（配信形式を要確認）", phase, target);
             return retry ? Result.retry() : Result.success();
@@ -380,17 +417,141 @@ public final class UsDailyWorker extends Worker {
                 available.isBefore(target) ? MarketFreshness.Phase.PUBLICATION : null, target);
     }
 
-    private JSONArray fetchCloses(LocalDate day, String key) throws IOException, JSONException {
-        if (!key.isEmpty()) {
-            return UsDailyCloses.parse(fetch(ENDPOINT + day + "?adjusted=false&include_otc=false", key), day);
+    private record DailyFetch(String provider, JSONArray closes) {}
+
+    private DailyFetch fetchDaily(LocalDate day, String key, boolean history) throws IOException, JSONException {
+        var context = getApplicationContext();
+        var state = ScanWorker.prefs(context);
+        if (state.getLong(DAILY_HTTP_BACKOFF, 0) > System.currentTimeMillis()) throw new DailyBackoff();
+        try {
+            return fetchDailySources(day, key, history, context);
+        } catch (HttpStatus status) {
+            if (status.code == 429 || status.code >= 500)
+                state.edit().putLong(DAILY_HTTP_BACKOFF, System.currentTimeMillis()
+                        + TimeUnit.SECONDS.toMillis(Math.max(status.retryAfterSeconds,
+                                TimeUnit.MINUTES.toSeconds(status.code == 429 ? 60 : 15)))).apply();
+            throw status;
         }
+    }
+
+    private static final class DailyBackoff extends IOException {}
+
+    private static final class SmallDailySnapshot extends JSONException {
+        SmallDailySnapshot() { super("Grouped market snapshot below minimum coverage"); }
+    }
+
+    private DailyFetch fetchDailySources(LocalDate day, String key, boolean history, Context context)
+            throws IOException, JSONException {
+        if (!key.isEmpty() && !Instant.now().isBefore(UsDailyCloses.massiveBasicPublishedAt(day))
+                && ScanWorker.prefs(context).getLong("us_massive_denied_until", 0) <= System.currentTimeMillis()) {
+            try {
+                var closes = UsDailyCloses.parse(fetch(ENDPOINT + day + "?adjusted=false&include_otc=false", key), day);
+                if (closes.length() > 0 && closes.length() < 3000) throw new SmallDailySnapshot();
+                if (closes.length() > 0) return new DailyFetch(MASSIVE, closes);
+            } catch (HttpStatus denied) {
+                if ((denied.code != 401 && denied.code != 403) || networkStopped()) throw denied;
+                ScanWorker.prefs(context).edit().putLong("us_massive_denied_until",
+                        System.currentTimeMillis() + TimeUnit.HOURS.toMillis(12)).apply();
+                DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                        "Massive Basic 公開目安後のHTTP " + denied.code + " · 既存のDoltHubデータを照会");
+            }
+        }
+        if (networkStopped()) throw new IOException("Worker stopped");
         var started = android.os.SystemClock.elapsedRealtime();
-        return UsDoltCloses.fetchVerifiedSession(day, address -> {
+        var closes = UsDoltCloses.fetchVerifiedSession(day, address -> {
             if (networkStopped()) throw new IOException("Worker stopped");
             if (android.os.SystemClock.elapsedRealtime() - started > 105_000)
                 throw new java.net.SocketTimeoutException("Dolt daily work budget elapsed");
-            return new JSONObject(fetchText(address, "", getApplicationContext(), true));
-        });
+            return new JSONObject(fetchText(address, "", context, true));
+        }, doltCheckpoint(context, day, history));
+        if (closes.length() > 0 && closes.length() < 3000) throw new SmallDailySnapshot();
+        return new DailyFetch(UsDoltCloses.SOURCE, closes);
+    }
+
+    private static UsDoltCloses.Checkpoint doltCheckpoint(Context context, LocalDate day, boolean history) {
+        String name = history ? "us-dolt-history-progress.json" : "us-dolt-daily-progress.json";
+        return new UsDoltCloses.Checkpoint() {
+            @Override public UsDoltCloses.Progress restore() {
+                try {
+                    var saved = DevelopmentDiagnostics.read(context.getNoBackupFilesDir(), name, 8 * 1024 * 1024);
+                    if (saved == null || !day.toString().equals(saved.optString("day"))
+                            || saved.optLong("pinned_at") < System.currentTimeMillis() - TimeUnit.HOURS.toMillis(6)) return null;
+                    var rows = saved.getJSONArray("closes");
+                    if (!checkpointHash(saved.getString("revision"), saved.getInt("total"), rows).equals(saved.optString("sha256")))
+                        return null;
+                    return new UsDoltCloses.Progress(saved.getString("revision"), saved.getInt("total"), rows);
+                } catch (IOException | JSONException unavailable) {
+                    return null;
+                }
+            }
+
+            @Override public void save(UsDoltCloses.Progress progress) throws IOException, JSONException {
+                var rows = progress.closes();
+                var saved = new JSONObject().put("day", day.toString()).put("revision", progress.revision())
+                        .put("total", progress.total()).put("pinned_at", System.currentTimeMillis()).put("closes", rows)
+                        .put("sha256", checkpointHash(progress.revision(), progress.total(), rows));
+                writeSnapshot(new AtomicFile(new File(context.getNoBackupFilesDir(), name)), saved);
+            }
+        };
+    }
+
+    private static String checkpointHash(String revision, int total, JSONArray rows) {
+        return UsReferenceAlerts.sha256((revision + "\n" + total + "\n" + rows).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private Result auditDailyProvider() {
+        networkGeneration = MarketNetwork.generation();
+        if (networkStopped()) return paused();
+        var context = getApplicationContext();
+        var id = EdinetCredentials.load(context, IntradayMarketData.ALPACA_ID);
+        var secret = EdinetCredentials.load(context, IntradayMarketData.ALPACA_SECRET);
+        if (id.isEmpty() || secret.isEmpty()) return Result.success();
+        var directory = context.getNoBackupFilesDir();
+        var reports = new JSONArray();
+        long budget = android.os.SystemClock.elapsedRealtime() + 60_000;
+        var history = new UsDailyHistoryStore(new File(directory, PRIVATE_HISTORY_DIR).toPath());
+        try {
+            for (var day : UsDailyProviderAudit.sessions(Instant.now())) {
+                long started = android.os.SystemClock.elapsedRealtime();
+                if (networkStopped() || started >= budget) break;
+                try {
+                    var result = new java.util.TreeMap<String, java.math.BigDecimal>();
+                    String page = "";
+                    int count = 0;
+                    do {
+                        var parsed = UsDailyProviderAudit.parseSip(IntradayMarketData.dailySipAudit(day, page, id, secret), day);
+                        if (networkStopped()) break;
+                        for (var row : parsed.prices().entrySet()) {
+                            if (result.putIfAbsent(row.getKey(), row.getValue()) != null)
+                                throw new JSONException("Duplicate symbol between daily pages");
+                        }
+                        page = parsed.nextPage();
+                        count++;
+                    } while (!page.isEmpty() && count < 2 && android.os.SystemClock.elapsedRealtime() < budget);
+                    if (networkStopped()) break;
+                    if (!page.isEmpty()) throw new JSONException("Daily audit page limit reached");
+                    var reference = history.read(day);
+                    var prices = new java.util.TreeMap<String, java.math.BigDecimal>();
+                    if (reference != null)
+                        reference.quotes().forEach((symbol, quote) -> prices.put(symbol, quote.close()));
+                    reports.put(UsDailyProviderAudit.summarize(day, result, prices,
+                            reference == null ? "unavailable" : reference.source(), count,
+                            android.os.SystemClock.elapsedRealtime() - started));
+                } catch (Exception unavailable) {
+                    String status = unavailable instanceof IntradayMarketData.HttpFailure http
+                            ? "http_" + http.code : unavailable.getClass().getSimpleName();
+                    reports.put(new JSONObject().put("day", day.toString()).put("status", status));
+                    break;
+                }
+            }
+            if (reports.length() > 0) writeSnapshot(new AtomicFile(new File(directory, UsDailyProviderAudit.FILE)),
+                    UsDailyProviderAudit.report(reports).put("checked_at", Instant.now().toString()));
+            DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                    "Alpaca日次SIP診断 · 価格採用なし · 照会日数 " + reports.length());
+        } catch (IOException | JSONException unavailable) {
+            DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE, "Alpaca日次SIP診断を保存できず");
+        }
+        return Result.success();
     }
 
     private void supplementCloses(SharedPreferences state, AtomicFile file, LocalDate day)
@@ -443,45 +604,74 @@ public final class UsDailyWorker extends Worker {
         }
     }
 
-    private static JSONObject quoteSnapshot(LocalDate day, String provider, String key, JSONArray closes)
+    private static JSONObject quoteSnapshot(LocalDate day, String provider, JSONArray closes)
             throws JSONException {
         return new JSONObject().put("source", provider)
-                .put("adjusted", key.isEmpty() ? JSONObject.NULL : Boolean.FALSE)
+                .put("adjusted", MASSIVE.equals(provider) ? Boolean.FALSE : JSONObject.NULL)
+                .put("price_definition", UsDailyCloses.priceDefinition(provider))
+                .put("validation", "provider_snapshot_verified")
                 .put("trading_date_et", day.toString()).put("fetched_at_utc", Instant.now().toString())
                 .put("closes", closes);
     }
 
-    private void backfillPrevious(Context context, LocalDate day, String provider, String key) {
-        if (networkStopped()) return;
-        var priorDay = UsPriceOnlyBudget.previousSession(day);
-        var priorFile = new AtomicFile(new File(context.getNoBackupFilesDir(), PREVIOUS_QUOTE_FILE));
-        LocalDate missingDay = priorDay;
+    private Result backfill() {
+        var context = getApplicationContext();
+        var directory = context.getNoBackupFilesDir();
+        var state = ScanWorker.prefs(context);
+        var store = new UsDailyHistoryStore(new File(directory, PRIVATE_HISTORY_DIR).toPath());
+        var target = UsDailyCloses.mostRecentEligibleDay(Instant.now());
+        var day = target;
         try {
-            var saved = new JSONObject(new String(readQuote(priorFile), StandardCharsets.UTF_8));
-            if (matchesPriorSnapshot(saved, priorDay, provider)) {
-                synchronized (QUOTE_LOCK) { if (!networkStopped()) retainHistory(context, saved); }
-                var earlier = UsPriceOnlyBudget.previousSession(priorDay);
-                var store = new UsDailyHistoryStore(new File(context.getNoBackupFilesDir(), PRIVATE_HISTORY_DIR).toPath());
-                if (store.read(earlier) != null) return;
-                missingDay = earlier;
+            var active = DevelopmentDiagnostics.read(directory, "us-daily-closes.json", 16 * 1024 * 1024);
+            if (active != null) retainHistory(context, active);
+            var prior = DevelopmentDiagnostics.read(directory, PREVIOUS_QUOTE_FILE, 16 * 1024 * 1024);
+            if (prior != null) retainHistory(context, prior);
+            int index = 0;
+            for (var historical : UsDailyCloses.backfillSessions(target)) {
+                if (networkStopped()) return paused();
+                day = historical;
+                String checkpoint = "us_backfill_after_" + index++;
+                if (store.read(day) != null || active != null && day.toString().equals(active.optString("trading_date_et"))) continue;
+                String rawName = "us-backfill-" + day + ".json";
+                var cached = DevelopmentDiagnostics.read(directory, rawName, 16 * 1024 * 1024);
+                if (cached != null) {
+                    if (day.toString().equals(cached.optString("trading_date_et"))) retainHistory(context, cached);
+                    continue;
+                }
+                if (state.getString(checkpoint + "_day", "").equals(day.toString())
+                        && state.getLong(checkpoint, 0) > System.currentTimeMillis()) continue;
+                String key = active != null && MASSIVE.equals(active.optString("source")) ? readKey(context) : "";
+                var fetched = fetchDaily(day, key, true);
+                if (networkStopped()) return paused();
+                state.edit().putString(checkpoint + "_day", day.toString())
+                        .putLong(checkpoint, System.currentTimeMillis() + TimeUnit.HOURS.toMillis(4)).apply();
+                if (fetched.closes().length() == 0) {
+                    DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE, "履歴の供給元に対象日データなし · " + day);
+                    return Result.success();
+                }
+                var snapshot = quoteSnapshot(day, fetched.provider(), fetched.closes());
+                synchronized (QUOTE_LOCK) {
+                    if (networkStopped()) return paused();
+                    writeSnapshot(new AtomicFile(new File(directory, rawName)), snapshot);
+                    retainHistory(context, snapshot);
+                    if (active != null && fetched.provider().equals(active.optString("source"))
+                            && day.equals(UsPriceOnlyBudget.previousSession(LocalDate.parse(active.getString("trading_date_et"))))
+                            && (prior == null || !matchesPriorSnapshot(prior, day, fetched.provider())))
+                        writeSnapshot(new AtomicFile(new File(directory, PREVIOUS_QUOTE_FILE)), snapshot);
+                }
+                DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE, "履歴の日別終値取得 · " + day
+                        + " · " + fetched.provider() + " · 価格 " + fetched.closes().length()
+                        + "銘柄 · 同一性照合「" + (store.read(day) == null ? "保留" : "保存済み") + "」");
+                return Result.success();
             }
-        } catch (IOException | JSONException unavailable) {
-            // A missing prior close can be filled independently of the current close.
-        }
-        try {
-            var closes = fetchCloses(missingDay, key);
-            if (closes.length() == 0 || networkStopped()) return;
-            var snapshot = quoteSnapshot(missingDay, provider, key, closes);
-            synchronized (QUOTE_LOCK) {
-                if (networkStopped()) return;
-                // Never overwrite the immediate comparison snapshot with an older history-only fill.
-                if (missingDay.equals(priorDay)) writeSnapshot(priorFile, snapshot);
-                retainHistory(context, snapshot);
-            }
-        } catch (IOException | JSONException unavailable) {
+        } catch (DailyBackoff waiting) {
+            return Result.success();
+        } catch (IOException | JSONException | DateTimeParseException unavailable) {
             DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
-                    "米国終値の履歴補完保留 " + missingDay + " · " + unavailable.getClass().getSimpleName());
+                    "米国終値の履歴補完保留 " + day + " · " + unavailable.getClass().getSimpleName());
+            return networkStopped() ? paused() : getRunAttemptCount() < 2 ? Result.retry() : Result.success();
         }
+        return networkStopped() ? paused() : Result.success();
     }
 
     static final String EXPLORATION_BENCHMARK = "IWV";
@@ -929,21 +1119,24 @@ public final class UsDailyWorker extends Worker {
         }
     }
 
-    private static LocalDate cachedDate(AtomicFile file, SharedPreferences state, String provider) {
+    private record SavedClose(LocalDate day, String provider) {}
+
+    private static SavedClose cachedClose(AtomicFile file, SharedPreferences state) throws IOException, JSONException {
         try {
             var snapshot = new JSONObject(new String(readQuote(file), StandardCharsets.UTF_8));
             var date = LocalDate.parse(snapshot.getString("trading_date_et"));
             String storedProvider = snapshot.getString("source");
+            if (!UsDailyCloses.tradingDay(date) || !UsDailyCloses.knownSource(storedProvider, snapshot.opt("adjusted"))
+                    || snapshot.getJSONArray("closes").length() == 0) throw new JSONException("Unverified saved daily close");
             var update = state.edit().putString(DATE, date.toString()).putString(PROVIDER, storedProvider)
                     .putInt(COUNT, snapshot.getJSONArray("closes").length());
             MarketFreshness.US_CLOSE.verified(update, date, snapshot.getJSONArray("closes").length(), 0, "");
             closeRepairProgress(state, update, snapshot, date).apply();
-            return provider.equals(storedProvider) ? date : null;
-        } catch (IOException | JSONException | DateTimeParseException e) {
-            var reset = state.edit().remove(DATE).remove(COUNT).remove(PROVIDER);
-            MarketFreshness.US_CLOSE.clear(reset);
-            reset.apply();
+            return new SavedClose(date, storedProvider);
+        } catch (FileNotFoundException noSnapshot) {
             return null;
+        } catch (DateTimeParseException invalidDay) {
+            throw new JSONException("Invalid saved daily close date");
         }
     }
 
@@ -1047,7 +1240,7 @@ public final class UsDailyWorker extends Worker {
             if (code != 200) {
                 if (dailyDolt) DiagnosticLog.record(owner, DiagnosticLog.Area.US_CLOSE,
                         "DoltHub日次 HTTP " + code + " · MIME " + format);
-                throw new HttpStatus(code);
+                throw new HttpStatus(code, MarketNetwork.header(connection, "Retry-After"));
             }
             try (var input = MarketNetwork.input(connection)) {
                 var body = readText(input);
@@ -1104,9 +1297,30 @@ public final class UsDailyWorker extends Worker {
 
     static final class HttpStatus extends IOException {
         final int code;
+        final long retryAfterSeconds;
 
         HttpStatus(int code) {
+            this(code, null);
+        }
+
+        HttpStatus(int code, String retryAfter) {
             this.code = code;
+            this.retryAfterSeconds = retryAfter == null ? 0 : parseRetryAfter(retryAfter);
+        }
+
+        private static long parseRetryAfter(String value) {
+            long seconds;
+            try {
+                seconds = Long.parseLong(value.trim());
+            } catch (NumberFormatException invalidNumber) {
+                try {
+                    var when = java.time.ZonedDateTime.parse(value, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME);
+                    seconds = java.time.Duration.between(Instant.now(), when.toInstant()).getSeconds();
+                } catch (DateTimeParseException invalidDate) {
+                    return 0;
+                }
+            }
+            return Math.max(0, Math.min(TimeUnit.DAYS.toSeconds(7), seconds));
         }
     }
 }

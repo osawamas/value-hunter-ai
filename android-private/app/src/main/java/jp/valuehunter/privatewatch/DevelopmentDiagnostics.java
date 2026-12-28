@@ -96,6 +96,20 @@ final class DevelopmentDiagnostics {
             }
             var intraday = optional(directory, IntradayWatchWorker.US_DIAGNOSTICS, IntradayWatchWorker.US_DIAGNOSTICS_LIMIT, issues);
             if (intraday != null) put(zip, IntradayWatchWorker.US_DIAGNOSTICS, intraday.toString());
+            var sourceAudit = optional(directory, UsDailyProviderAudit.FILE, 64 * 1024, issues);
+            if (sourceAudit != null) put(zip, UsDailyProviderAudit.FILE, sourceAudit.toString());
+            var activeDaily = optional(directory, "us-daily-closes.json", 16 * 1024 * 1024, issues);
+            if (activeDaily != null) put(zip, "us-daily-quote-provenance.json", select(activeDaily, Set.of(
+                    "source", "adjusted", "price_definition", "validation", "trading_date_et", "fetched_at_utc",
+                    "supplemented_symbols")).toString());
+            var progress = new JSONArray();
+            for (String name : java.util.List.of("us-dolt-daily-progress.json", "us-dolt-history-progress.json")) {
+                var partial = optional(directory, name, 8 * 1024 * 1024, issues);
+                if (partial == null || partial.optJSONArray("closes") == null) continue;
+                progress.put(select(partial, Set.of("day", "revision", "total", "pinned_at"))
+                        .put("queue", name).put("validated_rows", partial.getJSONArray("closes").length()));
+            }
+            if (progress.length() > 0) put(zip, "us-daily-download-progress.json", progress.toString());
             var scan = optional(directory, "us-sec-financials.json", CHECKPOINT_LIMIT, issues);
             if (scan != null) writeUs(zip, scan, UsCompanyNames.read(context), verifiedCloses(directory, scan, issues));
             var jp = optional(directory, "jpx-assessment.json", 4 * 1024 * 1024, issues);

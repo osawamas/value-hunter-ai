@@ -45,6 +45,10 @@ final class IntradayMarketData {
                 + "&end=" + encode(end.toString()) + (page.isEmpty() ? "" : "&page_token=" + encode(page)), id, secret);
     }
 
+    static JSONObject dailySipAudit(LocalDate day, String page, String id, String secret) throws Exception {
+        return request(UsDailyProviderAudit.sipUrl(day, page), id, secret);
+    }
+
     private static String encode(String value) throws java.io.UnsupportedEncodingException {
         return java.net.URLEncoder.encode(value, "UTF-8");
     }
@@ -137,11 +141,7 @@ final class IntradayMarketData {
     }
 
     static LocalTime usClose(LocalDate day) {
-        boolean afterThanksgiving = day.getMonthValue() == 11 && day.getDayOfWeek() == DayOfWeek.FRIDAY
-                && day.getDayOfMonth() >= 23 && day.getDayOfMonth() <= 29;
-        boolean early = afterThanksgiving || day.getMonthValue() == 7 && day.getDayOfMonth() == 3
-                || day.getMonthValue() == 12 && day.getDayOfMonth() == 24;
-        return LocalTime.of(early ? 13 : 16, 0);
+        return UsDailyCloses.regularClose(day);
     }
 
     private IntradayMarketData() {}

@@ -19,6 +19,34 @@ public class UsDoltClosesTest {
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
     private static final String REVISION = "0123456789abcdefghijklmnopqrstuv";
 
+    @Test public void resumesVerifiedPagesFromTheirOriginalRevisionAfterDisconnect() throws Exception {
+        var stored = new java.util.concurrent.atomic.AtomicReference<UsDoltCloses.Progress>();
+        var checkpoint = new UsDoltCloses.Checkpoint() {
+            @Override public UsDoltCloses.Progress restore() { return stored.get(); }
+            @Override public void save(UsDoltCloses.Progress value) throws JSONException {
+                stored.set(new UsDoltCloses.Progress(value.revision(), value.total(), new JSONArray(value.closes().toString())));
+            }
+        };
+        var calls = new AtomicInteger();
+        assertThrows(java.io.IOException.class, () -> UsDoltCloses.fetchVerifiedSession(DAY, address -> {
+            int call = calls.getAndIncrement();
+            if (call == 0) return response(new JSONArray().put(new JSONObject().put("revision", REVISION)));
+            if (call == 1) return response(new JSONArray().put(new JSONObject().put("n", "1001")));
+            if (call > 2) throw new java.io.IOException("disconnected");
+            var rows = new JSONArray();
+            for (int i = 0; i < 1000; i++) rows.put(row(String.format(java.util.Locale.ROOT, "T%04d", i), DAY));
+            return response(rows);
+        }, checkpoint));
+        assertEquals(1000, stored.get().closes().length());
+        var finished = UsDoltCloses.fetchVerifiedSession(DAY, address -> {
+            var sql = URLDecoder.decode(address, StandardCharsets.UTF_8);
+            assertTrue(sql.contains("AS OF '" + REVISION + "'"));
+            assertTrue(sql.contains("act_symbol > 'T0999'"));
+            return response(new JSONArray().put(row("T1000", DAY)));
+        }, checkpoint);
+        assertEquals(1001, finished.length());
+    }
+
     @Test public void dailySeparatesPinnedCountFromRevisionAndRejectsPartialSnapshot() throws Exception {
         var calls = new AtomicInteger();
         var failure = assertThrows(UsDoltCloses.PartialClose.class, () -> UsDoltCloses.fetchVerifiedSession(DAY, address -> {

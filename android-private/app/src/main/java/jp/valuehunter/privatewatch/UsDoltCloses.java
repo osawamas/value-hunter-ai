@@ -27,20 +27,36 @@ final class UsDoltCloses {
         JSONObject get(String address) throws IOException, JSONException;
     }
 
+    record Progress(String revision, int total, JSONArray closes) {}
+
+    interface Checkpoint {
+        Progress restore() throws IOException, JSONException;
+        void save(Progress progress) throws IOException, JSONException;
+    }
+
     static JSONArray fetch(LocalDate day, Download download) throws IOException, JSONException {
-        return fetch(day, download, false);
+        return fetch(day, download, false, null);
     }
 
     static JSONArray fetchVerifiedSession(LocalDate day, Download download) throws IOException, JSONException {
-        return fetch(day, download, true);
+        return fetchVerifiedSession(day, download, null);
     }
 
-    private static JSONArray fetch(LocalDate day, Download download, boolean boundedSession)
+    static JSONArray fetchVerifiedSession(LocalDate day, Download download, Checkpoint checkpoint)
+            throws IOException, JSONException {
+        return fetch(day, download, true, checkpoint);
+    }
+
+    private static JSONArray fetch(LocalDate day, Download download, boolean boundedSession, Checkpoint checkpoint)
             throws IOException, JSONException {
         String filter = " FROM ohlcv WHERE date = '" + day + "' AND close > 0";
         String revision;
         String countText;
-        if (boundedSession) {
+        var previous = checkpoint == null ? null : checkpoint.restore();
+        if (previous != null) {
+            revision = previous.revision();
+            countText = Integer.toString(previous.total());
+        } else if (boundedSession) {
             revision = query(download, "SELECT DOLT_HASHOF('HEAD') AS revision").getJSONObject(0).getString("revision");
             if (!revision.matches("[0-9a-v]{32}")) throw new JSONException("Invalid Dolt revision");
             var count = query(download, "SELECT COUNT(*) AS n FROM ohlcv AS OF '" + revision
@@ -64,13 +80,23 @@ final class UsDoltCloses {
         if (total > 50_000) throw new JSONException("Dolt close manifest exceeds the row limit");
 
         String pinnedFilter = " FROM ohlcv AS OF '" + revision + "' WHERE date = '" + day + "' AND close > 0";
-        var closes = new JSONArray();
+        var closes = previous == null ? new JSONArray() : previous.closes();
         var seen = new HashSet<String>();
         String select = "SELECT act_symbol AS symbol, date AS trading_date, close" + pinnedFilter;
         int pageSize = PAGE_SIZE;
         String lastSymbol = null;
         boolean useCursor = boundedSession;
-        for (int offset = 0; offset < total;) {
+        if (closes.length() > total) throw new JSONException("Invalid Dolt checkpoint length");
+        for (int i = 0; i < closes.length(); i++) {
+            var row = closes.getJSONObject(i);
+            String symbol = row.getString("symbol");
+            double price = row.getDouble("close_usd");
+            if (!symbol.matches("[A-Z0-9.$+^=/_-]{1,24}") || !seen.add(symbol)
+                    || lastSymbol != null && symbol.compareTo(lastSymbol) <= 0
+                    || !Double.isFinite(price) || price <= 0) throw new JSONException("Invalid Dolt checkpoint row");
+            lastSymbol = symbol;
+        }
+        for (int offset = closes.length(); offset < total;) {
             int expected = Math.min(pageSize, total - offset);
             JSONArray rows;
             try {
@@ -110,6 +136,7 @@ final class UsDoltCloses {
                 lastSymbol = symbol;
             }
             offset += rows.length();
+            if (checkpoint != null) checkpoint.save(new Progress(revision, total, closes));
         }
         return closes;
     }

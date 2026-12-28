@@ -66,6 +66,36 @@ public class UsDailyClosesTest {
         assertEquals(LocalDate.of(2028, 7, 3), UsPriceOnlyBudget.previousSession(LocalDate.of(2028, 7, 5)));
     }
 
+    @Test public void decemberMissingSessionsAndMassivePublicationUseEasternTime() {
+        var early = LocalDate.of(2026, 12, 24);
+        assertEquals(early.minusDays(1), UsDailyCloses.mostRecentEligibleDay(Instant.parse("2026-12-24T17:59:59Z")));
+        assertEquals(early, UsDailyCloses.mostRecentEligibleDay(Instant.parse("2026-12-24T18:00:00Z")));
+        assertEquals(Instant.parse("2026-12-25T01:15:00Z"), UsDailyCloses.massiveBasicPublishedAt(early));
+        assertEquals(Instant.parse("2026-07-14T00:15:00Z"),
+                UsDailyCloses.massiveBasicPublishedAt(LocalDate.of(2026, 7, 13)));
+        var dated = UsDailyCloses.backfillSessions(LocalDate.of(2026, 12, 28));
+        assertEquals(early, dated.get(0));
+        assertEquals(early.minusDays(1), dated.get(1));
+        assertEquals(early.minusDays(2), dated.get(2));
+        assertFalse(UsDailyCloses.tradingDay(early.plusDays(1)));
+    }
+
+    @Test public void providerAuditRejectsIexAdjustedDaysAndForeignSymbols() throws Exception {
+        var day = LocalDate.of(2026, 12, 24);
+        var bars = new JSONObject().put("AAPL", new JSONArray().put(new JSONObject()
+                .put("t", "2026-12-24T05:00:00Z").put("c", 42.25)));
+        var payload = new JSONObject().put("bars", bars).put("next_page_token", JSONObject.NULL);
+        assertEquals(1, UsDailyProviderAudit.parseSip(payload, day).prices().size());
+        assertThrows(JSONException.class, () -> UsDailyProviderAudit.parseSip(payload, day.minusDays(1)));
+        assertThrows(JSONException.class, () -> UsDailyProviderAudit.parseSip(payload.put("feed", "iex"), day));
+        payload.remove("feed");
+        assertThrows(JSONException.class, () -> UsDailyProviderAudit.parseSip(payload.put("adjustment", "split"), day));
+        assertTrue(UsDailyProviderAudit.sipUrl(day, "").contains("feed=sip&timeframe=1Day&adjustment=raw"));
+        assertTrue(UsDailyCloses.knownSource(UsDoltCloses.SOURCE, JSONObject.NULL));
+        assertFalse(UsDailyCloses.knownSource("alpaca-sip", Boolean.FALSE));
+        assertFalse(UsDailyCloses.knownSource(UsDailyCloses.MASSIVE_SOURCE, Boolean.TRUE));
+    }
+
     @Test public void backfillDoesNotReuseADifferentDateProviderOrEmptySnapshot() throws Exception {
         var source = UsDoltCloses.SOURCE;
         var quote = new JSONObject().put("source", source).put("trading_date_et", DAY.toString())

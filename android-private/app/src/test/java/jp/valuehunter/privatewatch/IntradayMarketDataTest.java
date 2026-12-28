@@ -92,4 +92,14 @@ public class IntradayMarketDataTest {
                 java.util.Map.of("7203", new JpxCloseTable.Sessions(new java.math.BigDecimal("100"), null)), Set.of());
         assertTrue(JpxWatchWorker.officialAfternoon(report).quotes().isEmpty());
     }
+
+    @Test public void closingPrecisionIsOnlyADiagnosticAndNeverMasksAnEarlyTrade() {
+        var official = new java.math.BigDecimal("100.3");
+        var floating = new java.math.BigDecimal("100.30000000000001");
+        assertEquals("trade_before_close", IntradayWatchWorker.jpxPriceDifference(LocalTime.of(15, 29), floating, official));
+        assertEquals("numeric_representation_candidate",
+                IntradayWatchWorker.jpxPriceDifference(LocalTime.of(15, 30), floating, official));
+        assertEquals("closing_timestamp_price_difference", IntradayWatchWorker.jpxPriceDifference(
+                LocalTime.of(15, 30), new java.math.BigDecimal("100.4"), official));
+    }
 }
