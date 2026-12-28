@@ -813,7 +813,7 @@ final class NotificationDeliveryProbe {
                 shell(instrumentation, "input keyevent KEYCODE_BACK");
             instrumentation.waitForIdleSync();
             clickText(instrumentation, "保存・接続テスト");
-            boolean confirmed = await(() -> findDialogText(instrumentation, "Stockdio 応答確認済み · Alpaca IEX応答確認済み") != null);
+            boolean confirmed = await(() -> credentialDialogText(instrumentation, "Stockdio 応答確認済み · Alpaca IEX応答確認済み"));
             if (!confirmed) {
                 // Report only known status labels, never the credential dialog or editable fields.
                 var states = java.util.List.of("保存・接続を確認中", "キーの形式を確認してください", "キーの保存に失敗しました",
@@ -852,11 +852,35 @@ final class NotificationDeliveryProbe {
     }
 
     private static void openMarketCredentials(Instrumentation instrumentation, android.app.Activity activity) {
-        require(await(() -> js(instrumentation, activity,
-                "!!document.querySelector('[data-native=marketDataCredentials]')")), "Market settings not rendered");
-        js(instrumentation, activity, "setTimeout(()=>document.querySelector('[data-native=marketDataCredentials]').click(),0); true");
-        require(await(() -> findDialogText(instrumentation, "市場データ接続") != null, 15_000),
+        var hasFocus = new java.util.concurrent.atomic.AtomicBoolean();
+        require(await(() -> {
+            instrumentation.runOnMainSync(() -> hasFocus.set(activity.hasWindowFocus()));
+            return hasFocus.get() && js(instrumentation, activity, "typeof prototypeDraw === 'function'"
+                    + " && !!window.VhDevice && !!document.querySelector('[data-native=marketDataCredentials]')");
+        }), "Market settings or Android bridge not ready");
+        require(js(instrumentation, activity,
+                "(() => { const button = document.querySelector('[data-native=marketDataCredentials]');"
+                + " if (!button || !button.isConnected) return false; button.click(); return true; })()"),
+                "Cannot click the connection settings control");
+        require(await(() -> credentialDialogText(instrumentation, "保存・接続テスト"), 15_000),
                 "Connection dialog did not appear from approved settings");
+    }
+
+    private static boolean credentialDialogText(Instrumentation instrumentation, String text) {
+        if (android.os.Build.VERSION.SDK_INT < 29) return findDialogText(instrumentation, text) != null;
+        // The native dialog may be visible before UIAutomator exposes its window after a focus change.
+        var found = new java.util.concurrent.atomic.AtomicBoolean();
+        instrumentation.runOnMainSync(() -> {
+            for (var root : android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                if (root.getWindowVisibility() != View.VISIBLE || passwordField(root, "Stockdio App Key") == null) continue;
+                var view = control(root, text, TextView.class);
+                if (view != null && view.isShown() && view.getGlobalVisibleRect(new android.graphics.Rect())) {
+                    found.set(true);
+                    return;
+                }
+            }
+        });
+        return found.get();
     }
 
     private static void clickText(Instrumentation instrumentation, String text) {
