@@ -3,6 +3,7 @@ package jp.valuehunter.privatewatch;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.util.AtomicFile;
+import android.util.Log;
 
 import androidx.work.Configuration;
 import androidx.work.ListenableWorker;
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 final class ArchivedRepairProbe {
+    private static final String TAG = "VHArchiveRepair";
     private static final LocalDate BEFORE = LocalDate.of(2026, 11, 16);
     private static final LocalDate DAY = BEFORE.plusDays(1);
     private static final String TICKER = "FIX";
@@ -35,7 +37,9 @@ final class ArchivedRepairProbe {
     private ArchivedRepairProbe() {}
 
     static String prepare(Context context) throws Exception {
+        Log.i(TAG, "Preparing archived repair and initializing WorkManager");
         initialize(context);
+        Log.i(TAG, "WorkManager initialized; setting up archived session");
         var state = ScanWorker.prefs(context);
         var clear = state.edit().putString(SecAccess.CONTACT_KEY, "archive-probe@example.invalid");
         for (String key : state.getAll().keySet()) {
@@ -53,6 +57,7 @@ final class ArchivedRepairProbe {
         writeClose(context, BEFORE, true);
         var beforeFacts = new AtomicInteger();
         var stableFacts = new AtomicInteger();
+        Log.i(TAG, "Checking baseline financial screening");
         verifyFinance(context, beforeFacts, stableFacts);
         require(beforeFacts.get() == 1 && stableFacts.get() == 1,
                 "The baseline was not acquired (FIX=" + beforeFacts.get() + ", AAA=" + stableFacts.get()
@@ -60,6 +65,7 @@ final class ArchivedRepairProbe {
         UsReferenceDeliveryProbe.expectQuiet(manager);
 
         writeClose(context, DAY, false);
+        Log.i(TAG, "Checking the next session with a missing close");
         verifyFinance(context, new AtomicInteger(), new AtomicInteger());
         require(MarketCoverage.US.groups(state).getOrDefault(MarketCoverage.Reason.DATED_LISTING, java.util.List.of())
                 .contains(TICKER), "The incomplete session did not retain the unpriced ticker");
@@ -80,6 +86,7 @@ final class ArchivedRepairProbe {
             return new JSONObject().put("query_execution_status", "Success").put("rows", new JSONArray()
                     .put(new JSONObject().put("symbol", TICKER).put("trading_date", DAY.toString()).put("close", 5)));
         });
+        Log.i(TAG, "Checking interrupted close request and replay");
         verifyClose(context, repair, ListenableWorker.Result.retry());
         require(!quotes(context).contains(TICKER), "The failed request changed the quote snapshot");
         verifyClose(context, repair, ListenableWorker.Result.success());

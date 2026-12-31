@@ -8,6 +8,7 @@ report_failure() {
   echo "Notification probe failed: phase=${current_phase:-setup} line=$line status=$status" >&2
   timeout 15 adb logcat -b crash -d -t 150 || true
   timeout 15 adb logcat -d -t 350 -s AndroidRuntime ActivityManager ActivityTaskManager TestRunner || true
+  timeout 15 adb logcat -d -s VHArchiveRepair || true
   timeout 15 adb shell dumpsys activity lastanr || true
   timeout 15 adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp|mTopFocusedDisplayId|mShowingLockscreen" || true
   timeout 15 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity|mLastPausedActivity" || true
@@ -71,25 +72,26 @@ if [[ ${COMPOSITE_ONLY:-false} == true ]]; then
   exit 0
 fi
 adb shell settings put global stay_on_while_plugged_in 0
-run_phase delivery_core alert-core.txt
-tr -d '\r' < "$RUNNER_TEMP/alert-core.txt" | grep -x 'ALERT_CORE_DELIVERY_OK'
-reboot_emulator
-run_phase delivery_core_restore alert-core-restart.txt
-tr -d '\r' < "$RUNNER_TEMP/alert-core-restart.txt" | grep -x 'ALERT_CORE_RESTART_OK'
-timeout 30 adb shell pm clear "$app"
-grant_notifications
-run_phase post alert-post.txt
-tr -d '\r' < "$RUNNER_TEMP/alert-post.txt" | grep -x 'ALERT_SILENT_WAKE_AND_HISTORY_OK'
-tr -d '\r' < "$RUNNER_TEMP/alert-post.txt" | grep -x 'MARKET_WIFI_SWITCH_OK'
+if [[ ${FROM_ARCHIVE_REPAIR:-false} != true ]]; then
+  run_phase delivery_core alert-core.txt
+  tr -d '\r' < "$RUNNER_TEMP/alert-core.txt" | grep -x 'ALERT_CORE_DELIVERY_OK'
+  reboot_emulator
+  run_phase delivery_core_restore alert-core-restart.txt
+  tr -d '\r' < "$RUNNER_TEMP/alert-core-restart.txt" | grep -x 'ALERT_CORE_RESTART_OK'
+  timeout 30 adb shell pm clear "$app"
+  grant_notifications
+  run_phase post alert-post.txt
+  tr -d '\r' < "$RUNNER_TEMP/alert-post.txt" | grep -x 'ALERT_SILENT_WAKE_AND_HISTORY_OK'
+  tr -d '\r' < "$RUNNER_TEMP/alert-post.txt" | grep -x 'MARKET_WIFI_SWITCH_OK'
 
-reboot_emulator
-run_phase restore alert-reboot.txt
-tr -d '\r' < "$RUNNER_TEMP/alert-reboot.txt" | grep -x 'ALERT_HISTORY_AFTER_REBOOT_OK'
+  reboot_emulator
+  run_phase restore alert-reboot.txt
+  tr -d '\r' < "$RUNNER_TEMP/alert-reboot.txt" | grep -x 'ALERT_HISTORY_AFTER_REBOOT_OK'
+  tr -d '\r' < "$RUNNER_TEMP/alert-reboot.txt" | grep -x 'US_LISTING_ARCHIVE_AFTER_REBOOT_OK'
 
-tr -d '\r' < "$RUNNER_TEMP/alert-reboot.txt" | grep -x 'US_LISTING_ARCHIVE_AFTER_REBOOT_OK'
-
-run_phase recovery market-recovery.txt
-tr -d '\r' < "$RUNNER_TEMP/market-recovery.txt" | grep -x 'MARKET_WIFI_RECOVERY_OK'
+  run_phase recovery market-recovery.txt
+  tr -d '\r' < "$RUNNER_TEMP/market-recovery.txt" | grep -x 'MARKET_WIFI_RECOVERY_OK'
+fi
 
 # A separate reboot fixture starts with its own quote and SEC history.
 timeout 30 adb shell pm clear "$app"

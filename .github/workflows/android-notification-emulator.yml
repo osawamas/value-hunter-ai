@@ -15,6 +15,10 @@ on:
         description: Verify the monitoring to composite notification path only
         type: boolean
         default: false
+      from_archive_repair:
+        description: On API 34, isolate the archive-repair and subsequent regression phases
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -43,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON(inputs.recovery_only && '[28,35]' || (inputs.composite_only || inputs.wp100_video_only) && '[35]' || '[28,34,35]') }}
+        api: ${{ fromJSON(inputs.from_archive_repair && '[34]' || inputs.recovery_only && '[28,35]' || (inputs.composite_only || inputs.wp100_video_only) && '[35]' || '[28,34,35]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,6 +75,7 @@ jobs:
           WP100_VIDEO_ONLY: ${{ inputs.wp100_video_only }}
           RECOVERY_ONLY: ${{ inputs.recovery_only }}
           COMPOSITE_ONLY: ${{ inputs.composite_only }}
+          FROM_ARCHIVE_REPAIR: ${{ inputs.from_archive_repair }}
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
