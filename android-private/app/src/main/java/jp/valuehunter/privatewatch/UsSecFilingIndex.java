@@ -5,10 +5,12 @@ import org.json.JSONException;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.StringReader;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
+import java.time.temporal.TemporalAdjusters;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -20,6 +22,34 @@ final class UsSecFilingIndex {
     private static final DateTimeFormatter RELEASE = DateTimeFormatter.ofPattern("MMM d, uuuu", Locale.US)
             .withResolverStyle(ResolverStyle.STRICT);
     private static final Pattern PATH = Pattern.compile("edgar/data/[0-9]+/[0-9]{10}-[0-9]{2}-[0-9]{6}\\.txt");
+
+    // EDGAR follows federal holidays under 17 CFR 232.12, separate from exchange hours.
+    static boolean filingDay(LocalDate day) {
+        if (day.getDayOfWeek() == DayOfWeek.SATURDAY || day.getDayOfWeek() == DayOfWeek.SUNDAY) return false;
+        int year = day.getYear();
+        return !Set.of(
+                observed(year, 1, 1),
+                LocalDate.of(year, 1, 1).with(TemporalAdjusters.dayOfWeekInMonth(3, DayOfWeek.MONDAY)),
+                LocalDate.of(year, 2, 1).with(TemporalAdjusters.dayOfWeekInMonth(3, DayOfWeek.MONDAY)),
+                LocalDate.of(year, 5, 1).with(TemporalAdjusters.lastInMonth(DayOfWeek.MONDAY)),
+                observed(year, 7, 4),
+                LocalDate.of(year, 9, 1).with(TemporalAdjusters.firstInMonth(DayOfWeek.MONDAY)),
+                LocalDate.of(year, 10, 1).with(TemporalAdjusters.dayOfWeekInMonth(2, DayOfWeek.MONDAY)),
+                observed(year, 11, 11),
+                LocalDate.of(year, 11, 1).with(TemporalAdjusters.dayOfWeekInMonth(4, DayOfWeek.THURSDAY)),
+                observed(year, 12, 25),
+                observed(year + 1, 1, 1)).contains(day)
+                && !(year >= 2021 && day.equals(observed(year, 6, 19)));
+    }
+
+    private static LocalDate observed(int year, int month, int day) {
+        var date = LocalDate.of(year, month, day);
+        return switch (date.getDayOfWeek()) {
+            case SATURDAY -> date.minusDays(1);
+            case SUNDAY -> date.plusDays(1);
+            default -> date;
+        };
+    }
 
     static String address(LocalDate day) {
         return "https://www.sec.gov/Archives/edgar/daily-index/" + day.getYear()

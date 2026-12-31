@@ -76,16 +76,28 @@ public class UsFinanceIncrementalTest {
         assertEquals(2, retained.getInt("reused"));
         var coverage = new java.util.HashMap<LocalDate, Set<Integer>>();
         coverage.put(from, Set.of(22));
-        coverage.put(next, Set.of(2));
         var unconfirmed = UsSecEvidenceStore.changes(from, next, coverage);
         assertNull(unconfirmed);
         assertEquals(0, UsDeviceFinancials.startScan("new-quote-hash", next, targets, retained, unconfirmed).getInt("reused"));
-        coverage.put(from.plusDays(1), Set.of(29));
+        coverage.put(next, Set.of(2));
         var confirmed = UsSecEvidenceStore.changes(from, next, coverage);
         var rebuilt = UsDeviceFinancials.startScan("new-quote-hash", next, targets, retained, confirmed);
         assertEquals(1, rebuilt.getInt("reused"));
         assertEquals("CORRECTION", rebuilt.getJSONArray("targets").getJSONObject(0).getString("symbol"));
         assertEquals(2, retained.getJSONArray("results").length());
+    }
+
+    @Test public void filingCalendarUsesFederalClosuresIndependentlyOfMarkets() {
+        var christmas = LocalDate.of(2026, 12, 25);
+        var goodFriday = LocalDate.of(2026, 4, 3);
+        var federalOctoberHoliday = LocalDate.of(2026, 10, 12);
+        org.junit.Assert.assertFalse(UsSecFilingIndex.filingDay(christmas));
+        org.junit.Assert.assertFalse(UsSecFilingIndex.filingDay(LocalDate.of(2027, 12, 24)));
+        org.junit.Assert.assertFalse(UsSecFilingIndex.filingDay(LocalDate.of(2027, 12, 31)));
+        org.junit.Assert.assertFalse(UsDailyCloses.tradingDay(goodFriday));
+        org.junit.Assert.assertTrue(UsSecFilingIndex.filingDay(goodFriday));
+        org.junit.Assert.assertTrue(UsDailyCloses.tradingDay(federalOctoberHoliday));
+        org.junit.Assert.assertFalse(UsSecFilingIndex.filingDay(federalOctoberHoliday));
     }
 
     @Test public void sameDayReceiptChangesWhenEvidenceOrNotificationSettingsChange() throws Exception {

@@ -1239,7 +1239,11 @@ public final class UsSecFinanceWorker extends Worker {
             retained = Math.max(retained, size);
             if (targets.length() == 0 || size <= best.optInt("reused") || networkStopped()) continue;
             for (var date = since; !date.isAfter(day); date = date.plusDays(1)) {
-                if (!UsSecEvidenceStore.filingWeekday(date) || attemptStatus.has(date.toString()) || networkStopped()) continue;
+                if (attemptStatus.has(date.toString()) || networkStopped()) continue;
+                if (!UsSecFilingIndex.filingDay(date)) {
+                    attemptStatus.put(date.toString(), "scheduled_closed");
+                    continue;
+                }
                 var now = Instant.now();
                 var issuers = evidenceStore.index(date, now);
                 String status = "verified_cache";

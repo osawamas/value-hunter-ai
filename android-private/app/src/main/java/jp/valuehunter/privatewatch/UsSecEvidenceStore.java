@@ -107,16 +107,12 @@ final class UsSecEvidenceStore {
     static Set<Integer> changes(LocalDate since, LocalDate until, Map<LocalDate, Set<Integer>> days) {
         var changes = new HashSet<Integer>();
         for (var day = since; !day.isAfter(until); day = day.plusDays(1)) {
-            if (!filingWeekday(day)) continue;
+            if (!UsSecFilingIndex.filingDay(day)) continue;
             var issuers = days.get(day);
             if (issuers == null || issuers.isEmpty()) return null;
             changes.addAll(issuers);
         }
         return Set.copyOf(changes);
-    }
-
-    static boolean filingWeekday(LocalDate day) {
-        return day.getDayOfWeek() != java.time.DayOfWeek.SATURDAY && day.getDayOfWeek() != java.time.DayOfWeek.SUNDAY;
     }
 
     private JSONObject read(String name) {
