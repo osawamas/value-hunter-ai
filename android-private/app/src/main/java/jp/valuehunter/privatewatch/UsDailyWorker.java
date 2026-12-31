@@ -69,7 +69,7 @@ public final class UsDailyWorker extends Worker {
     private static final String QUOTE_REPAIR_AFTER = "us_quote_repair_after";
     private static final String PRIVATE_PENDING = "us_private_sec_pending";
     private static final String PRIVATE_PENDING_SIGNALS = "us_private_sec_pending_signals";
-    private static final String PRIVATE_SCREEN_RECEIPT = "us_private_sec_screen_receipt_v2";
+    static final String PRIVATE_SCREEN_RECEIPT = "us_private_sec_screen_receipt_v2";
     private static final int US_NOTIFICATION_ID = 6;
     static final String PREVIOUS_QUOTE_FILE = "us-previous-daily-closes.json";
     static final String PRICE_ONLY_STATUS = "us_price_only_status";
@@ -93,11 +93,11 @@ public final class UsDailyWorker extends Worker {
     static void schedule(Context context) {
         if (!MarketNetwork.requested()) return;
         var workManager = WorkManager.getInstance(context);
-        var request = new PeriodicWorkRequest.Builder(UsDailyWorker.class, 6, TimeUnit.HOURS)
+        var request = new PeriodicWorkRequest.Builder(UsDailyWorker.class, 2, TimeUnit.HOURS)
                 .setConstraints(MarketNetwork.constraints(NetworkType.CONNECTED))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
                 .build();
-        workManager.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, request);
+        workManager.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, request);
         DiagnosticLog.requested(context, DiagnosticLog.Area.US_CLOSE, "定期更新");
     }
 
@@ -241,14 +241,15 @@ public final class UsDailyWorker extends Worker {
         var state = ScanWorker.prefs(context);
         String archived = getInputData().getString(ARCHIVE_RECHECK_DAY);
         if (archived == null) AlertOutcomes.recoverDeferred(context, AlertOutcomes.Market.US);
-        LocalDate target = archived == null
-                ? UsDailyCloses.onOrBeforeTradingDay(UsDailyCloses.mostRecentEligibleDay(Instant.now()))
-                : LocalDate.parse(archived);
+        LocalDate target = targetDay(archived, Instant.now());
         try {
             String key = readKey(context);
             String provider = key.isEmpty() ? UsDoltCloses.SOURCE : MASSIVE;
             var file = new AtomicFile(new File(context.getNoBackupFilesDir(), "us-daily-closes.json"));
             LocalDate previous = cachedDate(file, state, provider);
+            if (archived == null) DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                    "終値の取得対象取引日: " + target + " · 保存済み取引日: "
+                            + (previous == null ? "未確認" : previous));
             if (archived != null) {
                 if (key.isEmpty() && previous != null && archived.equals(previous.toString())) {
                     supplementCloses(state, file, previous);
@@ -277,11 +278,20 @@ public final class UsDailyWorker extends Worker {
                         }
                         backfillPrevious(context, previous, provider, key);
                     }
+                    synchronized (QUOTE_LOCK) {
+                        if (!networkStopped()) {
+                            try {
+                                retainHistory(context, new JSONObject(new String(readQuote(file), StandardCharsets.UTF_8)));
+                            } catch (IOException | JSONException unavailable) {
+                                // Optional history must not block an otherwise usable saved update.
+                            }
+                        }
+                    }
                     UsSecFinanceWorker.ensureScheduled(context);
                     updateHistory(state, previous);
                     if (networkStopped()) return paused();
                     var update = MarketUpdate.US_CLOSE.completed(state.edit())
-                            .putString(STATUS, previous.equals(target) ? "終値を取得済み" : "保存済みの終値を表示中");
+                            .putString(STATUS, previous.equals(target) ? "終値を取得済み" : "最新終値の公開待ち · 保存済みの終値を表示中");
                     markQuoteFreshness(update, previous, target).apply();
                     updateAlertOutcomes(context, previous);
                     return Result.success();
@@ -289,7 +299,13 @@ public final class UsDailyWorker extends Worker {
                 if (!UsDailyCloses.tradingDay(day)) continue;
 
                 var closes = fetchCloses(day, key);
-                if (closes.length() == 0) continue;
+                if (closes.length() == 0) {
+                    if (day.equals(target)) DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                            "提供元未公開: " + day + " · 次回の定期更新で再確認");
+                    continue;
+                }
+                DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                        "提供元の終値取得: " + day + " · " + closes.length() + "銘柄");
                 var snapshot = quoteSnapshot(day, provider, key, closes);
                 if (networkStopped()) return paused();
                 synchronized (QUOTE_LOCK) {
@@ -299,8 +315,11 @@ public final class UsDailyWorker extends Worker {
                         writeSnapshot(priorFile, old);
                     }
                     writeSnapshot(file, snapshot);
+                    retainHistory(context, snapshot);
                     var update = state.edit().putString(DATE, day.toString()).putInt(COUNT, closes.length())
-                            .putString(PROVIDER, provider).putString(STATUS, "終値の自動取得に成功");
+                            .putString(PROVIDER, provider).putString(STATUS, day.equals(target)
+                                    ? "終値の自動取得に成功" : "最新終値の公開待ち · 以前の終値を保存");
+                    MarketFreshness.US_CLOSE.verified(update, day, closes.length(), 0, "");
                     MarketFreshness.US_FINANCE.waiting(update, MarketFreshness.Phase.FINANCE, day);
                     markQuoteFreshness(update, day, target).apply();
                 }
@@ -331,7 +350,9 @@ public final class UsDailyWorker extends Worker {
             // application stack and exception type, without URLs or secrets.
             DiagnosticLog.recordError(context, DiagnosticLog.Area.US_CLOSE,
                     "終値の通信・保存", e);
-            report(state, "終値を取得できず（通信または保存エラー）", MarketFreshness.Phase.ERROR, target);
+            report(state, e instanceof java.net.SocketTimeoutException
+                            ? "終値の通信がタイムアウト · 再試行待ち"
+                            : "終値を取得できず（通信または保存エラー）", MarketFreshness.Phase.ERROR, target);
             return Result.retry();
         } catch (JSONException e) {
             if (networkStopped()) return paused();
@@ -420,6 +441,7 @@ public final class UsDailyWorker extends Worker {
         synchronized (QUOTE_LOCK) {
             if (networkStopped()) return;
             writeSnapshot(file, snapshot);
+            retainHistory(getApplicationContext(), snapshot);
             var savedProgress = closeRepairProgress(state, progress.putInt(COUNT, closes.length()), snapshot, day);
             MarketFreshness.US_FINANCE.waiting(savedProgress, MarketFreshness.Phase.FINANCE, day).apply();
         }
@@ -439,7 +461,10 @@ public final class UsDailyWorker extends Worker {
         var priorFile = new AtomicFile(new File(context.getNoBackupFilesDir(), PREVIOUS_QUOTE_FILE));
         try {
             var saved = new JSONObject(new String(readQuote(priorFile), StandardCharsets.UTF_8));
-            if (matchesPriorSnapshot(saved, priorDay, provider)) return;
+            if (matchesPriorSnapshot(saved, priorDay, provider)) {
+                synchronized (QUOTE_LOCK) { if (!networkStopped()) retainHistory(context, saved); }
+                return;
+            }
         } catch (IOException | JSONException unavailable) {
             // A missing prior close can be filled independently of the current close.
         }
@@ -448,10 +473,41 @@ public final class UsDailyWorker extends Worker {
             if (closes.length() == 0 || networkStopped()) return;
             var snapshot = quoteSnapshot(priorDay, provider, key, closes);
             synchronized (QUOTE_LOCK) {
+                if (networkStopped()) return;
                 writeSnapshot(priorFile, snapshot);
+                retainHistory(context, snapshot);
             }
         } catch (IOException | JSONException unavailable) {
             // Keep the current session available for financial screening and retry the prior close next run.
+        }
+    }
+
+    static final String EXPLORATION_BENCHMARK = "IWV";
+    static final String EXPLORATION_BENCHMARK_ID = "IWV-iShares-Russell-3000-ETF";
+    static final String PRIVATE_HISTORY_DIR = "us-close-history-v1";
+
+    private static void retainHistory(Context context, JSONObject snapshot) {
+        try {
+            var day = LocalDate.parse(snapshot.getString("trading_date_et"));
+            String provider = snapshot.getString("source");
+            if (!UsDailyCloses.tradingDay(day)
+                    || !(UsDoltCloses.SOURCE.equals(provider) || MASSIVE.equals(provider)
+                            && Boolean.FALSE.equals(snapshot.opt("adjusted")))) return;
+            var directory = context.getNoBackupFilesDir();
+            var identities = new java.util.HashMap<>(UsListingHistory.sessionSecurityIds(directory, day));
+            if (identities.isEmpty()) return;
+            // This instrument is the fixed benchmark, outside the ordinary-stock listing scope.
+            identities.put(EXPLORATION_BENCHMARK, EXPLORATION_BENCHMARK_ID);
+            var rows = new java.util.ArrayList<UsDailyHistoryBridge.Input>();
+            UsDeviceFinancials.prices(snapshot.getJSONArray("closes")).forEach((code, price) -> {
+                if (identities.containsKey(code)) rows.add(new UsDailyHistoryBridge.Input(code, price));
+            });
+            var store = new UsDailyHistoryStore(new File(directory, PRIVATE_HISTORY_DIR).toPath());
+            UsDailyHistoryBridge.capture(store, day, provider, rows, identities, repairedSymbols(snapshot));
+            store.prune(day.minusDays(45));
+        } catch (IOException | JSONException | RuntimeException unavailable) {
+            DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
+                    "米国の短期価格履歴を保存できず · 通常更新を継続");
         }
     }
 
@@ -495,7 +551,7 @@ public final class UsDailyWorker extends Worker {
             }
             var previous = readPrivateBaseline(state);
             if (previous != null && day.isBefore(previous.day())) return true;
-            if (screen.rows().isEmpty()) {
+            if (screen.rows().isEmpty() && !ledger.optBoolean("progressive")) {
                 MarketFreshness.US_FINANCE.waiting(state.edit(), MarketFreshness.Phase.FINANCE, day)
                         .putString(PRIVATE_STATUS, status + " · 判定に使える財務・株数が未確認").apply();
                 return true;
@@ -509,8 +565,15 @@ public final class UsDailyWorker extends Worker {
                     state.getLong(ScanWorker.FINANCIAL_ALERT_GENERATION, 0));
             if (previous != null && day.equals(previous.day())
                     && !hasPendingFinancialAlert(state)
-                    && screenReceipt.equals(state.getString(PRIVATE_SCREEN_RECEIPT, ""))) return true;
-            status += " · 参考判定 " + screen.rows().size() + "銘柄";
+                    && screenReceipt.equals(state.getString(PRIVATE_SCREEN_RECEIPT, ""))) {
+                if (!ledger.optBoolean("progressive") && day.equals(MarketFreshness.US_FINANCE.day(state))
+                        && MarketFreshness.US_FINANCE.phase(state) == MarketFreshness.Phase.FINANCE) {
+                    return MarketFreshness.US_FINANCE.waiting(state.edit(), null, day).commit();
+                }
+                return true;
+            }
+            status += (ledger.optBoolean("progressive") ? " · 取得途中の正式判定 " : " · 参考判定 ")
+                    + screen.rows().size() + "銘柄";
             long count = 0;
             for (var observation : screen.rows().values()) if (observation.candidate()) count++;
             status += " · 条件該当 " + count + "銘柄";
@@ -520,7 +583,8 @@ public final class UsDailyWorker extends Worker {
                 int distinct = reasons.optInt("missing_close") + reasons.optInt("split_hold")
                         + reasons.optInt("unusable_financials") + reasons.optInt("outside_budget")
                         + reasons.optInt("outside_valuation") + reasons.optInt("reference")
-                        + reasons.optInt("priority");
+                        + reasons.optInt("priority") + reasons.optInt("partial_insufficient")
+                        + reasons.optInt("partial_within_budget");
                 if (distinct != total) throw new JSONException("Financial screen counts do not reconcile");
                 String breakdown = "判定内訳（SEC有効財務 " + total + "件）"
                         + "\n財務・純資産が判定不可 " + reasons.optInt("unusable_financials") + "件"
@@ -532,6 +596,22 @@ public final class UsDailyWorker extends Worker {
                         + " · 優先候補 " + reasons.optInt("priority") + "件"
                         + "\n100株で10万円以内 " + reasons.optInt("affordable_100") + "件"
                         + " · 1株購入枠 " + reasons.optInt("single_share") + "件";
+                if (reasons.has("non_positive_profit_only")) {
+                    int profitOnly = reasons.optInt("non_positive_profit_only");
+                    int equityOnly = reasons.optInt("non_positive_equity_only");
+                    int both = reasons.optInt("non_positive_both");
+                    int other = reasons.optInt("other_financial_hold");
+                    if (profitOnly + equityOnly + both + other != reasons.optInt("unusable_financials"))
+                        throw new JSONException("Financial hold counts do not reconcile");
+                    breakdown += "\n財務判定不可の内訳: 利益のみ非正値 " + profitOnly
+                            + "件・純資産のみ非正値 " + equityOnly
+                            + "件・両方非正値 " + both + "件・その他 " + other + "件";
+                }
+                if (reasons.optInt("assessment_count_version") == UsDeviceFinancials.ASSESSMENT_COUNT_VERSION)
+                    breakdown += "\n判定可能数: 厳格 " + reasons.optInt("strict_assessed")
+                            + "件・柔軟追加 " + reasons.optInt("partial_assessed")
+                            + "件・合計 " + reasons.optInt("total_assessed")
+                            + "件・予算内三段階該当（標準設定） " + reasons.optInt("total_eligible_default") + "件";
                 status += "\n" + breakdown;
                 DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                         "割安判定の除外理由を集計 · " + breakdown.replace('\n', ' '));
@@ -551,11 +631,21 @@ public final class UsDailyWorker extends Worker {
             var anchor = sameDay ? readPrivateScreen(state, PRIVATE_PRIOR_BASELINE) : previous;
             var meter = reference.optJSONObject("meter_rows");
             boolean useMeter = state.getBoolean(ValueAlertPreview.LIVE, true);
-            var ranks = useMeter && meter != null && anchor != null
-                    && UsPriceOnlyBudget.previousSession(day).equals(anchor.day()) && provider.equals(anchor.provider())
-                    ? ValueAlertPreview.entries(state, ValueAlertPreview.Market.US, day, provider, meter, sent,
-                            UsReferenceAlerts.comparableMeterSymbols(anchor, screen)::get) : java.util.Map.<String, ValueAlertPreview.Entry>of();
+            var meterHistory = ValueAlertPreview.history(state, ValueAlertPreview.Market.US);
+            var meterPrior = meterHistory.latest();
+            if (meterPrior != null && day.equals(meterPrior.day())) meterPrior = meterHistory.previous();
+            if (meterPrior != null && (!provider.equals(meterPrior.source())
+                    || !UsPriceOnlyBudget.previousSession(day).equals(meterPrior.day()))) meterPrior = null;
+            var verifiedSymbols = new java.util.HashMap<String,String>();
+            screen.rows().forEach((symbol, observation) -> verifiedSymbols.put(
+                    UsReferenceAlerts.meterKey(observation.exchange(), observation.cik(), symbol),symbol));
+            var ranks = useMeter && meter != null
+                    ? ValueAlertPreview.discoveries(state, day, provider, meter, meterPrior, sent, verifiedSymbols::get)
+                    : java.util.Map.<String, ValueAlertPreview.Entry>of();
             var entrants = useMeter ? java.util.Map.<String, String>of() : UsReferenceAlerts.entrantRows(anchor, screen, ValueAlertPreview.previouslyNotified(sent));
+            if (useMeter && meter != null) DiagnosticLog.record(context, DiagnosticLog.Area.ALERT,
+                    "米国株 · " + ValueAlertPreview.discoveryDiagnostics(state, day, provider, meter,
+                            meterPrior, sent, verifiedSymbols::get));
             String notificationState = ScanWorker.alertBlockReason(context);
             DiagnosticLog.record(context, DiagnosticLog.Area.ALERT, "米国株の財務条件入り "
                     + (entrants.size() + ranks.size()) + "件 · " + (notificationState.isEmpty() ? "通知許可あり" : notificationState));
@@ -569,7 +659,7 @@ public final class UsDailyWorker extends Worker {
                     entrants.keySet().forEach(symbol -> queued.put(symbol, "priority".equals(screen.rows().get(symbol).status())
                             ? "優先候補" : "参考候補"));
                 } else if (!ranks.isEmpty()) {
-                    pending = ValueAlertPreview.title("米国株", ranks) + "\n" + day + "の終値（参考）\n"
+                    pending = ValueAlertPreview.title("米国株", ranks).replace("新規・昇格", "発掘・昇格") + "\n" + day + "の終値（参考）\n"
                             + ranks.values().stream().map(ValueAlertPreview.Entry::summary)
                                     .map(row -> UsCompanyNames.decorate(row, issuerNames))
                                     .collect(java.util.stream.Collectors.joining("\n"));
@@ -593,8 +683,10 @@ public final class UsDailyWorker extends Worker {
                 }
             }
             MarketFreshness.US_FINANCE.verified(update, day, screen.rows().size(), (int) count, "");
-            MarketFreshness.US_FINANCE.waiting(update, null, day);
-            if (stopped.getAsBoolean() || !MarketUpdate.US_FINANCE.completed(update).commit()) return false;
+            boolean progressive = ledger.optBoolean("progressive");
+            MarketFreshness.US_FINANCE.waiting(update, progressive ? MarketFreshness.Phase.FINANCE : null, day);
+            if (!progressive) MarketUpdate.US_FINANCE.completed(update);
+            if (stopped.getAsBoolean() || !update.commit()) return false;
             if (pending.isEmpty()) return true;
             if (!ScanWorker.systemAllowsAlerts(context)) {
                 state.edit().putString(PRIVATE_STATUS, status + "\n無音通知は端末の通知許可待ち").apply();
@@ -612,7 +704,7 @@ public final class UsDailyWorker extends Worker {
 
     static LocalDate targetDay(String archived, Instant now) {
         return archived == null
-                ? UsDailyCloses.onOrBeforeTradingDay(UsDailyCloses.mostRecentEligibleDay(now))
+                ? UsDailyCloses.mostRecentEligibleDay(now)
                 : LocalDate.parse(archived);
     }
 
@@ -836,10 +928,13 @@ public final class UsDailyWorker extends Worker {
             String storedProvider = snapshot.getString("source");
             var update = state.edit().putString(DATE, date.toString()).putString(PROVIDER, storedProvider)
                     .putInt(COUNT, snapshot.getJSONArray("closes").length());
+            MarketFreshness.US_CLOSE.verified(update, date, snapshot.getJSONArray("closes").length(), 0, "");
             closeRepairProgress(state, update, snapshot, date).apply();
             return provider.equals(storedProvider) ? date : null;
         } catch (IOException | JSONException | DateTimeParseException e) {
-            state.edit().remove(DATE).remove(COUNT).remove(PROVIDER).apply();
+            var reset = state.edit().remove(DATE).remove(COUNT).remove(PROVIDER);
+            MarketFreshness.US_CLOSE.clear(reset);
+            reset.apply();
             return null;
         }
     }
@@ -936,6 +1031,9 @@ public final class UsDailyWorker extends Worker {
             if (code != 200) throw new HttpStatus(code);
             try (var input = MarketNetwork.input(connection)) {
                 return readText(input);
+            } catch (java.net.SocketTimeoutException timeout) {
+                if (sec) throw new SecPayloadTimeout(timeout);
+                throw timeout;
             }
         } finally {
             MarketNetwork.close(connection);
@@ -973,6 +1071,12 @@ public final class UsDailyWorker extends Worker {
 
     private static void report(SharedPreferences state, String status, MarketFreshness.Phase phase, LocalDate target) {
         MarketFreshness.US_CLOSE.waiting(state.edit().putString(STATUS, status), phase, target).apply();
+    }
+
+    static final class SecPayloadTimeout extends IOException {
+        SecPayloadTimeout(java.net.SocketTimeoutException cause) {
+            super("Timeout while reading a successful SEC response", cause);
+        }
     }
 
     static final class HttpStatus extends IOException {

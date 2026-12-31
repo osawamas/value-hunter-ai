@@ -2,7 +2,7 @@
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 import json
 from pathlib import Path
@@ -13,6 +13,7 @@ import pymupdf
 from jpx_rights_sources import download, monthly_archive_links
 
 from jpx_share_basis import load_rights_reports, missing_rights_months, read_monthly_rights
+from market_activity_history import dimensions, encode, recovery, resilient, worst_drawdown
 from value_candidate_screen import range_position, usable
 
 
@@ -73,6 +74,30 @@ def analyze(points, coverage, events, *, include_prices=False, include_range=Fal
         "splits_or_consolidations": len(actions),
         "range_position": str(position.quantize(Decimal(".0001"))) if position is not None else None,
     }
+    if include_range and len(series) >= 13:
+        tail = series[-13:]
+        if (tail[-1][0].year - tail[0][0].year) * 12 + tail[-1][0].month - tail[0][0].month == 12:
+            metrics = dimensions([close for _, close in tail], 3)
+            if metrics is not None:
+                result["market_path"] = [str(tail[-1][1]), *encode(metrics), None,
+                                         format(worst_drawdown([close for _, close in tail]), ".6g")]
+        replay = {"signal_windows": 0, "signal_up": 0, "other_windows": 0, "other_up": 0, "resilient_windows": 0, "resilient_up": 0}
+        for index in range(12, len(series) - 1):
+            previous, current = series[index - 12][0], series[index][0]
+            following = series[index + 1][0]
+            if (current.year - previous.year) * 12 + current.month - previous.month != 12:
+                continue
+            if (following.year - current.year) * 12 + following.month - current.month != 1:
+                continue
+            path = [close for _, close in series[index - 12:index + 1]]
+            metrics = dimensions(path, 3)
+            if resilient(metrics, worst_drawdown(path)):
+                replay["resilient_windows"] += 1
+                replay["resilient_up"] += series[index + 1][1] > series[index][1]
+            group = "signal" if recovery(metrics) else "other"
+            replay[group + "_windows"] += 1
+            replay[group + "_up"] += series[index + 1][1] > series[index][1]
+        result["market_price_replay_one_month"] = replay
     if include_range and position is not None:
         result["range_low"] = format(min(closes), "f")
         result["range_high"] = format(max(closes), "f")
@@ -118,7 +143,7 @@ def verified_rights(months, cache):
             coverage.add(month)
             for code, actions in events.items():
                 by_code[code].update(actions)
-    return (coverage, by_code), unpublished, failed
+    return (coverage, by_code), unpublished, failed, {month: links[month] for month in coverage}
 
 
 def main():
@@ -128,17 +153,34 @@ def main():
     parser.add_argument("--include-prices", action="store_true", help="include adjusted prices in local output")
     parser.add_argument("--include-range", action="store_true", help="include adjusted price bounds for a private APK")
     parser.add_argument("--rights-cache", type=Path, help="fetch official archived rights reports into this directory")
+    parser.add_argument("--android-rights-output", type=Path, help="write verified JPX split and consolidation evidence")
     args = parser.parse_args()
+    if args.android_rights_output and not args.rights_cache:
+        parser.error("--android-rights-output requires --rights-cache")
     if bool(args.rights_pdf) == bool(args.rights_cache):
         parser.error("provide rights PDF paths or --rights-cache")
     report = json.loads(args.monthly_json.read_text(encoding="utf-8"))
     points = monthly_quotes(report)
     if args.rights_cache:
         months = {date.fromisoformat(month + "-01") for month in report["months"]}
-        (coverage, by_code), unpublished, failed = verified_rights(months, args.rights_cache)
+        (coverage, by_code), unpublished, failed, sources = verified_rights(months, args.rights_cache)
     else:
         coverage, by_code = load_rights_reports(args.rights_pdf)
         unpublished, failed = [], {}
+    if args.android_rights_output and sources:
+        actions = [
+            [code, event.ex_on.isoformat(), event.record_on.isoformat(),
+             format(event.ratio_left, "f"), format(event.ratio_right, "f")]
+            for code, events in by_code.items()
+            for event in events if event.kind in ("分割", "併合")
+        ]
+        args.android_rights_output.write_text(json.dumps({
+            "revision": datetime.now(timezone.utc).isoformat(),
+            "coveredCodes": sorted({row[0] for row in actions}),
+            "monthlySources": {f"{month:%Y-%m}": sources[month] for month in sorted(sources)},
+            "notices": [],
+            "adjustments": sorted(actions),
+        }, separators=(",", ":")))
     result = {code: analyze(points[code], coverage, by_code.get(code, ()),
                             include_prices=args.include_prices, include_range=args.include_range)
               for code in report["months_with_close_by_code"]}

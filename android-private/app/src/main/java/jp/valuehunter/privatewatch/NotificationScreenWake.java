@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 final class NotificationScreenWake {
@@ -34,18 +35,27 @@ final class NotificationScreenWake {
             lock.setReferenceCounted(false);
             lock.acquire(SCREEN_MILLIS);
             DiagnosticLog.record(context, DiagnosticLog.Area.WAKE, "Androidに点灯を要求");
-            var app = context.getApplicationContext();
-            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                try {
-                    DiagnosticLog.record(app, DiagnosticLog.Area.WAKE, power.isInteractive()
-                            ? "点灯を観測" : "観測時点では消灯中");
-                } catch (RuntimeException unavailable) {
-                    DiagnosticLog.record(app, DiagnosticLog.Area.WAKE, "点灯状態を確認できず");
-                }
-            }, 750);
+            observe(context.getApplicationContext(), power, new Handler(Looper.getMainLooper()),
+                    SystemClock.elapsedRealtime() + SCREEN_MILLIS - 500);
         } catch (SecurityException | IllegalStateException unavailable) {
             Log.d("ValueHunterNotify", "Screen wake unavailable");
             DiagnosticLog.record(context, DiagnosticLog.Area.WAKE, "点灯要求に失敗");
         }
     }
+    private static void observe(Context context, PowerManager power, Handler handler, long deadline) {
+        handler.postDelayed(() -> {
+            try {
+                if (power.isInteractive()) {
+                    DiagnosticLog.record(context, DiagnosticLog.Area.WAKE, "点灯を観測");
+                } else if (SystemClock.elapsedRealtime() < deadline) {
+                    observe(context, power, handler, deadline);
+                } else {
+                    DiagnosticLog.record(context, DiagnosticLog.Area.WAKE, "観測期間内は消灯中");
+                }
+            } catch (RuntimeException unavailable) {
+                DiagnosticLog.record(context, DiagnosticLog.Area.WAKE, "点灯状態を確認できず");
+            }
+        }, 250);
+    }
+
 }

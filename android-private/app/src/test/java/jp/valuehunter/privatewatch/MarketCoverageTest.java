@@ -32,6 +32,31 @@ public final class MarketCoverageTest {
                 DOWNLOAD, List.of("4444"), OUTSIDE_BUDGET, List.of("5555")), coverage.unassessed());
     }
 
+    @Test public void jpxCountsFormalFlexibleRowsOnceAndExcludesSimpleOrMissingClose() throws Exception {
+        var quotes = Map.of("1111", close(500), "2222", close(400), "3333", close(300),
+                "4444", close(200), "6666", close(100), "9999", close(100));
+        var universe = new JpxStockUniverse(DAY, Set.of("1111", "2222", "3333", "4444", "5555", "6666"));
+        var report = new JpxDailyCheck.Report(DAY, "", quotes, Set.of(), "fixture", universe);
+        var screen = new JpxDailyCheck.Screening(List.of(), List.of(), List.of(), Set.of("1111"));
+        var meter = new JSONObject()
+                .put("1111", new JSONArray(List.of(80, 2, 3, 100)))
+                .put("2222", new JSONArray(List.of(70, 1, 2, 100, "evidence", "issuer")))
+                .put("3333", new JSONArray(List.of(80, 1, 1, 100)))
+                .put("4444", new JSONArray(List.of(80, 1, 3)))
+                .put("5555", new JSONArray(List.of(80, 1, 3, 100)))
+                .put("6666", new JSONArray(List.of(20, 0, 2, 100)))
+                .put("9999", new JSONArray(List.of(80, 1, 3, 100)));
+        var coverage = JpxWatchWorker.coverage(report, screen, Set.of(), meter);
+        assertEquals(6, coverage.target());
+        assertEquals(5, coverage.closed());
+        assertEquals(3, coverage.assessed());
+        assertEquals(Map.of(FINANCIALS, List.of("3333", "4444"), CLOSE, List.of("5555")),
+                coverage.unassessed());
+        assertEquals(JpxWatchWorker.assessmentCounts(report, screen, meter).getInt("total_assessed"),
+                coverage.assessed());
+        assertEquals(1, JpxWatchWorker.coverage(report, screen, Set.of(), null).assessed());
+    }
+
     @Test public void usUsesOnlyDatedOrdinaryListingsAndTracksIssuerAndSplitEvidence() throws Exception {
         var hash = "a".repeat(64);
         var scan = new JSONObject().put("day", DAY.toString()).put("hash", hash)

@@ -29,6 +29,7 @@ final class RecentAlerts {
             LocalDate day=local.toLocalDate();
             if(day.isBefore(today.minusDays(DAYS-1)) || day.isAfter(today)) continue;
             String time=local.format(CLOCK);
+            var displayed = new java.util.HashSet<String>();
             for(String raw : event.detail().split("\\r?\\n")) {
                 int delimiter=raw.indexOf(" · ");
                 if(delimiter<=0)continue;
@@ -43,6 +44,7 @@ final class RecentAlerts {
                 String name=companyNames.getOrDefault(code,embedded);
                 // "株価だけ予算入り" is not a valuation grade. Never infer undervaluation.
                 String grade=grade(raw,event.title());
+                if (!displayed.add(code + "\n" + grade)) continue;
                 found.add(new Row(day,time,code,name,grade,event.title(),raw));
             }
         }

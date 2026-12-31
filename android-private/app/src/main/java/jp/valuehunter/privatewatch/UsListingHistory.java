@@ -95,6 +95,20 @@ final class UsListingHistory {
         return UsMarketCoverage.sessionExchanges(read(identityFile(directory, day)), day);
     }
 
+    static synchronized java.util.Map<String, String> sessionSecurityIds(File directory, LocalDate day) {
+        var snapshot = read(identityFile(directory, day));
+        var result = new java.util.HashMap<String, String>();
+        UsMarketCoverage.sessionExchanges(snapshot, day).forEach((symbol, exchange) -> {
+            var names = snapshot.optJSONObject("NYSE".equals(exchange) ? "nyse" : "nasdaq");
+            if (names == null) return;
+            String name = names.optString(symbol).trim();
+            if (name.isEmpty()) return;
+            result.put(symbol, UsReferenceAlerts.sha256((exchange + "\n" + symbol + "\n" + name)
+                    .getBytes(StandardCharsets.UTF_8)));
+        });
+        return result;
+    }
+
     static synchronized Set<String> verifiedSupplementSymbols(File directory, LocalDate day) {
         var previous = UsPriceOnlyBudget.previousSession(day);
         return UsMarketCoverage.verifiedSupplementSymbols(read(identityFile(directory, previous)), read(identityFile(directory, day)),

@@ -18,8 +18,8 @@ import java.util.Locale;
 
 /** Persistent, offline-readable notifications from today and previous three JST days. */
 public final class RecentAlertsActivity extends Activity {
-    private static final int NAVY=0xff091b2e, COPPER=0xffb97650,
-            INK=0xff162a3d, CREAM=0xfffffbf6, MUTED=0xff526070;
+    private static final int NAVY=0xff091b2e, COPPER=0xffefc760,
+            INK=0xffedf1f7, CREAM=0xff071320, MUTED=0xffa8b9cb;
     private int dp(int d) {return Math.round(d*getResources().getDisplayMetrics().density);}
     private TextView text(String value,int size,int color,boolean bold) {
         var view=new TextView(this);
@@ -30,7 +30,7 @@ public final class RecentAlertsActivity extends Activity {
     }
     private GradientDrawable cardShape() {
         var bg=new GradientDrawable();
-        bg.setColor(Color.WHITE);bg.setCornerRadius(dp(16));bg.setStroke(dp(1),0xffdcc6b4);
+        bg.setColor(0xff101f31);bg.setCornerRadius(dp(16));bg.setStroke(dp(1),0xff33465b);
         return bg;
     }
     @Override public void onCreate(Bundle state) {
@@ -89,13 +89,14 @@ public final class RecentAlertsActivity extends Activity {
                 lp.setMargins(dp(16),dp(5),dp(16),dp(6));
                 body.addView(item,lp);
                 var title=text(row.code()+(row.company().isEmpty()?"":"  "+row.company()),16,INK,true);
-                item.addView(title);
+                title.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+                item.addView(title, new LinearLayout.LayoutParams(-1, -2));
                 var sub=text(row.grade()+"  ·  "+row.time()+" JST",13,COPPER,true);
-                sub.setPadding(0,dp(5),0,dp(3));item.addView(sub);
+                sub.setPadding(0,dp(5),0,dp(3));item.addView(sub, new LinearLayout.LayoutParams(-1, -2));
                 item.setOnClickListener(v->new AlertDialog.Builder(this)
                         .setTitle(row.code()+(row.company().isEmpty()?"":" · "+row.company()))
                         .setMessage(row.postedDay()+" "+row.time()+" JST\n"
-                                +row.grade()+"\n\n"+row.title()+"\n"+row.detail())
+                                +row.grade()+"\n\n"+row.detail())
                         .setPositiveButton("閉じる",null).show());
             }
             if(daily==0) {

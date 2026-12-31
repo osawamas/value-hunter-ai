@@ -30,13 +30,22 @@ public class UsDailyClosesTest {
                 () -> UsDailyWorker.targetDay("2026-02-30", now));
     }
 
-    @Test public void onlyPriorNewYorkDatesAreEligible() {
-        assertEquals(DAY.minusDays(1),
-                UsDailyCloses.mostRecentEligibleDay(Instant.parse("2026-11-17T04:59:59Z")));
-        assertEquals(DAY,
-                UsDailyCloses.mostRecentEligibleDay(Instant.parse("2026-11-17T05:00:00Z")));
+    @Test public void mondayCloseBecomesEligibleAtFourEasternInWinter() {
+        assertEquals(LocalDate.of(2026, 12, 11),
+                UsDailyWorker.targetDay(null, Instant.parse("2026-12-14T20:59:59Z")));
+        assertEquals(LocalDate.of(2026, 12, 14),
+                UsDailyWorker.targetDay(null, Instant.parse("2026-12-14T21:00:00Z")));
+        assertEquals(LocalDate.of(2026, 12, 14),
+                UsDailyWorker.targetDay(null, Instant.parse("2026-12-15T00:35:04Z")));
+    }
+
+    @Test public void easternDaylightSavingAndNonTradingDays() {
+        assertEquals(LocalDate.of(2026, 7, 10),
+                UsDailyCloses.mostRecentEligibleDay(Instant.parse("2026-07-13T19:59:59Z")));
         assertEquals(LocalDate.of(2026, 7, 13),
-                UsDailyCloses.mostRecentEligibleDay(Instant.parse("2026-07-14T04:00:00Z")));
+                UsDailyCloses.mostRecentEligibleDay(Instant.parse("2026-07-13T20:00:00Z")));
+        assertEquals(LocalDate.of(2026, 12, 24),
+                UsDailyCloses.mostRecentEligibleDay(Instant.parse("2026-12-27T21:00:00Z")));
     }
 
     @Test public void thanksgivingIsSkippedButTheEarlyCloseIsStillASession() {
