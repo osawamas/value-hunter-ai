@@ -87,7 +87,7 @@ public final class IntradayWatchWorker extends Worker {
     static void resumeJapan(Context context) {
         var local = Instant.now().atZone(IntradayMarketData.TOKYO);
         var state = ScanWorker.prefs(context);
-        boolean retryLunch = lunchRecheckDue(state, local);
+        boolean retryLunch = lunchRecheckDue(state, local) || afternoonRecheckDue(state, local);
         if ((!lunchWindow(local) && !afternoonWindow(local) && !retryLunch)
                 || !JpxWatchWorker.enabled(context) || !EdinetCredentials.stored(context, IntradayMarketData.STOCKDIO)) return;
         String checkpoint = afternoonWindow(local) ? "intraday-jpx-stockdio-pm-day" : "intraday-jpx-day";
@@ -217,6 +217,12 @@ public final class IntradayWatchWorker extends Worker {
                     log(context, JAPAN, "前場速報再照合を保留 · " + unavailable.getClass().getSimpleName());
                 }
             }
+            if (afternoonRecheckDue(state, local) && !stopped()) {
+                try { recheckJapanPriorClose(context, state, local, true); }
+                catch (Exception unavailable) {
+                    log(context, JAPAN, "後場の前日比再照合を保留 · " + unavailable.getClass().getSimpleName());
+                }
+            }
         }
     }
 
@@ -270,14 +276,14 @@ public final class IntradayWatchWorker extends Worker {
 
         PriceBulletin priceAlerts;
         try {
-            priceAlerts = priceBulletin(context, latest, previous, rights, afternoon);
+            priceAlerts = priceBulletin(context, latest, previous, rights, afternoon, false, Set.of(), true);
         } catch (java.io.IOException | org.json.JSONException | NumberFormatException invalidBaseline) {
-            priceAlerts = new PriceBulletin(0, 0, 0, false, false, 0, 0);
+            priceAlerts = new PriceBulletin(0, 0, 0, false, false, 0, 0, Set.of());
             log(context, JAPAN, label + " 株価比較の基準を確認できず");
         }
         writePriceBulletin(snapshot, priceAlerts);
-        if (!afternoon && priceAlerts.priorReady() && !stopped())
-            edit.putString("intraday-jpx-am-price-complete", day.toString());
+        if (priceAlerts.priorReady() && !stopped())
+            edit.putString(afternoon ? "intraday-jpx-pm-price-complete" : "intraday-jpx-am-price-complete", day.toString());
         if (priceAlerts.posted() && afternoon)
             edit.putString("intraday-jpx-pm-rapid", day.toString());
         if (!edit.commit()) throw new java.io.IOException("Intraday state write");
@@ -321,16 +327,32 @@ public final class IntradayWatchWorker extends Worker {
                 + "銘柄／投稿 " + (priceAlerts.posted() ? 1 : 0) + "件");
     }
 
+    private static boolean afternoonRecheckDue(SharedPreferences state, ZonedDateTime local) {
+        String day = local.toLocalDate().toString();
+        return !local.toLocalTime().isBefore(LocalTime.of(16, 40))
+                && day.equals(state.getString("intraday-jpx-stockdio-pm-day", ""))
+                && !day.equals(state.getString("intraday-jpx-pm-price-complete", ""))
+                && local.toInstant().toEpochMilli() - state.getLong("intraday-jpx-pm-recheck-at", 0)
+                        >= TimeUnit.HOURS.toMillis(1);
+    }
+
     private void recheckJapanLunch(Context context, SharedPreferences state, ZonedDateTime local) throws Exception {
-        if (stopped() || !lunchRecheckDue(state, local)) return;
+        recheckJapanPriorClose(context, state, local, false);
+    }
+
+    private void recheckJapanPriorClose(Context context, SharedPreferences state, ZonedDateTime local, boolean afternoon)
+            throws Exception {
+        if (stopped()) return;
         var day = local.toLocalDate();
-        var snapshot = DevelopmentDiagnostics.read(context.getNoBackupFilesDir(), JP_MORNING, 2 * 1024 * 1024);
+        String prefix = afternoon ? "intraday-jpx-pm" : "intraday-jpx-am";
+        String fileName = afternoon ? JP_AFTERNOON : JP_MORNING;
+        var snapshot = DevelopmentDiagnostics.read(context.getNoBackupFilesDir(), fileName, 2 * 1024 * 1024);
         if (snapshot == null || !day.toString().equals(snapshot.optString("day"))) return;
-        if (snapshot.optBoolean("price_posted") || snapshot.optBoolean("prior_close_ready")) {
-            state.edit().putString("intraday-jpx-am-price-complete", day.toString()).apply();
+        if (snapshot.optBoolean("prior_close_ready")) {
+            state.edit().putString(prefix + "-price-complete", day.toString()).apply();
             return;
         }
-        state.edit().putLong("intraday-jpx-am-recheck-at", local.toInstant().toEpochMilli()).apply();
+        state.edit().putLong(prefix + "-recheck-at", local.toInstant().toEpochMilli()).apply();
         var universe = JpxStockUniverse.load(context).forTradingDay(day,
                 JpxStockUniverse.listings(), JpxStockUniverse.delistings());
         var values = snapshot.getJSONObject("quotes");
@@ -339,36 +361,55 @@ public final class IntradayWatchWorker extends Worker {
             String code = codes.next();
             if (!universe.codes().contains(code)) continue;
             var price = new BigDecimal(values.getJSONArray(code).getString(0));
-            if (price.signum() > 0) quotes.put(code, new JpxCloseTable.Sessions(price, null));
+            if (price.signum() > 0) quotes.put(code, afternoon ? new JpxCloseTable.Sessions(null, price)
+                    : new JpxCloseTable.Sessions(price, null));
         }
         if (quotes.isEmpty()) return;
         var previous = cachedOfficial(context, JpxTradingDays.onOrBefore(day.minusDays(1)), universe);
-        var report = new JpxDailyCheck.Report(day, "Stockdio", quotes, Set.of(), "stockdio-AM", universe);
-        var result = priceBulletin(context, report, previous, JpxShareRights.cached(context), false);
+        var report = new JpxDailyCheck.Report(day, "Stockdio", quotes, Set.of(), afternoon ? "stockdio-PM" : "stockdio-AM", universe);
+        var alreadyPosted = new HashSet<String>();
+        var receipts = snapshot.optJSONArray("price_notified_symbols");
+        if (receipts != null) for (int i = 0; i < receipts.length(); i++) alreadyPosted.add(receipts.getString(i));
+        var result = priceBulletin(context, report, previous, JpxShareRights.cached(context), afternoon, true,
+                alreadyPosted, receipts != null || !snapshot.optBoolean("price_posted"));
         if (stopped() && !result.posted()) return;
-        writePriceBulletin(snapshot, result);
-        snapshot.put("price_rechecked_at", Instant.now().toString());
-        UsDailyWorker.writeSnapshot(japanFile(context), snapshot);
-        if (result.priorReady()) state.edit().putString("intraday-jpx-am-price-complete", day.toString()).apply();
-        log(context, JAPAN, "前場速報の再照合 · 前日比 " + result.priorCompared()
+        boolean receiptKnown = receipts != null || !snapshot.optBoolean("price_posted");
+        alreadyPosted.addAll(result.postedCodes());
+        if (!afternoon) snapshot.put("price_compared", result.priorCompared()).put("price_candidates", result.candidates());
+        snapshot.put("price_posted", snapshot.optBoolean("price_posted") || result.posted())
+                .put("prior_close_compared", result.priorCompared()).put("prior_close_ready", result.priorReady())
+                .put("prior_close_rights_pending", result.rightsPending()).put("prior_close_rights_excluded", result.rightsExcluded())
+                .put("prior_close_recheck_candidates", result.candidates()).put("prior_close_recheck_posted", result.posted())
+                .put("price_rechecked_at", Instant.now().toString());
+        if (receiptKnown) snapshot.put("price_notified_symbols", new JSONArray(new TreeSet<>(alreadyPosted)));
+        UsDailyWorker.writeSnapshot(new AtomicFile(new File(context.getNoBackupFilesDir(), fileName)), snapshot);
+        var edit = state.edit();
+        if (result.priorReady()) edit.putString(prefix + "-price-complete", day.toString());
+        if (afternoon && result.posted()) edit.putString("intraday-jpx-pm-rapid", day.toString());
+        edit.apply();
+        log(context, JAPAN, (afternoon ? "後場" : "前場") + "速報の再照合 · 前日比 " + result.priorCompared()
                 + "銘柄 · 投稿 " + (result.posted() ? 1 : 0) + "件");
     }
 
     private record PriceBulletin(int compared, int priorCompared, int candidates, boolean posted, boolean priorReady,
-                                 int rightsPending, int rightsExcluded) {}
+                                 int rightsPending, int rightsExcluded, Set<String> postedCodes) {}
 
     private static void writePriceBulletin(JSONObject snapshot, PriceBulletin bulletin) throws org.json.JSONException {
         snapshot.put("price_compared", bulletin.compared()).put("prior_close_compared", bulletin.priorCompared())
                 .put("price_candidates", bulletin.candidates()).put("price_posted", bulletin.posted())
+                .put("price_notified_symbols", new JSONArray(new TreeSet<>(bulletin.postedCodes())))
                 .put("prior_close_ready", bulletin.priorReady()).put("prior_close_rights_pending", bulletin.rightsPending())
                 .put("prior_close_rights_excluded", bulletin.rightsExcluded());
     }
 
     private PriceBulletin priceBulletin(Context context, JpxDailyCheck.Report latest, JpxDailyCheck.Report previous,
-                                        JpxShareRights rights, boolean afternoon) throws Exception {
-        var morning = afternoon ? DevelopmentDiagnostics.read(context.getNoBackupFilesDir(),
+                                        JpxShareRights rights, boolean afternoon, boolean priorOnly,
+                                        Set<String> alreadyPosted, boolean allowNotification) throws Exception {
+        var morning = afternoon && !priorOnly ? DevelopmentDiagnostics.read(context.getNoBackupFilesDir(),
                 JP_MORNING, 2 * 1024 * 1024) : null;
         var rapid = new ArrayList<String>();
+        var eligibleCodes = new HashSet<String>();
+        int candidates = 0;
         int compared = 0;
         int priorCompared = 0;
         int rightsPending = 0, rightsExcluded = 0;
@@ -402,15 +443,19 @@ public final class IntradayWatchWorker extends Worker {
                     versusPrior = price.compareTo(previous.close(code).multiply(new BigDecimal("0.92"))) <= 0;
                 }
             }
-            if (versusMorning || versusPrior) rapid.add(code
-                    + (versusMorning ? " · 前場比 −8%以上" : "")
-                    + (versusPrior ? " · 前日後場比 −8%以上" : ""));
+            if (versusMorning || versusPrior) {
+                candidates++;
+                if (alreadyPosted.contains(code)) continue;
+                eligibleCodes.add(code);
+                rapid.add(code + (versusMorning ? " · 前場比 −8%以上" : "")
+                        + (versusPrior ? " · 前日後場比 −8%以上" : ""));
+            }
         }
-        boolean posted = !stopped() && !rapid.isEmpty()
+        boolean posted = allowNotification && !stopped() && !rapid.isEmpty()
                 && !latest.date().equals(MarketFreshness.JPX.day(ScanWorker.prefs(context))) && postRapid(context, afternoon ? 6244 : 6243,
                 "東証 " + (afternoon ? "後場速報" : "前場速報") + "の株価急落", rapid);
-        return new PriceBulletin(afternoon ? compared : priorCompared, priorCompared, rapid.size(), posted,
-                scope != null, rightsPending, rightsExcluded);
+        return new PriceBulletin(afternoon && !priorOnly ? compared : priorCompared, priorCompared, candidates, posted,
+                scope != null, rightsPending, rightsExcluded, posted ? Set.copyOf(eligibleCodes) : Set.of());
     }
 
     static void compareJapanAfternoon(Context context, JpxDailyCheck.Report report) {
@@ -682,7 +727,7 @@ public final class IntradayWatchWorker extends Worker {
                     uncollected.put(coverageGap(offset, missing, from, end, "cursor_behind"));
                 }
             }
-            publishUsDiagnostics(context, session, now, symbols, observed, noBars, invalidBars,
+            publishUsDiagnostics(context, session, scope.day(), now, symbols, observed, noBars, invalidBars,
                     coverage, uncollected, pending, failure);
             if (uncollected.length() == 0 && !stopped())
                 state.edit().putLong("intraday-us-last-complete", now.toEpochMilli()).apply();
@@ -734,7 +779,7 @@ public final class IntradayWatchWorker extends Worker {
                 .put("from_utc", from).put("until_utc", until).put("reason", reason);
     }
 
-    private static void publishUsDiagnostics(Context context, String session, Instant now, List<String> scope,
+    private static void publishUsDiagnostics(Context context, String session, LocalDate listingDay, Instant now, List<String> scope,
             Map<String, Instant> observed, Set<String> noBars, Set<String> invalidBars, JSONArray coverage, JSONArray uncollected,
             JSONObject pending, String failure) {
         try {
@@ -807,6 +852,8 @@ public final class IntradayWatchWorker extends Worker {
                     .put("unusable_bar_symbols", new JSONArray(invalidBars))
                     .put("notification_targets", targets).put("batch_coverage", coverage)
                     .put("uncollected", uncollected).put("failure", failure));
+            var exchanges = UsListingHistory.sessionExchanges(context.getNoBackupFilesDir(), listingDay);
+            var missing = missingObservations(scope, unique, exchanges, runs);
             UsDailyWorker.writeSnapshot(file, new JSONObject().put("session", session)
                     .put("scope_symbols", new JSONArray(scope)).put("observation_by_symbol", lastSeen)
                     .put("feed", "iex").put("measurement_utc", measuredAt)
@@ -815,10 +862,46 @@ public final class IntradayWatchWorker extends Worker {
                     .put("observed_within_120_minutes_percent", within120 * 100.0 / scope.size())
                     .put("session_monitoring_percent", unique.size() * 100.0 / scope.size())
                     .put("session_observed_count", unique.size()).put("session_observed_symbols", new JSONArray(unique))
+                    .put("listing_date", listingDay.toString()).put("unobserved_breakdown", missing)
                     .put("runs", runs));
         } catch (Exception unavailable) {
             log(context, "us", "監視診断の保存を保留 · " + unavailable.getClass().getSimpleName());
         }
+    }
+
+    static JSONObject missingObservations(List<String> scope, Set<String> observed, Map<String,String> exchanges,
+                                          JSONArray runs) throws org.json.JSONException {
+        Set<String> alwaysAbsent = null;
+        var invalid = new HashSet<String>();
+        int completed = 0;
+        for (int i = 0; i < runs.length(); i++) {
+            var run = runs.getJSONObject(i);
+            var holes = run.optJSONArray("uncollected");
+            if (!run.optString("failure").isEmpty() || holes == null || holes.length() > 0) continue;
+            var noBars = run.optJSONArray("no_bar_symbols");
+            if (noBars == null) continue;
+            var absent = new HashSet<String>();
+            for (int index = 0; index < noBars.length(); index++) absent.add(noBars.getString(index));
+            if (alwaysAbsent == null) alwaysAbsent = absent;
+            else alwaysAbsent.retainAll(absent);
+            var bad = run.optJSONArray("unusable_bar_symbols");
+            if (bad != null) for (int index = 0; index < bad.length(); index++) invalid.add(bad.getString(index));
+            completed++;
+        }
+        var reasons = new java.util.TreeMap<String, Integer>();
+        var listing = new java.util.TreeMap<String, Integer>();
+        var rows = new JSONObject();
+        for (String symbol : scope) {
+            if (observed.contains(symbol)) continue;
+            String outcome = alwaysAbsent != null && alwaysAbsent.contains(symbol) ? "no_bar_in_all_retained_complete_runs"
+                    : invalid.contains(symbol) ? "returned_unusable_bar" : "incomplete_or_unclassified";
+            String exchange = exchanges.getOrDefault(symbol, "unconfirmed");
+            rows.put(symbol, new JSONArray().put(outcome).put(exchange));
+            reasons.merge(outcome, 1, Integer::sum);
+            listing.merge(exchange, 1, Integer::sum);
+        }
+        return new JSONObject().put("complete_runs_retained", completed).put("by_outcome", new JSONObject(reasons))
+                .put("by_listing_exchange", new JSONObject(listing)).put("symbols", rows);
     }
 
     private static boolean postRapid(Context context, int id, String title, List<String> rows) {

@@ -12,12 +12,76 @@ import java.time.LocalDate;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class UsDoltClosesTest {
     private static final LocalDate DAY = LocalDate.of(2026, 11, 17);
     private static final String REVISION = "0123456789abcdefghijklmnopqrstuv";
+
+    @Test public void build68PartialAndCompleteCheckpointsAreRestoredOnlyForTheCurrentDateAndEdition() throws Exception {
+        var partialDay = LocalDate.of(2026, 12, 29);
+        var completeDay = LocalDate.of(2026, 12, 22);
+        var partial = legacy(partialDay, 12_631, 7_500);
+        var complete = legacy(completeDay, 12_618, 12_618);
+        var pages = new AtomicInteger();
+        var resumed = UsDoltCloses.fetchVerifiedSession(partialDay, address -> {
+            String sql = URLDecoder.decode(address, StandardCharsets.UTF_8);
+            if (sql.contains("DOLT_HASHOF")) return response(new JSONArray().put(new JSONObject().put("revision", REVISION)));
+            if (sql.contains("COUNT")) return response(new JSONArray().put(new JSONObject().put("n", "12631")));
+            int batch = pages.getAndIncrement();
+            int first = 7_500 + 1_000 * batch;
+            assertTrue(sql.contains(String.format(java.util.Locale.ROOT, "act_symbol > 'T%05d'", first - 1)));
+            return response(indexedRows(partialDay, first, Math.min(12_631, first + 1_000), false));
+        }, new UsDoltCloses.Checkpoint() {
+            public boolean verifyCurrentRevision() { return true; }
+            public UsDoltCloses.Progress restore() { throw new AssertionError("Manifest must be checked first"); }
+            public UsDoltCloses.Progress restore(String revision, int total) throws JSONException {
+                assertNull(UsCloseProgress.decode(complete, partialDay, revision, total, true));
+                return UsCloseProgress.decode(partial, partialDay, revision, total, true);
+            }
+            public void save(UsDoltCloses.Progress progress) throws JSONException {
+                var verified = UsCloseProgress.encode(partialDay, progress, 260_000_000L);
+                assertEquals(progress.closes().length(), UsCloseProgress.decode(verified, partialDay, REVISION, 12_631, false).closes().length());
+            }
+        });
+        assertEquals(12_631, resumed.length());
+        assertEquals(6, pages.get());
+        var body = UsDoltCloses.fetchVerifiedSession(completeDay, address -> {
+            String sql = URLDecoder.decode(address, StandardCharsets.UTF_8);
+            if (sql.contains("COUNT")) return response(new JSONArray().put(new JSONObject().put("n", "12618")));
+            assertTrue(sql.contains("DOLT_HASHOF"));
+            return response(new JSONArray().put(new JSONObject().put("revision", REVISION)));
+        }, new UsDoltCloses.Checkpoint() {
+            public boolean verifyCurrentRevision() { return true; }
+            public UsDoltCloses.Progress restore() { throw new AssertionError("Restore requires manifest"); }
+            public UsDoltCloses.Progress restore(String revision, int total) throws JSONException {
+                return UsCloseProgress.decode(complete, completeDay, revision, total, true);
+            }
+            public void save(UsDoltCloses.Progress progress) { throw new AssertionError("Downloaded unnecessary rows"); }
+        });
+        assertEquals(12_618, body.length());
+        assertNull(UsCloseProgress.decode(complete, completeDay, "v" + REVISION.substring(1), 12_618, true));
+        complete.put("sha256", "bad");
+        assertThrows(JSONException.class, () -> UsCloseProgress.decode(complete, completeDay, REVISION, 12_618, true));
+    }
+
+    private static JSONObject legacy(LocalDate day, int total, int saved) throws JSONException {
+        var rows = indexedRows(day, 0, saved, true);
+        var hash = UsReferenceAlerts.sha256((REVISION + "\n" + total + "\n" + rows).getBytes(StandardCharsets.UTF_8));
+        return new JSONObject().put("day", day.toString()).put("revision", REVISION).put("total", total)
+                .put("closes", rows).put("sha256", hash).put("pinned_at", 1);
+    }
+
+    private static JSONArray indexedRows(LocalDate day, int first, int end, boolean staged) throws JSONException {
+        var rows = new JSONArray();
+        for (int i = first; i < end; i++) {
+            var symbol = String.format(java.util.Locale.ROOT, "T%05d", i);
+            rows.put(staged ? new JSONObject().put("symbol", symbol).put("close_usd", 10) : row(symbol, day));
+        }
+        return rows;
+    }
 
     @Test public void resumesVerifiedPagesFromTheirOriginalRevisionAfterDisconnect() throws Exception {
         var stored = new java.util.concurrent.atomic.AtomicReference<UsDoltCloses.Progress>();

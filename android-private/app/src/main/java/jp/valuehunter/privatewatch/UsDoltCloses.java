@@ -32,6 +32,8 @@ final class UsDoltCloses {
     interface Checkpoint {
         Progress restore() throws IOException, JSONException;
         void save(Progress progress) throws IOException, JSONException;
+        default boolean verifyCurrentRevision() { return false; }
+        default Progress restore(String revision, int total) throws IOException, JSONException { return restore(); }
     }
 
     static JSONArray fetch(LocalDate day, Download download) throws IOException, JSONException {
@@ -52,13 +54,13 @@ final class UsDoltCloses {
         String filter = " FROM ohlcv WHERE date = '" + day + "' AND close > 0";
         String revision;
         String countText;
-        var previous = checkpoint == null ? null : checkpoint.restore();
+        boolean verifyRevision = checkpoint != null && checkpoint.verifyCurrentRevision();
+        var previous = checkpoint == null || verifyRevision ? null : checkpoint.restore();
         if (previous != null) {
             revision = previous.revision();
             countText = Integer.toString(previous.total());
         } else if (boundedSession) {
-            revision = query(download, "SELECT DOLT_HASHOF('HEAD') AS revision").getJSONObject(0).getString("revision");
-            if (!revision.matches("[0-9a-v]{32}")) throw new JSONException("Invalid Dolt revision");
+            revision = currentRevision(download);
             var count = query(download, "SELECT COUNT(*) AS n FROM ohlcv AS OF '" + revision
                     + "' WHERE date = '" + day + "' AND close > 0");
             if (count.length() != 1) throw new JSONException("Unexpected Dolt close count");
@@ -78,6 +80,11 @@ final class UsDoltCloses {
         }
         int total = Integer.parseInt(countText);
         if (total > 50_000) throw new JSONException("Dolt close manifest exceeds the row limit");
+        if (verifyRevision) {
+            previous = checkpoint.restore(revision, total);
+            if (previous != null && (!revision.equals(previous.revision()) || previous.total() != total))
+                throw new JSONException("Checkpoint does not match current manifest");
+        }
 
         String pinnedFilter = " FROM ohlcv AS OF '" + revision + "' WHERE date = '" + day + "' AND close > 0";
         var closes = previous == null ? new JSONArray() : previous.closes();
@@ -138,7 +145,17 @@ final class UsDoltCloses {
             offset += rows.length();
             if (checkpoint != null) checkpoint.save(new Progress(revision, total, closes));
         }
+        if (verifyRevision && total > 0 && !revision.equals(currentRevision(download)))
+            throw new JSONException("Dolt revision changed before snapshot publication");
         return closes;
+    }
+
+    private static String currentRevision(Download download) throws IOException, JSONException {
+        var rows = query(download, "SELECT DOLT_HASHOF('HEAD') AS revision");
+        if (rows.length() != 1) throw new JSONException("Unexpected Dolt revision response");
+        String revision = rows.getJSONObject(0).getString("revision");
+        if (!revision.matches("[0-9a-v]{32}")) throw new JSONException("Invalid Dolt revision");
+        return revision;
     }
 
     record ScopedCloses(JSONArray rows, int queriedSymbols, boolean timedOut) {}

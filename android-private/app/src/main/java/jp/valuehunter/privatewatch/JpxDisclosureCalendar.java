@@ -128,6 +128,7 @@ final class JpxDisclosureCalendar {
                     LocalDate date = LocalDate.parse(key);
                     if (date.isBefore(latest.minusDays(RETAIN_DAYS)) || date.isAfter(latest)) continue;
                     var entry = saved.getJSONObject(key);
+                    if (entry.optBoolean("recheck_pending")) continue;
                     var dilution = entry.optJSONArray("dilution");
                     days.put(date, new Day(codes(entry.getJSONArray("rights")), codes(entry.getJSONArray("annual")),
                             dilution == null ? null : codes(dilution), readNames(entry.optJSONObject("names"))));
@@ -143,27 +144,7 @@ final class JpxDisclosureCalendar {
 
     static Map<LocalDate, Day> refresh(SharedPreferences state, LocalDate latest, LocalDate earliest,
                                        BooleanSupplier stopped, PageLoader loader, LocalDate recheckFrom) {
-        var days = new HashMap<LocalDate, Day>();
-        boolean changed = false;
-        try {
-            var saved = new JSONObject(state.getString(CACHE, "{}"));
-            var keys = saved.keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                try {
-                    LocalDate date = LocalDate.parse(key);
-                    if (date.isBefore(latest.minusDays(RETAIN_DAYS)) || date.isAfter(latest)) continue;
-                    var entry = saved.getJSONObject(key);
-                    var dilution = entry.optJSONArray("dilution");
-                    days.put(date, new Day(codes(entry.getJSONArray("rights")), codes(entry.getJSONArray("annual")),
-                            dilution == null ? null : codes(dilution), readNames(entry.optJSONObject("names"))));
-                } catch (JSONException | DateTimeException invalid) {
-                    changed = true;
-                }
-            }
-        } catch (JSONException invalid) {
-            changed = true;
-        }
+        var days = new HashMap<>(cached(state, latest));
         int fetched = 0;
         int consecutiveFailures = 0;
         for (LocalDate day = latest; !day.isBefore(earliest) && !day.isBefore(latest.minusDays(RETAIN_DAYS))
@@ -172,34 +153,62 @@ final class JpxDisclosureCalendar {
             if (!recheck && days.containsKey(day) && days.get(day).dilution() != null) continue;
             fetched++;
             try {
-                days.put(day, read(day, loader, stopped));
+                var verified = read(day, loader, stopped);
+                if (stopped.getAsBoolean()) break;
+                days.put(day, verified);
+                saveDay(state, day, latest, verified, "");
                 consecutiveFailures = 0;
-                changed = true;
             } catch (IOException | IllegalArgumentException error) {
                 if (stopped.getAsBoolean()) break;
-                // A date remains unverified until all its listings are available.
-                if (recheck) changed |= days.remove(day) != null;
+                days.remove(day);
+                String failure = error instanceof JpxIssuerArchive.HttpFailure http
+                        ? (http.status == 404 ? "http_404_unconfirmed" : "http_" + http.status)
+                        : error.getClass().getSimpleName();
+                saveDay(state, day, latest, null, failure);
                 if (++consecutiveFailures >= 2 || error instanceof JpxIssuerArchive.HttpFailure http
                         && (http.status == 429 || http.status == 503)) break;
             }
         }
-        if (changed) {
-            try {
-                var saved = new JSONObject();
-                for (var entry : days.entrySet()) {
-                    saved.put(entry.getKey().toString(), new JSONObject()
-                            .put("rights", new JSONArray(entry.getValue().rights()))
-                            .put("annual", new JSONArray(entry.getValue().annual()))
-                            .put("names", new JSONObject(entry.getValue().names()))
-                            .put("dilution", entry.getValue().dilution() == null ? JSONObject.NULL
-                                    : new JSONArray(entry.getValue().dilution())));
-                }
-                state.edit().putString(CACHE, saved.toString()).apply();
-            } catch (JSONException impossible) {
-                throw new IllegalStateException(impossible);
-            }
-        }
         return Map.copyOf(days);
+    }
+
+    private static synchronized void saveDay(SharedPreferences state, LocalDate day, LocalDate latest,
+                                             Day result, String failure) {
+        JSONObject saved;
+        try { saved = new JSONObject(state.getString(CACHE, "{}")); }
+        catch (JSONException invalid) { saved = new JSONObject(); }
+        try {
+            var key = day.toString();
+            if (result == null) {
+                var old = saved.optJSONObject(key);
+                if (old == null) old = new JSONObject();
+                saved.put(key, old.put("recheck_pending", true).put("last_check", failure));
+            } else {
+                saved.put(key, new JSONObject().put("rights", new JSONArray(result.rights()))
+                        .put("annual", new JSONArray(result.annual())).put("names", new JSONObject(result.names()))
+                        .put("dilution", result.dilution() == null ? JSONObject.NULL : new JSONArray(result.dilution()))
+                        .put("verified_at", java.time.Instant.now().toString()));
+            }
+            var cutoff = latest.minusDays(RETAIN_DAYS).toString();
+            for (var keys = saved.keys(); keys.hasNext();) if (keys.next().compareTo(cutoff) < 0) keys.remove();
+            state.edit().putString(CACHE, saved.toString()).apply();
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    static JSONObject diagnostics(SharedPreferences state) throws JSONException {
+        var days = new JSONObject(state.getString(CACHE, "{}"));
+        var statuses = new JSONObject();
+        for (var keys = days.keys(); keys.hasNext();) {
+            String date = keys.next();
+            var day = days.optJSONObject(date);
+            if (day == null) continue;
+            statuses.put(date, new JSONObject().put("state", day.optBoolean("recheck_pending") ? "unconfirmed" : "saved")
+                    .put("last_check", day.optString("last_check")).put("verified_at", day.optString("verified_at"))
+                    .put("previously_saved", day.has("rights")));
+        }
+        return statuses;
     }
 
     private static Map<String,String> readNames(JSONObject values) {

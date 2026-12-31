@@ -92,6 +92,8 @@ jobs:
           gradle --version
       - name: Guard prior app features and icon/widget regression
         run: bash android-private/tools/check_feature_regression.sh
+      - name: Check the local Titan diagnostic collector
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s android-private/tools -p test_collect_titan_diagnostics.py -v
       - name: Guard branded UI, splash, icon and 2x1 widget
         run: |
           test -s android-private/app/src/main/res/raw/temple_bell_notification.mp3
@@ -100,7 +102,7 @@ jobs:
           done
           grep -Fq 'BrandNav.create(this' android-private/app/src/main/java/jp/valuehunter/privatewatch/MainActivity.java
           grep -Fq "applicationIdSuffix '.diagnostic19'" android-private/app/build.gradle
-          grep -Fq "versionCode 68" android-private/app/build.gradle
+          grep -Fq "versionCode 69" android-private/app/build.gradle
           grep -Fq '他力本願寺' android-private/app/src/main/java/jp/valuehunter/privatewatch/BrandHeader.java
           grep -Fq 'brand_cinematic.html' android-private/app/src/main/java/jp/valuehunter/privatewatch/LegacySplashActivity.java
           grep -Fq 'android:name=".SplashActivity"' android-private/app/src/main/AndroidManifest.xml
@@ -215,7 +217,7 @@ jobs:
           "$buildtools/aapt" dump badging "$apk" | tee /tmp/build30-badging.txt
           suffix=diagnostic19
           if [[ "$ISOLATED_DEVICE_TEST" == true ]]; then suffix=wp100trial4; fi
-          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='68'" /tmp/build30-badging.txt
+          grep -Eq "package: name='jp\.valuehunter\.privatewatch\.${suffix}' .*versionCode='69'" /tmp/build30-badging.txt
           grep -Fq "sdkVersion:'26'" /tmp/build30-badging.txt
       - name: Record source revision and APK checksum
         run: |
@@ -232,7 +234,7 @@ jobs:
       - name: Upload independent diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build68-update-wp100trial4' || 'tarikihonganji-build68-DEBUG-clean-install-only' }}
+          name: ${{ steps.managed_signing.outcome == 'success' && 'tarikihonganji-build69-update-wp100trial4' || 'tarikihonganji-build69-DEBUG-clean-install-only' }}
           path: |
             android-private/app/build/outputs/apk/debug/app-debug.apk
             apk-provenance/SOURCE_SHA.txt

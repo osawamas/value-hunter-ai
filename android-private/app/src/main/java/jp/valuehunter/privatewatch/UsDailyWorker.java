@@ -338,7 +338,7 @@ public final class UsDailyWorker extends Worker {
                 }
                 if (!UsDailyCloses.tradingDay(day)) continue;
 
-                var fetched = fetchDaily(day, key, false);
+                var fetched = fetchDaily(day, key);
                 var closes = fetched.closes();
                 if (closes.length() == 0) {
                     if (day.equals(target)) DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
@@ -357,7 +357,11 @@ public final class UsDailyWorker extends Worker {
                         writeSnapshot(priorFile, old);
                     }
                     writeSnapshot(file, snapshot);
-                    retainHistory(context, snapshot);
+                    var joined = retainHistory(context, snapshot);
+                    try { saveHistoryResult(context, day, snapshot, joined); }
+                    catch (IOException | JSONException unavailable) {
+                        DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE, "終値の履歴状態を記録できず · " + day);
+                    }
                     var update = state.edit().putString(DATE, day.toString()).putInt(COUNT, closes.length())
                             .putString(PROVIDER, provider).putString(STATUS, day.equals(target)
                                     ? "終値の自動取得に成功" : "最新終値の公開待ち · 以前の終値を保存");
@@ -419,12 +423,12 @@ public final class UsDailyWorker extends Worker {
 
     private record DailyFetch(String provider, JSONArray closes) {}
 
-    private DailyFetch fetchDaily(LocalDate day, String key, boolean history) throws IOException, JSONException {
+    private DailyFetch fetchDaily(LocalDate day, String key) throws IOException, JSONException {
         var context = getApplicationContext();
         var state = ScanWorker.prefs(context);
         if (state.getLong(DAILY_HTTP_BACKOFF, 0) > System.currentTimeMillis()) throw new DailyBackoff();
         try {
-            return fetchDailySources(day, key, history, context);
+            return fetchDailySources(day, key, context);
         } catch (HttpStatus status) {
             if (status.code == 429 || status.code >= 500)
                 state.edit().putLong(DAILY_HTTP_BACKOFF, System.currentTimeMillis()
@@ -440,7 +444,7 @@ public final class UsDailyWorker extends Worker {
         SmallDailySnapshot() { super("Grouped market snapshot below minimum coverage"); }
     }
 
-    private DailyFetch fetchDailySources(LocalDate day, String key, boolean history, Context context)
+    private DailyFetch fetchDailySources(LocalDate day, String key, Context context)
             throws IOException, JSONException {
         if (!key.isEmpty() && !Instant.now().isBefore(UsDailyCloses.massiveBasicPublishedAt(day))
                 && ScanWorker.prefs(context).getLong("us_massive_denied_until", 0) <= System.currentTimeMillis()) {
@@ -463,40 +467,58 @@ public final class UsDailyWorker extends Worker {
             if (android.os.SystemClock.elapsedRealtime() - started > 105_000)
                 throw new java.net.SocketTimeoutException("Dolt daily work budget elapsed");
             return new JSONObject(fetchText(address, "", context, true));
-        }, doltCheckpoint(context, day, history));
+        }, doltCheckpoint(context, day));
         if (closes.length() > 0 && closes.length() < 3000) throw new SmallDailySnapshot();
         return new DailyFetch(UsDoltCloses.SOURCE, closes);
     }
 
-    private static UsDoltCloses.Checkpoint doltCheckpoint(Context context, LocalDate day, boolean history) {
-        String name = history ? "us-dolt-history-progress.json" : "us-dolt-daily-progress.json";
+    private static UsDoltCloses.Checkpoint doltCheckpoint(Context context, LocalDate day) {
+        var root = context.getNoBackupFilesDir();
+        var directory = new File(root, UsCloseProgress.DIRECTORY);
         return new UsDoltCloses.Checkpoint() {
-            @Override public UsDoltCloses.Progress restore() {
+            @Override public boolean verifyCurrentRevision() { return true; }
+            @Override public UsDoltCloses.Progress restore() { return null; }
+
+            @Override public UsDoltCloses.Progress restore(String revision, int total) throws IOException, JSONException {
+                var name = UsCloseProgress.file(day, revision);
+                var best = readProgress(context, directory, name, revision, total, false);
+                if (best != null) return best;
+                for (String previous : List.of(UsCloseProgress.DAILY_V1, UsCloseProgress.HISTORY_V1)) {
+                    var recovered = readProgress(context, root, previous, revision, total, true);
+                    if (recovered != null && (best == null || recovered.closes().length() > best.closes().length()))
+                        best = recovered;
+                }
+                if (best != null) save(best);
+                return best;
+            }
+
+            private UsDoltCloses.Progress readProgress(Context owner, File location, String name, String revision,
+                                                       int total, boolean legacy) {
                 try {
-                    var saved = DevelopmentDiagnostics.read(context.getNoBackupFilesDir(), name, 8 * 1024 * 1024);
-                    if (saved == null || !day.toString().equals(saved.optString("day"))
-                            || saved.optLong("pinned_at") < System.currentTimeMillis() - TimeUnit.HOURS.toMillis(6)) return null;
-                    var rows = saved.getJSONArray("closes");
-                    if (!checkpointHash(saved.getString("revision"), saved.getInt("total"), rows).equals(saved.optString("sha256")))
-                        return null;
-                    return new UsDoltCloses.Progress(saved.getString("revision"), saved.getInt("total"), rows);
-                } catch (IOException | JSONException unavailable) {
+                    var saved = DevelopmentDiagnostics.read(location, name, UsCloseProgress.LIMIT);
+                    return UsCloseProgress.decode(saved, day, revision, total, legacy);
+                } catch (IOException | JSONException invalid) {
+                    // Never reuse an unreadable checkpoint. Keep the legacy source outside the new store.
+                    DiagnosticLog.record(owner, DiagnosticLog.Area.US_CLOSE,
+                            "終値チェックポイントの検証失敗 · " + day + " · " + (legacy ? "旧形式" : "日別形式"));
                     return null;
                 }
             }
 
             @Override public void save(UsDoltCloses.Progress progress) throws IOException, JSONException {
-                var rows = progress.closes();
-                var saved = new JSONObject().put("day", day.toString()).put("revision", progress.revision())
-                        .put("total", progress.total()).put("pinned_at", System.currentTimeMillis()).put("closes", rows)
-                        .put("sha256", checkpointHash(progress.revision(), progress.total(), rows));
-                writeSnapshot(new AtomicFile(new File(context.getNoBackupFilesDir(), name)), saved);
+                if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory())
+                    throw new IOException("Could not create daily checkpoint directory");
+                var name = UsCloseProgress.file(day, progress.revision());
+                long now = System.currentTimeMillis();
+                writeSnapshot(new AtomicFile(new File(directory, name)), UsCloseProgress.encode(day, progress, now));
+                // Prune only staged files. Validated daily history and the old checkpoints live elsewhere.
+                var staged = directory.listFiles((dir, candidate) -> candidate.matches("dolt-[0-9-]{10}-[0-9a-v]{32}\\.json"));
+                if (staged != null) for (var file : staged) {
+                    if (!name.equals(file.getName()) && file.lastModified() < now - TimeUnit.DAYS.toMillis(14))
+                        new AtomicFile(file).delete();
+                }
             }
         };
-    }
-
-    private static String checkpointHash(String revision, int total, JSONArray rows) {
-        return UsReferenceAlerts.sha256((revision + "\n" + total + "\n" + rows).getBytes(StandardCharsets.UTF_8));
     }
 
     private Result auditDailyProvider() {
@@ -631,21 +653,34 @@ public final class UsDailyWorker extends Worker {
                 if (networkStopped()) return paused();
                 day = historical;
                 String checkpoint = "us_backfill_after_" + index++;
-                if (store.read(day) != null || active != null && day.toString().equals(active.optString("trading_date_et"))) continue;
+                var existing = store.read(day);
+                if (existing != null) continue;
+                if (active != null && day.toString().equals(active.optString("trading_date_et"))) continue;
                 String rawName = "us-backfill-" + day + ".json";
                 var cached = DevelopmentDiagnostics.read(directory, rawName, 16 * 1024 * 1024);
                 if (cached != null) {
-                    if (day.toString().equals(cached.optString("trading_date_et"))) retainHistory(context, cached);
+                    if (day.toString().equals(cached.optString("trading_date_et"))) {
+                        synchronized (QUOTE_LOCK) { saveHistoryResult(context, day, cached, retainHistory(context, cached)); }
+                    }
                     continue;
                 }
                 if (state.getString(checkpoint + "_day", "").equals(day.toString())
                         && state.getLong(checkpoint, 0) > System.currentTimeMillis()) continue;
                 String key = active != null && MASSIVE.equals(active.optString("source")) ? readKey(context) : "";
-                var fetched = fetchDaily(day, key, true);
+                DailyFetch fetched;
+                try {
+                    fetched = fetchDaily(day, key);
+                } catch (DailyBackoff waiting) {
+                    return Result.success();
+                } catch (IOException | JSONException failed) {
+                    if (!networkStopped()) state.edit().putString(checkpoint + "_day", day.toString())
+                            .putLong(checkpoint, System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(45)).apply();
+                    throw failed;
+                }
                 if (networkStopped()) return paused();
-                state.edit().putString(checkpoint + "_day", day.toString())
-                        .putLong(checkpoint, System.currentTimeMillis() + TimeUnit.HOURS.toMillis(4)).apply();
                 if (fetched.closes().length() == 0) {
+                    state.edit().putString(checkpoint + "_day", day.toString())
+                            .putLong(checkpoint, System.currentTimeMillis() + TimeUnit.HOURS.toMillis(4)).apply();
                     DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE, "履歴の供給元に対象日データなし · " + day);
                     return Result.success();
                 }
@@ -653,7 +688,7 @@ public final class UsDailyWorker extends Worker {
                 synchronized (QUOTE_LOCK) {
                     if (networkStopped()) return paused();
                     writeSnapshot(new AtomicFile(new File(directory, rawName)), snapshot);
-                    retainHistory(context, snapshot);
+                    saveHistoryResult(context, day, snapshot, retainHistory(context, snapshot));
                     if (active != null && fetched.provider().equals(active.optString("source"))
                             && day.equals(UsPriceOnlyBudget.previousSession(LocalDate.parse(active.getString("trading_date_et"))))
                             && (prior == null || !matchesPriorSnapshot(prior, day, fetched.provider())))
@@ -678,16 +713,36 @@ public final class UsDailyWorker extends Worker {
     static final String EXPLORATION_BENCHMARK_ID = "IWV-iShares-Russell-3000-ETF";
     static final String PRIVATE_HISTORY_DIR = "us-close-history-v1";
 
-    private static void retainHistory(Context context, JSONObject snapshot) {
+    static final String HISTORY_STATUS_FILE = "us-close-history-status.json";
+
+    record HistoryJoin(String status, int identities, int joined) {}
+
+    static void saveHistoryResult(Context context, LocalDate day, JSONObject snapshot, HistoryJoin result)
+            throws IOException, JSONException {
+        var directory = context.getNoBackupFilesDir();
+        JSONObject status;
+        try { status = DevelopmentDiagnostics.read(directory, HISTORY_STATUS_FILE, 96_000); }
+        catch (JSONException damagedStatus) { status = null; }
+        if (status == null) status = new JSONObject();
+        var cutoff = UsDailyCloses.mostRecentEligibleDay(Instant.now()).minusDays(45).toString();
+        for (var dates = status.keys(); dates.hasNext();) if (dates.next().compareTo(cutoff) < 0) dates.remove();
+        status.put(day.toString(), new JSONObject().put("provider", snapshot.getString("source"))
+                .put("provider_rows", snapshot.getJSONArray("closes").length())
+                .put("identity_scope", result.identities()).put("history_rows_joined", result.joined()).put("state", result.status()));
+        writeSnapshot(new AtomicFile(new File(directory, HISTORY_STATUS_FILE)), status);
+    }
+
+    private static HistoryJoin retainHistory(Context context, JSONObject snapshot) {
         try {
             var day = LocalDate.parse(snapshot.getString("trading_date_et"));
             String provider = snapshot.getString("source");
             if (!UsDailyCloses.tradingDay(day)
                     || !(UsDoltCloses.SOURCE.equals(provider) || MASSIVE.equals(provider)
-                            && Boolean.FALSE.equals(snapshot.opt("adjusted")))) return;
+                            && Boolean.FALSE.equals(snapshot.opt("adjusted")))) return new HistoryJoin("invalid_snapshot", 0, 0);
             var directory = context.getNoBackupFilesDir();
             var identities = new java.util.HashMap<>(UsListingHistory.sessionSecurityIds(directory, day));
-            if (identities.isEmpty()) return;
+            if (identities.isEmpty()) return new HistoryJoin("waiting_dated_identity", 0, 0);
+            int scope = identities.size();
             // This instrument is the fixed benchmark, outside the ordinary-stock listing scope.
             identities.put(EXPLORATION_BENCHMARK, EXPLORATION_BENCHMARK_ID);
             var rows = new java.util.ArrayList<UsDailyHistoryBridge.Input>();
@@ -695,11 +750,13 @@ public final class UsDailyWorker extends Worker {
                 if (identities.containsKey(code)) rows.add(new UsDailyHistoryBridge.Input(code, price));
             });
             var store = new UsDailyHistoryStore(new File(directory, PRIVATE_HISTORY_DIR).toPath());
-            UsDailyHistoryBridge.capture(store, day, provider, rows, identities, repairedSymbols(snapshot));
+            int joined = UsDailyHistoryBridge.capture(store, day, provider, rows, identities, repairedSymbols(snapshot));
             store.prune(day.minusDays(45));
+            return new HistoryJoin(joined == 0 ? "no_verified_match" : "history_committed", scope, joined);
         } catch (IOException | JSONException | RuntimeException unavailable) {
             DiagnosticLog.record(context, DiagnosticLog.Area.US_CLOSE,
                     "米国の短期価格履歴を保存できず · 通常更新を継続");
+            return new HistoryJoin("history_save_failed", 0, 0);
         }
     }
 

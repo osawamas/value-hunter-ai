@@ -61,6 +61,33 @@ public class UsFinanceIncrementalTest {
         assertNull(UsDeviceFinancials.reuseFrom(previous, NEXT));
     }
 
+    @Test public void evidenceSurvivesQuoteRolloverWithoutCertifyingAnUnverifiedFilingDay() throws Exception {
+        var from = LocalDate.of(2026, 12, 24);
+        var next = LocalDate.of(2026, 12, 28);
+        var targets = new JSONArray().put(target("KEEP", 1)).put(target("CORRECTION", 2));
+        var scan = new JSONObject().put("day", from.toString()).put("full_refresh_day", from.toString())
+                .put("hash", "old-close-hash").put("cursor", 2).put("targets", targets)
+                .put("ledger", new JSONObject().put("old_rate", 1980))
+                .put("results", new JSONArray().put(cached("KEEP", 1, from.minusDays(40)))
+                        .put(cached("CORRECTION", 2, from.minusDays(40))));
+        var retained = UsSecEvidenceStore.snapshot(scan, from);
+        org.junit.Assert.assertFalse(retained.has("hash"));
+        org.junit.Assert.assertFalse(retained.has("ledger"));
+        assertEquals(2, retained.getInt("reused"));
+        var coverage = new java.util.HashMap<LocalDate, Set<Integer>>();
+        coverage.put(from, Set.of(22));
+        coverage.put(next, Set.of(2));
+        var unconfirmed = UsSecEvidenceStore.changes(from, next, coverage);
+        assertNull(unconfirmed);
+        assertEquals(0, UsDeviceFinancials.startScan("new-quote-hash", next, targets, retained, unconfirmed).getInt("reused"));
+        coverage.put(from.plusDays(1), Set.of(29));
+        var confirmed = UsSecEvidenceStore.changes(from, next, coverage);
+        var rebuilt = UsDeviceFinancials.startScan("new-quote-hash", next, targets, retained, confirmed);
+        assertEquals(1, rebuilt.getInt("reused"));
+        assertEquals("CORRECTION", rebuilt.getJSONArray("targets").getJSONObject(0).getString("symbol"));
+        assertEquals(2, retained.getJSONArray("results").length());
+    }
+
     @Test public void sameDayReceiptChangesWhenEvidenceOrNotificationSettingsChange() throws Exception {
         var day = OLD;
         var evidence = new JSONObject().put("observations", new JSONObject().put("TEST", 1));

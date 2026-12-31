@@ -181,15 +181,15 @@ public final class UsSecFinanceWorker extends Worker {
                 var reuse = UsDeviceFinancials.reuseFrom(scan, day);
                 boolean supplement = reuse != null && reuse.equals(day)
                         && scan.getString("hash").equals(quote.optString("supplement_base_sha"));
-                var changed = targets.length() == 0 ? null : supplement ? Set.<Integer>of() : changedIssuers(reuse, day);
                 var cachedEvidence = supplement ? scan.optJSONObject("valuation_evidence") : null;
                 int repairRound = supplement ? scan.optInt("repair_round") : 0;
                 if (networkStopped()) return paused();
-                if (reuse != null && changed == null && targets.length() > 0) {
-                    DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
-                            "SEC開示一覧を確認できず · 財務キャッシュを再取得対象へ");
-                }
-                scan = UsDeviceFinancials.startScan(hash, day, targets, scan, changed);
+                var evidenceStore = new UsSecEvidenceStore(directory);
+                // Archive facts before replacing a price-specific scan. Failure leaves the current scan intact.
+                evidenceStore.preserve(scan, day);
+                scan = supplement ? UsDeviceFinancials.startScan(hash, day, targets, scan, Set.of())
+                        : planScan(hash, day, targets, scan, evidenceStore);
+                if (networkStopped()) return paused();
                 DiagnosticLog.record(context, DiagnosticLog.Area.US_FINANCE,
                         "米国株財務キャッシュ照合 · " + scan.getJSONObject("cache_review"));
                 if (supplement) scan.put("valuation_evidence", cachedEvidence).put("repair_round", repairRound)
@@ -1219,22 +1219,66 @@ public final class UsSecFinanceWorker extends Worker {
         return new PriceHistory(data, UsReferenceAlerts.sha256(raw), source);
     }
 
-    private Set<Integer> changedIssuers(LocalDate since, LocalDate until) {
-        if (since == null) return null;
-        var changed = new HashSet<Integer>();
-        try {
-            // Check both endpoints: the previous day's filings become eligible, and
-            // the current index may contain corrections with earlier filing dates.
-            for (LocalDate date = since; !date.isAfter(until); date = date.plusDays(1)) {
-                if (networkStopped()) return null;
-                if (date.getDayOfWeek() == DayOfWeek.SATURDAY || date.getDayOfWeek() == DayOfWeek.SUNDAY) continue;
-                changed.addAll(UsSecFilingIndex.issuers(download.get(UsSecFilingIndex.address(date)), date));
-            }
-            return changed;
-        } catch (IOException | JSONException unavailable) {
-            // Missing index coverage cannot certify that a cached issuer had no filings.
-            return null;
+    private JSONObject planScan(String hash, LocalDate day, JSONArray targets, JSONObject previous,
+                                UsSecEvidenceStore evidenceStore) throws IOException, JSONException {
+        var candidates = new ArrayList<JSONObject>();
+        if (UsDeviceFinancials.reuseFrom(previous, day) != null) candidates.add(previous);
+        for (var saved : evidenceStore.retained(day)) {
+            if (candidates.stream().noneMatch(candidate -> saved.optString("day").equals(candidate.optString("day"))
+                    && saved.optInt("reused") <= candidate.optJSONArray("results").length())) candidates.add(saved);
         }
+        candidates.sort(java.util.Comparator.comparingInt((JSONObject value) -> value.optJSONArray("results").length()).reversed());
+        var verifiedDays = new java.util.HashMap<LocalDate, Set<Integer>>();
+        var attemptStatus = new JSONObject();
+        var best = UsDeviceFinancials.startScan(hash, day, targets, previous, null);
+        boolean providerBackoff = false;
+        int retained = 0, waiting = 0;
+        for (var candidate : candidates) {
+            var since = UsDeviceFinancials.reuseFrom(candidate, day);
+            int size = candidate.getJSONArray("results").length();
+            retained = Math.max(retained, size);
+            if (targets.length() == 0 || size <= best.optInt("reused") || networkStopped()) continue;
+            for (var date = since; !date.isAfter(day); date = date.plusDays(1)) {
+                if (!UsSecEvidenceStore.filingWeekday(date) || attemptStatus.has(date.toString()) || networkStopped()) continue;
+                var now = Instant.now();
+                var issuers = evidenceStore.index(date, now);
+                String status = "verified_cache";
+                if (issuers == null && !providerBackoff) {
+                    try {
+                        issuers = UsSecFilingIndex.issuers(download.get(UsSecFilingIndex.address(date)), date);
+                        status = "verified_source";
+                        if (date.isBefore(now.atZone(UsDailyCloses.NEW_YORK).toLocalDate())) {
+                            try { evidenceStore.storeIndex(date, issuers, now); }
+                            catch (IOException | JSONException ignored) { status = "verified_source_cache_write_failed"; }
+                        }
+                    } catch (UsDailyWorker.HttpStatus failed) {
+                        status = "http_" + failed.code;
+                        if (failed.code == 401 || failed.code == 403 || failed.code == 429 || failed.code >= 500) {
+                            DiagnosticLog.record(getApplicationContext(), DiagnosticLog.Area.US_FINANCE,
+                                    "SEC開示索引の確認を保留 · " + date + " · " + status + " · 財務根拠を保持");
+                            throw failed;
+                        }
+                    } catch (IOException | JSONException failed) {
+                        status = failed.getClass().getSimpleName();
+                        providerBackoff = failed instanceof IOException;
+                    }
+                } else if (issuers == null) status = "provider_deferred";
+                attemptStatus.put(date.toString(), status);
+                if (issuers != null) verifiedDays.put(date, issuers);
+            }
+            var changed = UsSecEvidenceStore.changes(since, day, verifiedDays);
+            if (changed == null) {
+                waiting = Math.max(waiting, size);
+                continue;
+            }
+            var plan = UsDeviceFinancials.startScan(hash, day, targets, candidate, changed);
+            if (plan.optInt("reused") > best.optInt("reused"))
+                best = plan.put("evidence_origin_day", since.toString());
+        }
+        var review = best.getJSONObject("cache_review");
+        review.put("preserved_evidence_rows_max_snapshot", retained)
+                .put("index_incomplete_rows_max_snapshot", waiting).put("requires_financial_fetch", best.getJSONArray("targets").length());
+        return best.put("filing_index_coverage", attemptStatus);
     }
 
     private UsDailyWorker.HttpStatus disclosureThrottle;

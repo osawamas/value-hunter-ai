@@ -93,6 +93,23 @@ public class IntradayMarketDataTest {
         assertTrue(JpxWatchWorker.officialAfternoon(report).quotes().isEmpty());
     }
 
+    @Test public void iexCompleteBatchesDoNotConfuseEmptyBarsWithAPartialNetworkFailure() throws Exception {
+        var runs = new org.json.JSONArray();
+        for (int i = 0; i < 6; i++) runs.put(new JSONObject().put("failure", "")
+                .put("uncollected", new org.json.JSONArray()).put("no_bar_symbols", new org.json.JSONArray().put("EMPTY"))
+                .put("unusable_bar_symbols", new org.json.JSONArray().put("INVALID")));
+        runs.put(new JSONObject().put("failure", "NoRouteToHostException")
+                .put("uncollected", new org.json.JSONArray().put(1)).put("no_bar_symbols", new org.json.JSONArray().put("OFFLINE")));
+        var counts = IntradayWatchWorker.missingObservations(java.util.List.of("EMPTY", "INVALID", "OFFLINE", "SEEN"),
+                Set.of("SEEN"), java.util.Map.of("EMPTY", "NYSE"), runs);
+        assertEquals(6, counts.getInt("complete_runs_retained"));
+        var symbols = counts.getJSONObject("symbols");
+        assertEquals("no_bar_in_all_retained_complete_runs", symbols.getJSONArray("EMPTY").getString(0));
+        assertEquals("returned_unusable_bar", symbols.getJSONArray("INVALID").getString(0));
+        assertEquals("incomplete_or_unclassified", symbols.getJSONArray("OFFLINE").getString(0));
+        assertFalse(symbols.has("SEEN"));
+    }
+
     @Test public void closingPrecisionIsOnlyADiagnosticAndNeverMasksAnEarlyTrade() {
         var official = new java.math.BigDecimal("100.3");
         var floating = new java.math.BigDecimal("100.30000000000001");

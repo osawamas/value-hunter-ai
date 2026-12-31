@@ -103,6 +103,19 @@ final class DevelopmentDiagnostics {
                     "source", "adjusted", "price_definition", "validation", "trading_date_et", "fetched_at_utc",
                     "supplemented_symbols")).toString());
             var progress = new JSONArray();
+            var staged = new File(directory, UsCloseProgress.DIRECTORY);
+            var checkpoints = staged.list((dir, name) -> name.matches("dolt-[0-9-]{10}-[0-9a-v]{32}\\.json"));
+            if (checkpoints != null) {
+                java.util.Arrays.sort(checkpoints, java.util.Comparator.reverseOrder());
+                for (int i = 0; i < Math.min(16, checkpoints.length); i++) {
+                    var partial = optional(staged, checkpoints[i], UsCloseProgress.LIMIT, issues);
+                    if (partial == null || partial.optJSONArray("closes") == null) continue;
+                    int rows = partial.getJSONArray("closes").length();
+                    progress.put(select(partial, Set.of("day", "source", "revision", "total", "updated_at_ms", "version"))
+                            .put("validated_rows", rows).put("stage", rows == partial.optInt("total")
+                                    ? "provider_rows_complete" : "download_incomplete"));
+                }
+            }
             for (String name : java.util.List.of("us-dolt-daily-progress.json", "us-dolt-history-progress.json")) {
                 var partial = optional(directory, name, 8 * 1024 * 1024, issues);
                 if (partial == null || partial.optJSONArray("closes") == null) continue;
@@ -110,6 +123,12 @@ final class DevelopmentDiagnostics {
                         .put("queue", name).put("validated_rows", partial.getJSONArray("closes").length()));
             }
             if (progress.length() > 0) put(zip, "us-daily-download-progress.json", progress.toString());
+            var historyStatus = optional(directory, UsDailyWorker.HISTORY_STATUS_FILE, 96_000, issues);
+            if (historyStatus != null) put(zip, UsDailyWorker.HISTORY_STATUS_FILE, historyStatus.toString());
+            try {
+                var tdnet = JpxDisclosureCalendar.diagnostics(context.getSharedPreferences("jpx-automatic-finance-v1", Context.MODE_PRIVATE));
+                if (tdnet.length() > 0) put(zip, "jpx-tdnet-days.json", tdnet.toString());
+            } catch (JSONException invalid) { issues.put("jpx-tdnet-days.json"); }
             var scan = optional(directory, "us-sec-financials.json", CHECKPOINT_LIMIT, issues);
             if (scan != null) writeUs(zip, scan, UsCompanyNames.read(context), verifiedCloses(directory, scan, issues));
             var jp = optional(directory, "jpx-assessment.json", 4 * 1024 * 1024, issues);
@@ -249,7 +268,8 @@ final class DevelopmentDiagnostics {
         var splitSource = scan.optJSONObject("valuation_evidence");
         var splits = splitSource == null ? null : splitSource.optJSONObject("splits");
         var run = select(scan, Set.of("trading_date_et", "day", "coverage_listing_date",
-                "cursor", "reused", "meter_evidence_version", "progressive_engine", "progressive_evaluated", "history_summary", "hash"))
+                "cursor", "reused", "meter_evidence_version", "progressive_engine", "progressive_evaluated", "history_summary", "hash",
+                "cache_review", "filing_index_coverage", "evidence_origin_day"))
                 .put("scope_same_session", dated).put("scope_rows", scope.size())
                 .put("assessment_engine", UsDeviceFinancials.ASSESSMENT_COUNT_VERSION);
         if (splitSource != null) run.put("valuation_basis", select(splitSource,

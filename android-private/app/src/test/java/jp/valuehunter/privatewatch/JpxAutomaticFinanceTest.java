@@ -609,6 +609,18 @@ public class JpxAutomaticFinanceTest {
                 url -> { throw new IOException("offline"); }, older);
         assertFalse(offline.containsKey(older));
         assertFalse(entry.failure(CODE, older, offline).isEmpty());
+        assertFalse(JpxDisclosureCalendar.cached(preferences(cache), older).containsKey(older));
+        var dayStatus = JpxDisclosureCalendar.diagnostics(preferences(cache)).getJSONObject(older.toString());
+        assertTrue(dayStatus.getBoolean("previously_saved"));
+        assertEquals("unconfirmed", dayStatus.getString("state"));
+        // Model the observed 80 formal-to-pending transitions without importing private stock data.
+        int held = 0;
+        for (int i = 1000; i < 1080; i++)
+            if (entry.evidenceFailure(Integer.toString(i), older, offline).equals("TDnet日次開示の確認待ち")) held++;
+        assertEquals(80, held);
+        var restored = JpxDisclosureCalendar.refresh(preferences(cache), older, older, () -> false, url -> corrected, null);
+        assertEquals(Set.of(CODE), restored.get(older).rights());
+        assertEquals("saved", JpxDisclosureCalendar.diagnostics(preferences(cache)).getJSONObject(older.toString()).getString("state"));
     }
 
     @Test public void publicFinancialStatementEntersAutomaticScreenWithoutManualRegistration() throws Exception {
